@@ -4,6 +4,7 @@ import { server as mswServer } from "../../tests/msw/server";
 import {
   answerPlanIssue,
   ApiError,
+  applyPlanRetarget,
   bindPlan,
   chartPlanIssue,
   cloneAndRetryPlanIssue,
@@ -17,6 +18,8 @@ import {
   listPlans,
   movePlanIssue,
   newPlanOpId,
+  pausePlan,
+  previewPlanRetarget,
   refreshPlan,
   rejectPlanIssue,
   removeLinearAccount,
@@ -392,5 +395,127 @@ describe("plan calls", () => {
     expect(isAmbiguousPlanOpError(new Error("Failed to fetch"))).toBe(true);
     expect(isAmbiguousPlanOpError(new ApiError("bad", 422))).toBe(false);
     expect(isAmbiguousPlanOpError(new ApiError("gateway", 502))).toBe(true);
+  });
+
+  it("supports movePlanIssue optimistic concurrency + structured 409/403 errors, pausePlan, and retarget preview/apply", async () => {
+    const seen: [string, unknown][] = [];
+    const opId = newPlanOpId();
+    mswServer.use(
+      http.post("/api/plans/:id/issues/:key/state", async ({ request, params }) => {
+        const body = (await request.json()) as { state: string; expected_updated_at?: string };
+        seen.push([`${params.id}/${params.key}/state`, body]);
+        if (body.expected_updated_at === "stale-ts") {
+          return HttpResponse.json(
+            {
+              code: "stale_issue",
+              error: `${params.key} was modified in Linear`,
+              current_state: "In Progress",
+              current_canonical_state: "In Progress",
+              current_updated_at: "2027-01-01T01:30:00Z",
+            },
+            { status: 409 },
+          );
+        }
+        return HttpResponse.json({
+          issue: params.key,
+          state: body.state,
+          state_name: body.state,
+          updated_at: "2027-01-01T01:31:00Z",
+          worker_still_running: true,
+          live_tabs: 1,
+          woke: [],
+          unreadable: [],
+        });
+      }),
+      http.post("/api/plans/:id/pause", async ({ request, params }) => {
+        const body = await request.json();
+        seen.push([`${params.id}/pause`, body]);
+        return HttpResponse.json({
+          project_slug: params.id,
+          paused: true,
+          project_state: "paused",
+          live_workers: 1,
+          op_id: opId,
+          woke: [],
+        });
+      }),
+      http.post("/api/plans/:id/retarget/preview", async ({ request, params }) => {
+        const body = await request.json();
+        seen.push([`${params.id}/retarget/preview`, body]);
+        return HttpResponse.json({
+          project_slug: params.id,
+          project_name: "Grid Pages",
+          paused: true,
+          affected_issues: [],
+          downstream_blockers: [],
+          summary: {
+            live_worker_count: 1,
+            open_pr_count: 1,
+            dirty_worktree_count: 1,
+            unpushed_worktree_count: 1,
+            downstream_count: 1,
+            later_wave_backlog_count: 1,
+            already_paused: true,
+          },
+        });
+      }),
+      http.post("/api/plans/:id/retarget", async ({ request, params }) => {
+        const body = await request.json();
+        seen.push([`${params.id}/retarget`, body]);
+        return HttpResponse.json({
+          project_slug: params.id,
+          paused: true,
+          project_state: "paused",
+          outcomes: [
+            {
+              issue_key: "SHL-191",
+              strategy: "replace_issue",
+              state: "Canceled",
+              replacement_key: "SHL-250",
+            },
+          ],
+          deferred_to_backlog: ["SHL-195"],
+          live_workers: 1,
+          op_id: opId,
+        });
+      }),
+    );
+
+    const moved = await movePlanIssue("abc", "SHL-191", "Backlog", {
+      expectedUpdatedAt: "2027-01-01T01:26:00Z",
+    });
+    expect(moved.worker_still_running).toBe(true);
+    expect(moved.live_tabs).toBe(1);
+
+    await expect(
+      movePlanIssue("abc", "SHL-191", "Backlog", { expectedUpdatedAt: "stale-ts" }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "stale_issue",
+      current_state: "In Progress",
+      current_canonical_state: "In Progress",
+      current_updated_at: "2027-01-01T01:30:00Z",
+    });
+
+    const paused = await pausePlan("abc", true, { op_id: opId });
+    expect(paused.paused).toBe(true);
+
+    const prev = await previewPlanRetarget("abc", { issue_keys: ["SHL-191"] });
+    expect(prev.summary.dirty_worktree_count).toBe(1);
+
+    const applied = await applyPlanRetarget("abc", {
+      op_id: opId,
+      pause_dispatch: true,
+      keep_later_waves_backlog: true,
+      targets: [{ issue_key: "SHL-191", strategy: "replace_issue" }],
+    });
+    expect(applied.outcomes[0]?.replacement_key).toBe("SHL-250");
+    expect(seen.map(([k]) => k)).toEqual([
+      "abc/SHL-191/state",
+      "abc/SHL-191/state",
+      "abc/pause",
+      "abc/retarget/preview",
+      "abc/retarget",
+    ]);
   });
 });

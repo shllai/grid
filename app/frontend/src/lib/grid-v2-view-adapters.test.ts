@@ -401,5 +401,29 @@ describe("grid-v2-view-adapters", () => {
       show_canceled: "true",
       query: "dag",
     });
+
+    expect(
+      parsePlanViewportFilters({ collapsed_milestones: "ms-2, ms-1, ms-2" }),
+    ).toEqual({
+      bucket: "ALL",
+      showCanceled: false,
+      collapsedMilestones: ["ms-1", "ms-2"],
+    });
+
+    expect(
+      serializePlanViewportFilters(
+        { bucket: "ALL", showCanceled: false, collapsedMilestones: ["ms-b", "ms-a"] },
+        { collapsed_milestones: "old" },
+      ),
+    ).toEqual({
+      collapsed_milestones: "ms-a,ms-b",
+    });
+
+    expect(
+      serializePlanViewportFilters(
+        { bucket: "ALL", showCanceled: false, collapsedMilestones: [] },
+        { collapsed_milestones: "ms-a" },
+      ),
+    ).toEqual({});
   });
 });

@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"grid/internal/validate"
 )
 
 // ConsolidationMode is the closed set of issue consolidation modes.
@@ -272,4 +274,62 @@ func HasCommentPrefix(comments []Comment, prefix string) (Comment, bool) {
 		}
 	}
 	return Comment{}, false
+}
+
+// ExtractSupersededBy returns the replacement issue key when iss is in
+// Canceled state and carries a structured supersession comment beginning with
+// SupersededCommentPrefix ("Superseded by <KEY>" or "Superseded by [<KEY>](url)").
+// Returns "" for non-canceled issues or ordinary canceled issues so
+// superseded work is distinguished without custom Linear workflow states.
+func ExtractSupersededBy(iss Issue) string {
+	if iss.CanonicalState != StateCanceled {
+		return ""
+	}
+	var (
+		bestIdx = -1
+		bestKey string
+	)
+	for i := range iss.Comments {
+		key := parseSupersededKeyFromComment(iss.Comments[i].Body)
+		if key == "" {
+			continue
+		}
+		if bestIdx == -1 || commentLaterOrEqual(iss.Comments[i], iss.Comments[bestIdx]) {
+			bestIdx = i
+			bestKey = key
+		}
+	}
+	return bestKey
+}
+
+func parseSupersededKeyFromComment(body string) string {
+	trimmed := strings.TrimSpace(body)
+	rest, ok := strings.CutPrefix(trimmed, SupersededCommentPrefix)
+	if !ok {
+		return ""
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return ""
+	}
+	var rawKey string
+	if strings.HasPrefix(rest, "[") {
+		end := strings.IndexByte(rest, ']')
+		if end <= 1 {
+			return ""
+		}
+		rawKey = rest[1:end]
+	} else {
+		end := strings.IndexAny(rest, " \t\r\n:,;).]>")
+		if end == -1 {
+			rawKey = rest
+		} else {
+			rawKey = rest[:end]
+		}
+	}
+	rawKey = strings.ToUpper(strings.TrimSpace(rawKey))
+	if validate.ValidateIssueKey(rawKey) != "" {
+		return ""
+	}
+	return rawKey
 }

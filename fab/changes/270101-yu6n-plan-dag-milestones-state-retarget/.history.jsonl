@@ -1,0 +1,24 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2027-01-01T01:28:15Z"}
+{"args":"SHL-191 — 3-layer Plan DAG Tab (Milestone -\u003e Parent -\u003e Leaf), single-issue state controls \u0026 pause/retarget","cmd":"fab-new","event":"command","ts":"2027-01-01T01:28:15Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2027-01-01T01:30:54Z"}
+{"action":"exit","duration_s":167,"event":"stage-transition","stage":"intake","state":"ready","ts":"2027-01-01T01:31:02Z"}
+{"cmd":"fab-fff","event":"command","ts":"2027-01-01T01:35:24Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2027-01-01T01:35:38Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"a2f62557","rung":"pane","stage":"apply","ts":"2027-01-01T01:38:03Z"}
+{"action":"done","event":"task","task":"T001","ts":"2027-01-01T01:40:43Z"}
+{"action":"done","event":"task","task":"T002","ts":"2027-01-01T01:43:13Z"}
+{"action":"done","event":"task","task":"T003","ts":"2027-01-01T01:44:39Z"}
+{"action":"done","event":"task","task":"T004","ts":"2027-01-01T01:45:39Z"}
+{"action":"done","event":"task","task":"T005","ts":"2027-01-01T01:48:08Z"}
+{"action":"done","event":"task","task":"T006","ts":"2027-01-01T01:51:14Z"}
+{"action":"done","event":"task","task":"T007","ts":"2027-01-01T01:52:14Z"}
+{"action":"done","event":"task","task":"T008","ts":"2027-01-01T01:54:22Z"}
+{"action":"done","event":"task","task":"T009","ts":"2027-01-01T01:57:02Z"}
+{"action":"done","event":"task","task":"T010","ts":"2027-01-01T01:58:06Z"}
+{"action":"done","event":"task","task":"T011","ts":"2027-01-01T02:01:31Z"}
+{"action":"done","event":"task","task":"T012","ts":"2027-01-01T02:01:58Z"}
+{"action":"done","event":"task","task":"T013","ts":"2027-01-01T02:09:39Z"}
+{"action":"done","event":"task","task":"T014","ts":"2027-01-01T02:26:44Z"}
+{"action":"end","cli":"pi","duration_s":2929,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"a2f62557","rung":"pane","stage":"apply","state":"done","ts":"2027-01-01T02:26:52Z"}
+{"action":"exit","driver":"fab-fff","duration_s":3094,"event":"stage-transition","stage":"apply","state":"done","ts":"2027-01-01T02:27:12Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2027-01-01T02:27:12Z"}

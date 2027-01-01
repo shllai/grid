@@ -3,6 +3,7 @@ package linear
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -1202,5 +1203,81 @@ func TestClient_ExecLabelsAndUpdateIssueLabels(t *testing.T) {
 	}
 	if strings.Join(updatedLabelIDs, ",") != "lbl-exec-code" {
 		t.Fatalf("sent labelIds = %v", updatedLabelIDs)
+	}
+}
+
+func TestClient_PermissionErrorDetection(t *testing.T) {
+	cases := []struct {
+		name       string
+		statusCode int
+		body       string
+		wantCode   string
+	}{
+		{
+			name:       "http 403 non-json",
+			statusCode: http.StatusForbidden,
+			body:       "Forbidden by workspace policy lin_api_secret_token",
+		},
+		{
+			name:       "http 403 empty graphql errors",
+			statusCode: http.StatusForbidden,
+			body:       `{"data":null}`,
+		},
+		{
+			name:       "graphql FORBIDDEN extension code",
+			statusCode: http.StatusOK,
+			body:       `{"errors":[{"message":"You do not have access to this team","extensions":{"code":"FORBIDDEN"}}]}`,
+			wantCode:   "FORBIDDEN",
+		},
+		{
+			name:       "graphql PERMISSION_DENIED extension code",
+			statusCode: http.StatusOK,
+			body:       `{"errors":[{"message":"Insufficient permissions","extensions":{"code":"PERMISSION_DENIED"}}]}`,
+			wantCode:   "PERMISSION_DENIED",
+		},
+		{
+			name:       "graphql AUTHENTICATION_ERROR extension code",
+			statusCode: http.StatusOK,
+			body:       `{"errors":[{"message":"Token lacks write scope","extensions":{"code":"AUTHENTICATION_ERROR"}}]}`,
+			wantCode:   "AUTHENTICATION_ERROR",
+		},
+		{
+			name:       "graphql permission message without extension code",
+			statusCode: http.StatusOK,
+			body:       `{"errors":[{"message":"User does not have permission to update issue"}]}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.statusCode)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			c, err := NewClient("lin_api_secret_token", WithEndpoint(srv.URL))
+			if err != nil {
+				t.Fatalf("NewClient: %v", err)
+			}
+			_, err = c.Viewer(context.Background())
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			var permErr *PermissionError
+			if !errors.As(err, &permErr) {
+				t.Fatalf("expected *PermissionError, got %T (%v)", err, err)
+			}
+			if !errors.Is(err, ErrPermissionDenied) {
+				t.Fatalf("expected errors.Is(err, ErrPermissionDenied), got %v", err)
+			}
+			if tc.wantCode != "" && permErr.Code != tc.wantCode {
+				t.Errorf("permErr.Code = %q, want %q", permErr.Code, tc.wantCode)
+			}
+			if strings.Contains(err.Error(), "lin_api_secret_token") {
+				t.Errorf("secret leaked in error: %s", err.Error())
+			}
+		})
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExtractURLs(t *testing.T) {
@@ -154,5 +155,91 @@ func TestConsolidationCommentFormattingAndIdempotency(t *testing.T) {
 	}
 	if _, ok := HasCommentPrefix(comments, "Superseded [SHL-2]"); ok {
 		t.Fatal("expected false for non-matching prefix")
+	}
+}
+
+func TestExtractSupersededBy(t *testing.T) {
+	t0 := time.Date(2027, 1, 1, 1, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Minute)
+
+	cases := []struct {
+		name string
+		iss  Issue
+		want string
+	}{
+		{
+			name: "plain supersession comment on canceled issue",
+			iss: Issue{
+				CanonicalState: StateCanceled,
+				Comments: []Comment{
+					{ID: "c1", Body: "Superseded by SHL-250: replaced deliverable", CreatedAt: t0, UpdatedAt: t0},
+				},
+			},
+			want: "SHL-250",
+		},
+		{
+			name: "markdown link supersession comment from FormatConsolidationSourceComment",
+			iss: Issue{
+				CanonicalState: StateCanceled,
+				Comments: []Comment{
+					{
+						ID:        "c1",
+						Body:      FormatConsolidationSourceComment(ConsolidationModeSupersede, "SHL-4", "https://linear.app/shllai/issue/SHL-4", "Replacement", "Re-scoped"),
+						CreatedAt: t0,
+						UpdatedAt: t0,
+					},
+				},
+			},
+			want: "SHL-4",
+		},
+		{
+			name: "latest supersession comment wins",
+			iss: Issue{
+				CanonicalState: StateCanceled,
+				Comments: []Comment{
+					{ID: "c1", Body: "Superseded by shl-10", CreatedAt: t0, UpdatedAt: t0},
+					{ID: "c2", Body: "Superseded by shl-20", CreatedAt: t1, UpdatedAt: t1},
+				},
+			},
+			want: "SHL-20",
+		},
+		{
+			name: "ordinary canceled issue without supersession comment",
+			iss: Issue{
+				CanonicalState: StateCanceled,
+				Comments: []Comment{
+					{ID: "c1", Body: "Canceled due to scope cut"},
+				},
+			},
+			want: "",
+		},
+		{
+			name: "non-canceled issue ignores supersession comment",
+			iss: Issue{
+				CanonicalState: StateReady,
+				Comments: []Comment{
+					{ID: "c1", Body: "Superseded by SHL-250: reopened later"},
+				},
+			},
+			want: "",
+		},
+		{
+			name: "done issue ignores supersession comment",
+			iss: Issue{
+				CanonicalState: StateDone,
+				Comments: []Comment{
+					{ID: "c1", Body: "Superseded by SHL-250"},
+				},
+			},
+			want: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ExtractSupersededBy(tc.iss); got != tc.want {
+				t.Errorf("ExtractSupersededBy = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

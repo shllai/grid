@@ -51,6 +51,7 @@ import {
   shouldSuppressChord,
 } from "@/lib/keybindings";
 import { isModalOpen } from "@/lib/overlay-presence";
+import { buildPlanActiveControlsActions } from "@/lib/palette/plan";
 import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
 import {
   allTabIds,
@@ -71,6 +72,7 @@ import {
   GridV2PlanPickerDialog,
   type GridV2PlanPickerChoice,
 } from "./grid-v2-plan-picker-dialog";
+import { PLAN_TAB_COMMAND_EVENT } from "./grid-v2-plan-tab-view";
 import { GridV2Sidebar } from "./grid-v2-sidebar";
 import { GridV2Stage } from "./grid-v2-stage";
 
@@ -942,6 +944,33 @@ function GridV2InnerShell({
         );
       }
 
+      if (focusedTab.kind === "plan") {
+        actions.push(
+          ...buildPlanActiveControlsActions({
+            paused: Boolean(
+              planQueue?.detail &&
+                planQueue.detail.project.slug_id ===
+                  resolvePlanSlugFromProjectRef(focusedTab.plan?.project_ref ?? "") &&
+                planQueue.detail.project.paused,
+            ),
+            onTogglePause: () => {
+              document.dispatchEvent(
+                new CustomEvent(PLAN_TAB_COMMAND_EVENT, {
+                  detail: { tabId: focusedTab.id, type: "toggle_pause" },
+                }),
+              );
+            },
+            onRetarget: () => {
+              document.dispatchEvent(
+                new CustomEvent(PLAN_TAB_COMMAND_EVENT, {
+                  detail: { tabId: focusedTab.id, type: "retarget" },
+                }),
+              );
+            },
+          }),
+        );
+      }
+
       actions.push(
         {
           id: "grid-v2-focus-next-pane",
@@ -1014,6 +1043,7 @@ function GridV2InnerShell({
     handleOpenSettingsTab,
     keybindingHost.platform,
     maximizedTabId,
+    planQueue?.detail,
     selectedPage?.layout,
     selection.focused_tab_id,
     toast,

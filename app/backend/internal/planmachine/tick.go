@@ -204,6 +204,8 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	if policy.Authority == "" {
 		policy = linear.DefaultPolicy()
 	}
+	dispatchPaused := linear.IsPlanPaused(g.Project)
+	res.DispatchPaused = dispatchPaused
 
 	var opSnap PlanOperatorSnapshot
 	if env.PlanOperator != nil {
@@ -348,7 +350,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		// repair Linear to In Progress without spawning a duplicate tab.
 		// When live panes are known and the spawned pane is gone, fall through
 		// to retry instead of repairing a dead attempt.
-		if iss.CanonicalState == linear.StateReady && linear.IsAutoDispatchedMode(effMode) && !linear.IsAttentionFlagged(*iss) && hasAP && !apItem.Done &&
+		if !dispatchPaused && iss.CanonicalState == linear.StateReady && linear.IsAutoDispatchedMode(effMode) && !linear.IsAttentionFlagged(*iss) && hasAP && !apItem.Done &&
 			(paneAlive(apItem, panes) ||
 				(apItem.Pane == "" && len(apItem.EscalatedKeys) == 0) ||
 				(env.LivePanes == nil && len(apItem.EscalatedKeys) == 0)) {
@@ -357,20 +359,22 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			continue
 		}
 
-		if rk := retryKindFor(*iss, policy, apItem, hasAP, panes); rk != retryNone {
-			// The attempt is dropped only at dispatch: until then its record of
-			// the worktree must survive.
-			switch {
-			case !panesKnown:
-				res.Warnings = append(res.Warnings, iss.Identifier+" retry: live panes are unreadable, the earlier attempt is kept")
-			case opts.DryRun:
-				retries[iss.Identifier] = rk
-			case rk == retryDead && env.DropDead != nil:
-				retries[iss.Identifier] = rk
-			case rk == retryFinished && env.DropRetryable != nil:
-				retries[iss.Identifier] = rk
+		if !dispatchPaused {
+			if rk := retryKindFor(*iss, policy, apItem, hasAP, panes); rk != retryNone {
+				// The attempt is dropped only at dispatch: until then its record of
+				// the worktree must survive.
+				switch {
+				case !panesKnown:
+					res.Warnings = append(res.Warnings, iss.Identifier+" retry: live panes are unreadable, the earlier attempt is kept")
+				case opts.DryRun:
+					retries[iss.Identifier] = rk
+				case rk == retryDead && env.DropDead != nil:
+					retries[iss.Identifier] = rk
+				case rk == retryFinished && env.DropRetryable != nil:
+					retries[iss.Identifier] = rk
+				}
+				continue
 			}
-			continue
 		}
 
 		// Auto-reconcile a stale missing-result escalation once a delayed
@@ -631,7 +635,8 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 
 	var newlyDispatched bool
 	var dispatchedAny bool
-	for _, ci := range preDispatch.AIFrontier {
+	if !dispatchPaused {
+		for _, ci := range preDispatch.AIFrontier {
 		iss := ci.Issue
 		effExecMode := ci.EffectiveMode
 		modeSource := ci.ModeSource
@@ -874,6 +879,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		newlyDispatched = true
 		dispatchedAny = true
 		capacity.Take()
+		}
 	}
 
 	// ── 6. QUIESCENCE & NOTIFICATIONS ────────────────────────────────────────
@@ -882,7 +888,9 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	res.HITLQuiescent = finalFrontier.HITLQuiescent
 	res.PlanComplete = finalFrontier.PlanComplete
 
-	syncProjectStatus(ctx, env, g, finalFrontier, dispatchedAny, &res, opts.DryRun)
+	if !dispatchPaused {
+		syncProjectStatus(ctx, env, g, finalFrontier, dispatchedAny, &res, opts.DryRun)
+	}
 	notifyHuman(ctx, env, planKey, g, &res, opts.DryRun)
 
 	// If any issue moved to Done and newly unblocked work may need a follow-up

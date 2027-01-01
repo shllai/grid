@@ -667,3 +667,32 @@ func TestActiveAlert_OperatorHold(t *testing.T) {
 		t.Fatalf("expected RetryCommentPrefix to clear operator hold, got %q", kind)
 	}
 }
+
+func TestPolicyPaused_AndIsPlanPaused(t *testing.T) {
+	trueVal := true
+	falseVal := false
+
+	in := "## Goal\nShip it.\n\n## Policy\n- **authority:** `build`\n"
+	pausedMD := UpdateProjectPolicy(in, PolicyPatch{Paused: &trueVal})
+	pol := ParseProjectPolicy(pausedMD)
+	if !pol.Paused {
+		t.Fatalf("expected Policy.Paused=true, got false:\n%s", pausedMD)
+	}
+	resumedMD := UpdateProjectPolicy(pausedMD, PolicyPatch{Paused: &falseVal})
+	if strings.Contains(resumedMD, "paused") {
+		t.Fatalf("expected paused bullet removed when false:\n%s", resumedMD)
+	}
+	if pol := ParseProjectPolicy(resumedMD); pol.Paused {
+		t.Fatalf("expected Policy.Paused=false after clearing:\n%s", resumedMD)
+	}
+
+	if !IsPlanPaused(Project{State: "paused"}) {
+		t.Error("expected IsPlanPaused=true when Project.State=paused")
+	}
+	if !IsPlanPaused(Project{State: "started", Policy: ProjectPolicy{Paused: true}}) {
+		t.Error("expected IsPlanPaused=true when Policy.Paused=true")
+	}
+	if IsPlanPaused(Project{State: "started", Policy: ProjectPolicy{Paused: false}}) {
+		t.Error("expected IsPlanPaused=false when started and Policy.Paused=false")
+	}
+}

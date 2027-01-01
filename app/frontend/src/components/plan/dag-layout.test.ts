@@ -37,6 +37,7 @@ describe("computeDagLayout", () => {
     expect(res).toEqual({
       nodes: [],
       containers: [],
+      milestones: [],
       edges: [],
       waves: [],
       width: 0,
@@ -267,6 +268,76 @@ describe("computeDagLayout", () => {
     expect(res.edges).toHaveLength(1);
     expect(res.edges[0].id).toBe("SHL-18->SHL-17");
     expect(res.edges[0].status).toBe("canceled");
+  });
+
+  it("groups 3-layer Milestone -> Parent -> Leaf, collapses Milestones with bundled cross-milestone edges, and excludes related links", () => {
+    const milestones = [
+      { id: "ms-0", name: "M0 · Foundation", sort_order: 1 },
+      { id: "ms-1", name: "M1 · Controls", sort_order: 2, target_date: "2027-01-15" },
+    ];
+    const issues = [
+      makeIssue("SHL-1", {
+        milestone_id: "ms-0",
+        canonical_state: "Done",
+        bucket: "DONE",
+        blocks: ["SHL-2", "SHL-3"],
+      }),
+      makeIssue("SHL-2", {
+        milestone_id: "ms-0",
+        canonical_state: "Done",
+        bucket: "DONE",
+        blocked_by: ["SHL-1"],
+        blocks: ["SHL-3"],
+        related: ["SHL-99"],
+      }),
+      makeIssue("SHL-10", {
+        milestone_id: "ms-1",
+        canonical_state: "In Progress",
+        bucket: "CONTAINER",
+        has_sub_issues: true,
+      }),
+      makeIssue("SHL-3", {
+        milestone_id: "ms-1",
+        parent_key: "SHL-10",
+        canonical_state: "Ready",
+        bucket: "AI_READY",
+        blocked_by: ["SHL-1", "SHL-2"],
+        related: ["SHL-99"],
+      }),
+      makeIssue("SHL-99", {
+        canonical_state: "Ready",
+        bucket: "AI_READY",
+        related: ["SHL-2", "SHL-3"],
+      }),
+    ];
+
+    // Expanded: 2 native milestones + trailing __unassigned__ milestone for SHL-99
+    const expanded = computeDagLayout(issues, undefined, { milestones });
+    expect(expanded.milestones.map((m) => m.id)).toEqual(["ms-0", "ms-1", "__unassigned__"]);
+    expect(expanded.milestones[0].progress).toMatchObject({ totalCount: 2, doneCount: 2 });
+    expect(expanded.milestones[1].progress).toMatchObject({ totalCount: 1, doneCount: 0 });
+    expect(expanded.containers.map((c) => c.issue.identifier)).toEqual(["SHL-10"]);
+    // Edges: SHL-1->SHL-2, SHL-1->SHL-3, SHL-2->SHL-3 (zero edges from `related`)
+    expect(expanded.edges.map((e) => e.id).sort()).toEqual([
+      "SHL-1->SHL-2",
+      "SHL-1->SHL-3",
+      "SHL-2->SHL-3",
+    ]);
+
+    // Collapsed M0: hides SHL-1, SHL-2, and internal SHL-1->SHL-2; bundles SHL-1->SHL-3 & SHL-2->SHL-3 into __ms__:ms-0->SHL-3 (×2)
+    const collapsed = computeDagLayout(issues, undefined, {
+      milestones,
+      collapsedMilestoneIds: new Set(["ms-0"]),
+    });
+    expect(collapsed.nodes.map((n) => n.issue.identifier)).toEqual(["SHL-3", "SHL-99"]);
+    const ms0 = collapsed.milestones.find((m) => m.id === "ms-0")!;
+    expect(ms0.collapsed).toBe(true);
+    expect(ms0.outgoingBlockedCount).toBe(2);
+    expect(collapsed.edges).toHaveLength(1);
+    expect(collapsed.edges[0].id).toBe("__ms__:ms-0->SHL-3");
+    expect(collapsed.edges[0].bundledCount).toBe(2);
+    expect(collapsed.edges[0].status).toBe("satisfied");
+    expect(collapsed.edges[0].bundledPairs?.map((p) => p.fromKey).sort()).toEqual(["SHL-1", "SHL-2"]);
   });
 });
 

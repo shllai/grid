@@ -95,6 +95,7 @@ type TickResult struct {
 	OwnerHost       string                 `json:"owner_host,omitempty"`
 	Skipped         bool                   `json:"skipped,omitempty"`
 	SkipReason      string                 `json:"skip_reason,omitempty"`
+	DispatchPaused  bool                   `json:"dispatch_paused,omitempty"`
 	DryRun          bool                   `json:"dry_run,omitempty"`
 	Changed         bool                   `json:"changed"`
 	Actions         []Action               `json:"actions"`

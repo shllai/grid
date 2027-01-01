@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getPlan,
+  newPlanOpId,
+  pausePlan,
   type PlanBucket,
   type PlanDetail,
   type PlanIssue,
@@ -17,6 +19,7 @@ import {
 } from "@/components/plan/dag-canvas";
 import { computeDagLayout, filterVisiblePlanIssues } from "@/components/plan/dag-layout";
 import { IssueInspector } from "@/components/plan/issue-inspector";
+import { PlanRetargetModal } from "@/components/plan/plan-retarget-modal";
 import {
   BUCKET_META,
   KIND_BADGE_CLASS,
@@ -31,7 +34,16 @@ import { setComposeText } from "@/lib/compose-draft-store";
 import {
   adaptGridV2PlanView,
   gridV2TabAddressView,
+  serializePlanViewportFilters,
 } from "@/lib/grid-v2-view-adapters";
+import {
+  buildMilestoneListGroups,
+  classifyPlanStateError,
+  formatWorkerStillRunningNotice,
+  getDirectStateAction,
+  type PlanStateMutationErrorInfo,
+  transitionSinglePlanIssue,
+} from "@/components/plan/plan-state-helpers";
 import type { PlanArtifact } from "@/lib/plan-artifacts";
 import type {
   PlanBinding,
@@ -44,10 +56,19 @@ import type {
 const VIEWPORT_DEBOUNCE_MS = 250;
 const WIDE_INSPECTOR_MIN_WIDTH = 720;
 
+export const PLAN_TAB_COMMAND_EVENT = "grid:plan-tab-command";
+
+export interface PlanActionCommand {
+  id: number;
+  type: "toggle_pause" | "retarget";
+  issueKey?: string;
+}
+
 export interface PlanTabSummary {
   done: number;
   total: number;
   zoom: number;
+  paused?: boolean;
 }
 
 export interface GridV2PlanTabViewProps {
@@ -56,6 +77,7 @@ export interface GridV2PlanTabViewProps {
   selection: WorkspaceSelection;
   liveViews?: boolean;
   zoomCommand?: DagZoomCommand | null;
+  actionCommand?: PlanActionCommand | null;
   onFocusTab: (tabId: string) => void;
   onSelectTab?: (tabId: string) => void;
   onUpdateViewport?: (tabId: string, viewport: PlanTabViewport) => void;
@@ -190,6 +212,7 @@ export function GridV2PlanTabView({
   selection,
   liveViews = false,
   zoomCommand = null,
+  actionCommand = null,
   onFocusTab,
   onSelectTab,
   onUpdateViewport,
@@ -253,6 +276,12 @@ export function GridV2PlanTabView({
   const [narrowInspectorOpen, setNarrowInspectorOpen] = useState(false);
   const [wideInspectorOpen, setWideInspectorOpen] = useState(true);
   const [previewArtifact, setPreviewArtifact] = useState<PlanArtifact | null>(null);
+  const [listBusyKey, setListBusyKey] = useState<string | null>(null);
+  const [listStateError, setListStateError] = useState<PlanStateMutationErrorInfo | null>(null);
+  const [listStateNotice, setListStateNotice] = useState<string | null>(null);
+  const [retargetOpen, setRetargetOpen] = useState(false);
+  const [retargetKeys, setRetargetKeys] = useState<string[] | undefined>(undefined);
+  const [pauseBusy, setPauseBusy] = useState(false);
   const [liveZoom, setLiveZoom] = useState<number>(
     typeof viewport.zoom === "number" && viewport.zoom > 0 ? viewport.zoom : 1,
   );
@@ -353,12 +382,41 @@ export function GridV2PlanTabView({
     return visibleIssues.filter((i) => normalizeBucket(i) === filters.bucket);
   }, [filters.bucket, visibleIssues]);
 
+  const collapsedMilestoneIds = useMemo(
+    () => new Set(filters.collapsedMilestones ?? []),
+    [filters.collapsedMilestones],
+  );
+
+  const handleToggleMilestone = useCallback(
+    (milestoneId: string) => {
+      const baseViewport = persistedViewportRef.current;
+      const nextSet = new Set(filters.collapsedMilestones ?? []);
+      if (nextSet.has(milestoneId)) nextSet.delete(milestoneId);
+      else nextSet.add(milestoneId);
+      const nextCollapsed = Array.from(nextSet).sort();
+      const nextFilters = serializePlanViewportFilters(
+        {
+          ...filters,
+          collapsedMilestones: nextCollapsed,
+        },
+        baseViewport.filters,
+      );
+      onUpdateViewportRef.current?.(tab.id, {
+        ...baseViewport,
+        filters: nextFilters,
+      });
+    },
+    [filters, tab.id],
+  );
+
   const layout = useMemo(
     () =>
-      computeDagLayout(detail?.issues ?? [], detail?.project.policy, {
+      computeDagLayout(detail?.issues ?? [], detail?.project?.policy, {
         showCanceled: filters.showCanceled,
+        milestones: detail?.milestones,
+        collapsedMilestoneIds,
       }),
-    [detail?.issues, detail?.project.policy, filters.showCanceled],
+    [collapsedMilestoneIds, detail?.issues, detail?.milestones, detail?.project?.policy, filters.showCanceled],
   );
 
   const hiddenCanceledCount = filters.showCanceled
@@ -385,12 +443,14 @@ export function GridV2PlanTabView({
   );
   const totalCount = detail?.issues.length ?? 0;
 
+  const isPaused = Boolean(detail?.project?.paused);
+
   useEffect(() => {
     onPlanSummaryChange?.(
       tab.id,
-      detail ? { done: doneCount, total: totalCount, zoom: liveZoom } : null,
+      detail ? { done: doneCount, total: totalCount, zoom: liveZoom, paused: isPaused } : null,
     );
-  }, [detail, doneCount, liveZoom, onPlanSummaryChange, tab.id, totalCount]);
+  }, [detail, doneCount, isPaused, liveZoom, onPlanSummaryChange, tab.id, totalCount]);
 
   useEffect(() => {
     return () => {
@@ -417,6 +477,85 @@ export function GridV2PlanTabView({
       () => {},
     );
   }, [livePlan, slugId]);
+
+  const handleTogglePause = useCallback(() => {
+    if (!detail || pauseBusy || isDisconnected) return;
+    const nextPaused = !detail.project.paused;
+    setPauseBusy(true);
+    void pausePlan(detail.project.slug_id, nextPaused, { op_id: newPlanOpId() })
+      .then((res) => {
+        toast?.addToast(
+          res.paused
+            ? "Plan dispatch paused (running workers continue)."
+            : "Plan dispatch resumed.",
+          "info",
+        );
+        refetchQuietly();
+      })
+      .catch((err: unknown) => {
+        toast?.addToast(classifyPlanStateError(err).message, "error");
+      })
+      .finally(() => {
+        setPauseBusy(false);
+      });
+  }, [detail, isDisconnected, pauseBusy, refetchQuietly, toast]);
+
+  const handleOpenRetarget = useCallback((issueKey?: string) => {
+    setRetargetKeys(issueKey ? [issueKey] : undefined);
+    setRetargetOpen(true);
+  }, []);
+
+  const lastActionCmdIdRef = useRef<number>(0);
+  useEffect(() => {
+    if (!actionCommand || actionCommand.id === lastActionCmdIdRef.current) return;
+    lastActionCmdIdRef.current = actionCommand.id;
+    if (actionCommand.type === "toggle_pause") {
+      handleTogglePause();
+    } else if (actionCommand.type === "retarget") {
+      handleOpenRetarget(actionCommand.issueKey);
+    }
+  }, [actionCommand, handleOpenRetarget, handleTogglePause]);
+
+  useEffect(() => {
+    const onPlanCmd = (ev: Event) => {
+      if (!(ev instanceof CustomEvent)) return;
+      if (ev.detail?.tabId !== tab.id) return;
+      if (ev.detail?.type === "toggle_pause") {
+        handleTogglePause();
+      } else if (ev.detail?.type === "retarget") {
+        handleOpenRetarget(typeof ev.detail?.issueKey === "string" ? ev.detail.issueKey : undefined);
+      }
+    };
+    document.addEventListener(PLAN_TAB_COMMAND_EVENT, onPlanCmd);
+    return () => document.removeEventListener(PLAN_TAB_COMMAND_EVENT, onPlanCmd);
+  }, [handleOpenRetarget, handleTogglePause, tab.id]);
+
+  const handleListStateAction = useCallback(
+    (iss: PlanIssue) => {
+      if (!detail || listBusyKey || isDisconnected) return;
+      const action = getDirectStateAction(iss, detail);
+      if (!action) return;
+      setListBusyKey(iss.identifier);
+      setListStateError(null);
+      setListStateNotice(null);
+      void transitionSinglePlanIssue(detail.project.slug_id, iss, action.targetState)
+        .then((res) => {
+          const notice = formatWorkerStillRunningNotice(iss.identifier, res);
+          if (notice) {
+            setListStateNotice(notice);
+            toast?.addToast(notice, "info");
+          }
+          refetchQuietly();
+        })
+        .catch((err: unknown) => {
+          setListStateError(classifyPlanStateError(err));
+        })
+        .finally(() => {
+          setListBusyKey(null);
+        });
+    },
+    [detail, isDisconnected, listBusyKey, refetchQuietly, toast],
+  );
 
   const handleOpenClearQueue = useCallback(
     (focusKey?: string) => {
@@ -450,6 +589,11 @@ export function GridV2PlanTabView({
     [tab.id],
   );
 
+  const milestoneListGroups = useMemo(
+    () => buildMilestoneListGroups(filteredIssues, detail?.milestones ?? [], detail?.issues ?? []),
+    [detail?.issues, detail?.milestones, filteredIssues],
+  );
+
   const groupedListBuckets = useMemo(() => {
     const byBucket = new Map<PlanBucket, PlanIssue[]>();
     for (const iss of filteredIssues) {
@@ -463,6 +607,95 @@ export function GridV2PlanTabView({
       issues: byBucket.get(bk) ?? [],
     })).filter((g) => g.issues.length > 0);
   }, [filteredIssues]);
+
+  const renderListRow = (iss: PlanIssue) => {
+    const bucket = normalizeBucket(iss);
+    const selected = iss.identifier === selectedIssue?.identifier;
+    const prInfo = describePRPill(iss.pr);
+    const kindCls =
+      KIND_BADGE_CLASS[iss.kind] ?? "text-text-secondary border-border bg-bg-inset";
+    const stateAction = detail ? getDirectStateAction(iss, detail) : null;
+    const rowBusy = listBusyKey === iss.identifier;
+    const supersededBy = iss.superseded_by?.trim();
+
+    return (
+      <div
+        key={iss.identifier}
+        data-testid={`grid-v2-plan-list-row-${tab.id}-${iss.identifier}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          handleSelectIssue(iss.identifier);
+        }}
+        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded border px-2.5 py-1.5 transition-colors ${
+          selected
+            ? "border-accent bg-accent/10 text-text-primary"
+            : "border-border bg-bg-card text-text-secondary hover:border-accent/60 hover:text-text-primary"
+        }`}
+      >
+        <button
+          type="button"
+          aria-pressed={selected}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleSelectIssue(iss.identifier);
+          }}
+          className="flex flex-1 items-center gap-2 min-w-0 text-left"
+        >
+          <span className="font-bold text-text-primary shrink-0">{iss.identifier}</span>
+          <span
+            className={`truncate ${
+              supersededBy
+                ? "italic text-text-secondary"
+                : bucket === "CANCELED"
+                  ? "line-through"
+                  : ""
+            }`}
+          >
+            {iss.title}
+          </span>
+        </button>
+        <span className="flex items-center gap-1 shrink-0">
+          {supersededBy && (
+            <span
+              data-testid={`grid-v2-plan-list-superseded-${tab.id}-${iss.identifier}`}
+              className="rounded-full border border-amber-400/50 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-amber-300"
+            >
+              Superseded → {supersededBy}
+            </span>
+          )}
+          {iss.kind && (
+            <span
+              className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${kindCls}`}
+            >
+              {iss.kind}
+            </span>
+          )}
+          {prInfo && (
+            <span
+              className={`rounded border px-1 py-0.5 text-[9px] font-semibold leading-none ${prInfo.toneClass}`}
+            >
+              {prInfo.text}
+            </span>
+          )}
+          {stateAction && (
+            <button
+              type="button"
+              data-testid={`grid-v2-plan-list-state-btn-${tab.id}-${iss.identifier}`}
+              disabled={Boolean(listBusyKey) || isDisconnected}
+              title={stateAction.title}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleListStateAction(iss);
+              }}
+              className="rounded border border-border bg-bg-primary px-1.5 py-0.5 text-[9.5px] font-semibold text-text-primary hover:border-accent disabled:opacity-45"
+            >
+              {rowBusy ? "…" : stateAction.label}
+            </button>
+          )}
+        </span>
+      </div>
+    );
+  };
 
   const isWide = containerWidth >= WIDE_INSPECTOR_MIN_WIDTH;
   const showInspector = isWide ? wideInspectorOpen : narrowInspectorOpen;
@@ -529,6 +762,24 @@ export function GridV2PlanTabView({
             </div>
           )}
 
+          {detail.project?.paused && (
+            <div
+              role="status"
+              data-testid={`grid-v2-plan-paused-${tab.id}`}
+              className="flex items-center justify-between gap-2 border-b border-signal-yellow/60 bg-signal-yellow/10 px-3 py-1 text-[11px] text-signal-yellow shrink-0"
+            >
+              <span>⏸ Dispatch paused — running workers continue; no new launches.</span>
+              <button
+                type="button"
+                disabled={pauseBusy || isDisconnected}
+                onClick={handleTogglePause}
+                className="rounded border border-signal-yellow/60 bg-bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-signal-yellow hover:border-signal-yellow disabled:opacity-45"
+              >
+                ▶ Resume
+              </button>
+            </div>
+          )}
+
           <div
             className={`relative flex-1 min-h-0 min-w-0 ${
               isWide && showInspector
@@ -543,6 +794,7 @@ export function GridV2PlanTabView({
                   selectedKey={selectedIssue?.identifier ?? null}
                   filterBucket={filters.bucket}
                   onSelectIssue={handleSelectIssue}
+                  onToggleMilestone={handleToggleMilestone}
                   hiddenCanceledCount={hiddenCanceledCount}
                   initialViewport={initialDagViewport}
                   zoomCommand={zoomCommand}
@@ -554,12 +806,86 @@ export function GridV2PlanTabView({
                   data-testid={`grid-v2-plan-list-${tab.id}`}
                   className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3"
                 >
-                  {groupedListBuckets.length === 0 ? (
+                  {listStateError && (
+                    <div
+                      role="alert"
+                      data-testid={`grid-v2-plan-list-error-${tab.id}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-signal-red/60 bg-signal-red/10 px-2.5 py-1.5 text-[11px] text-signal-red"
+                    >
+                      <span>{listStateError.message}</span>
+                      {listStateError.kind === "stale" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setListStateError(null);
+                            refetchQuietly();
+                          }}
+                          className="rounded border border-signal-red/60 bg-bg-primary px-2 py-0.5 text-[10px] font-semibold text-text-primary hover:border-accent"
+                        >
+                          Refresh
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {listStateNotice && (
+                    <div
+                      role="status"
+                      data-testid={`grid-v2-plan-list-notice-${tab.id}`}
+                      className="rounded border border-signal-yellow/60 bg-signal-yellow/10 px-2.5 py-1.5 text-[11px] text-signal-yellow"
+                    >
+                      {listStateNotice}
+                    </div>
+                  )}
+
+                  {filteredIssues.length === 0 ? (
                     <div className="flex h-full min-h-[160px] items-center justify-center text-xs text-text-secondary">
                       {hiddenCanceledCount > 0
                         ? "All issues in this plan are canceled. Enable Show canceled to view them."
                         : "No issues match the current filter."}
                     </div>
+                  ) : milestoneListGroups.length > 0 ? (
+                    milestoneListGroups.map((grp) => {
+                      const collapsed = collapsedMilestoneIds.has(grp.id);
+                      const allDone = grp.totalCount > 0 && grp.doneCount === grp.totalCount;
+                      return (
+                        <section
+                          key={grp.id}
+                          data-testid={`grid-v2-plan-list-milestone-${tab.id}-${grp.id}`}
+                          className="space-y-1.5 rounded-md border border-border/80 bg-bg-card/40 p-2"
+                        >
+                          <div className="flex items-center gap-2 text-[11px] font-bold text-text-primary">
+                            <button
+                              type="button"
+                              data-testid={`grid-v2-plan-list-milestone-toggle-${tab.id}-${grp.id}`}
+                              aria-expanded={!collapsed}
+                              onClick={() => handleToggleMilestone(grp.id)}
+                              className="inline-flex h-5 w-5 items-center justify-center rounded border border-border bg-bg-primary text-[10px] text-text-secondary hover:border-accent hover:text-text-primary"
+                            >
+                              {collapsed ? "▸" : "▾"}
+                            </button>
+                            <span className="truncate">{grp.name}</span>
+                            {grp.targetDate && (
+                              <span className="rounded border border-border px-1 py-0.5 text-[9.5px] font-normal text-text-muted">
+                                {grp.targetDate}
+                              </span>
+                            )}
+                            <span
+                              className={`ml-auto text-[10px] tabular-nums ${
+                                allDone ? "text-accent-green" : "text-text-secondary"
+                              }`}
+                            >
+                              {grp.doneCount}/{grp.totalCount}
+                              {allDone ? " ✓" : ""}
+                            </span>
+                          </div>
+                          {!collapsed && (
+                            <div className="space-y-1 pl-1">
+                              {grp.issues.map((iss) => renderListRow(iss))}
+                            </div>
+                          )}
+                        </section>
+                      );
+                    })
                   ) : (
                     groupedListBuckets.map(({ bucket, issues }) => {
                       const meta = BUCKET_META[bucket];
@@ -578,59 +904,7 @@ export function GridV2PlanTabView({
                             <span className="text-text-muted">({issues.length})</span>
                           </div>
                           <div className="space-y-1">
-                            {issues.map((iss) => {
-                              const selected = iss.identifier === selectedIssue?.identifier;
-                              const prInfo = describePRPill(iss.pr);
-                              const kindCls =
-                                KIND_BADGE_CLASS[iss.kind] ??
-                                "text-text-secondary border-border bg-bg-inset";
-                              return (
-                                <button
-                                  key={iss.identifier}
-                                  type="button"
-                                  data-testid={`grid-v2-plan-list-row-${tab.id}-${iss.identifier}`}
-                                  aria-pressed={selected}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleSelectIssue(iss.identifier);
-                                  }}
-                                  className={`flex w-full items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left transition-colors ${
-                                    selected
-                                      ? "border-accent bg-accent/10 text-text-primary"
-                                      : "border-border bg-bg-card text-text-secondary hover:border-accent/60 hover:text-text-primary"
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2 min-w-0">
-                                    <span className="font-bold text-text-primary shrink-0">
-                                      {iss.identifier}
-                                    </span>
-                                    <span
-                                      className={`truncate ${
-                                        bucket === "CANCELED" ? "line-through" : ""
-                                      }`}
-                                    >
-                                      {iss.title}
-                                    </span>
-                                  </span>
-                                  <span className="flex items-center gap-1 shrink-0">
-                                    {iss.kind && (
-                                      <span
-                                        className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${kindCls}`}
-                                      >
-                                        {iss.kind}
-                                      </span>
-                                    )}
-                                    {prInfo && (
-                                      <span
-                                        className={`rounded border px-1 py-0.5 text-[9px] font-semibold leading-none ${prInfo.toneClass}`}
-                                      >
-                                        {prInfo.text}
-                                      </span>
-                                    )}
-                                  </span>
-                                </button>
-                              );
-                            })}
+                            {issues.map((iss) => renderListRow(iss))}
                           </div>
                         </section>
                       );
@@ -688,6 +962,8 @@ export function GridV2PlanTabView({
                     onSelectIssue={handleSelectIssue}
                     onOpenClearQueue={handleOpenClearQueue}
                     onMutated={refetchQuietly}
+                    onRefreshPlan={() => void livePlan.refresh()}
+                    onOpenRetarget={handleOpenRetarget}
                     onDiscussWithOperator={handleDiscussIssue}
                     onPreviewArtifact={setPreviewArtifact}
                   />
@@ -698,6 +974,18 @@ export function GridV2PlanTabView({
             )}
           </div>
         </>
+      )}
+
+      {detail && (
+        <PlanRetargetModal
+          open={retargetOpen}
+          slug={detail.project.slug_id}
+          initialIssueKeys={retargetKeys}
+          isDisconnected={isDisconnected}
+          onClose={() => setRetargetOpen(false)}
+          onApplied={() => refetchQuietly()}
+          onSelectIssue={handleSelectIssue}
+        />
       )}
 
       {previewArtifact && (

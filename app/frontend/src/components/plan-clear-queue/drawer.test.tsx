@@ -160,7 +160,7 @@ describe("ClearQueueDrawer", () => {
   });
 
   it("confirms before canceling and offers retry only on a stuck agent", async () => {
-    vi.mocked(movePlanIssue).mockResolvedValue(woke());
+    vi.mocked(movePlanIssue).mockResolvedValue({ ...woke(), issue: "X-3", state: "Canceled" });
     mount(stuck);
     await ready();
     expect(screen.queryByRole("button", { name: "✓ Finalize & Next" })).toBeNull();
@@ -214,7 +214,7 @@ describe("ClearQueueDrawer", () => {
   });
 
   it("retries a stuck agent", async () => {
-    vi.mocked(movePlanIssue).mockResolvedValue(woke());
+    vi.mocked(movePlanIssue).mockResolvedValue({ ...woke(), issue: "X-3", state: "Ready" });
     mount(stuck, card("X-1"));
     await ready();
     await act(async () => void fireEvent.click(button("↺ Retry → Ready")));
@@ -223,7 +223,7 @@ describe("ClearQueueDrawer", () => {
   });
 
   it("renders upstream_drift label and retries it", async () => {
-    vi.mocked(movePlanIssue).mockResolvedValue(woke());
+    vi.mocked(movePlanIssue).mockResolvedValue({ ...woke(), issue: "X-4", state: "Ready" });
     const drift = card("X-4", {
       kind: "build",
       type: "upstream_drift",

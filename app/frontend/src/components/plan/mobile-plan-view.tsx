@@ -20,6 +20,13 @@ import type { DagLayoutResult } from "./dag-layout";
 import { IssueInspector } from "./issue-inspector";
 import { BUCKET_META, describePRPill, normalizeBucket } from "./plan-buckets";
 import { PlanOperatorPane } from "./plan-operator-pane";
+import {
+  buildMilestoneListGroups,
+  classifyPlanStateError,
+  formatWorkerStillRunningNotice,
+  getDirectStateAction,
+  transitionSinglePlanIssue,
+} from "./plan-state-helpers";
 
 const MOBILE_BUCKET_ORDER: readonly PlanBucket[] = [
   "AI_RUNNING",
@@ -54,6 +61,10 @@ export function MobilePlanView({
   onSelectIssue,
   onOpenClearQueue,
   onMutated,
+  onRefreshPlan,
+  onTogglePause,
+  pauseBusy = false,
+  onOpenRetarget,
   onDiscussWithOperator,
   onPreviewArtifact,
   tab,
@@ -85,6 +96,10 @@ export function MobilePlanView({
   onSelectIssue: (key: string) => void;
   onOpenClearQueue: (focusKey?: string) => void;
   onMutated: () => void;
+  onRefreshPlan?: () => void;
+  onTogglePause?: () => void;
+  pauseBusy?: boolean;
+  onOpenRetarget?: (issueKey?: string) => void;
   onDiscussWithOperator?: (issue: PlanIssue, prompt: string) => void;
   onPreviewArtifact?: (artifact: PlanArtifact) => void;
   tab?: "frontier" | "graph" | "operator";
@@ -103,6 +118,8 @@ export function MobilePlanView({
     onTabChange?.(next);
   };
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [collapsedMilestones, setCollapsedMilestones] = useState<Set<string>>(() => new Set());
+  const [stateBusyKey, setStateBusyKey] = useState<string | null>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const { addToast } = useToast();
@@ -149,6 +166,40 @@ export function MobilePlanView({
         addToast(err instanceof Error ? err.message : String(err));
       });
   };
+
+  const quickMoveState = (iss: PlanIssue) => {
+    if (stateBusyKey || isDisconnected) return;
+    const action = getDirectStateAction(iss, detail);
+    if (!action) return;
+    setStateBusyKey(iss.identifier);
+    void transitionSinglePlanIssue(detail.project.slug_id, iss, action.targetState)
+      .then((res) => {
+        const notice = formatWorkerStillRunningNotice(iss.identifier, res);
+        if (notice) addToast(notice, "info");
+        onMutated();
+      })
+      .catch((err: unknown) => {
+        addToast(classifyPlanStateError(err).message, "error");
+      })
+      .finally(() => {
+        setStateBusyKey(null);
+      });
+  };
+
+  const toggleMobileMilestone = (msId: string) => {
+    setCollapsedMilestones((prev) => {
+      const next = new Set(prev);
+      if (next.has(msId)) next.delete(msId);
+      else next.add(msId);
+      return next;
+    });
+  };
+
+  const milestoneGroups = buildMilestoneListGroups(
+    visibleIssues,
+    detail.milestones ?? [],
+    detail.issues,
+  );
 
   return (
     <div
@@ -234,6 +285,34 @@ export function MobilePlanView({
           >
             Needs You ({needsYouCount})
           </button>
+
+          {onTogglePause && (
+            <button
+              type="button"
+              data-testid="mobile-plan-pause"
+              aria-pressed={Boolean(detail.project.paused)}
+              disabled={pauseBusy || isDisconnected}
+              onClick={onTogglePause}
+              className={`${controlClass({ variant: "wide" })} min-h-[28px] coarse:min-h-[36px] shrink-0 px-2 font-mono text-[10.5px] font-semibold ${
+                detail.project.paused
+                  ? "border-signal-yellow bg-signal-yellow/15 text-signal-yellow"
+                  : "border-border text-text-primary"
+              } disabled:opacity-45`}
+            >
+              {detail.project.paused ? "▶ Resume" : "⏸ Pause"}
+            </button>
+          )}
+          {onOpenRetarget && (
+            <button
+              type="button"
+              data-testid="mobile-plan-retarget"
+              disabled={isDisconnected}
+              onClick={() => onOpenRetarget()}
+              className={`${controlClass({ variant: "wide" })} min-h-[28px] coarse:min-h-[36px] shrink-0 border-signal-yellow/60 px-2 font-mono text-[10.5px] font-semibold text-signal-yellow disabled:opacity-45`}
+            >
+              Retarget…
+            </button>
+          )}
         </div>
 
         {executionHostOptions.length > 0 && (
@@ -332,6 +411,15 @@ export function MobilePlanView({
       </div>
 
       {/* Disconnected stale indicator (separate from Linear rate-limit staleness) */}
+      {detail.project.paused && (
+        <div
+          role="status"
+          data-testid="mobile-plan-paused-banner"
+          className="border-b border-signal-yellow/60 bg-signal-yellow/10 px-3 py-1.5 font-mono text-[10.5px] text-signal-yellow"
+        >
+          ⏸ Dispatch paused — running workers continue; no new launches.
+        </div>
+      )}
       {isDisconnected && (
         <div
           role="status"
@@ -459,58 +547,173 @@ export function MobilePlanView({
               )}
             </section>
 
-            {/* Remaining buckets */}
-            {MOBILE_BUCKET_ORDER.map((bk) => {
-              const list = visibleIssues.filter((i) => normalizeBucket(i) === bk);
-              if (list.length === 0) return null;
-              const bm = BUCKET_META[bk];
-              return (
-                <section key={bk} className="flex flex-col gap-1.5">
-                  <div
-                    className="flex items-center justify-between font-mono text-[10px] font-bold uppercase tracking-wider"
-                    style={{ color: bm.color }}
-                  >
-                    <span>
-                      {bm.label} ({bk})
-                    </span>
-                    <span>{list.length}</span>
-                  </div>
-                  {list.map((iss) => {
-                    const prInfo = describePRPill(iss.pr);
-                    return (
+            {/* Remaining buckets (grouped by Milestone when native Milestones exist) */}
+            {milestoneGroups.length > 0
+              ? milestoneGroups.map((grp) => {
+                  const collapsed = collapsedMilestones.has(grp.id);
+                  const allDone = grp.totalCount > 0 && grp.doneCount === grp.totalCount;
+                  return (
+                    <section
+                      key={grp.id}
+                      data-testid={`mobile-milestone-group-${grp.id}`}
+                      className="flex flex-col gap-1.5 rounded-lg border border-border bg-bg-card/50 p-2"
+                    >
                       <button
-                        key={iss.identifier}
                         type="button"
-                        onClick={() => openIssueSheet(iss.identifier)}
-                        className={`flex w-full flex-col gap-1 rounded-md border border-border bg-bg-card p-2 text-left ${bm.nodeAccentClass}`}
+                        aria-expanded={!collapsed}
+                        data-testid={`mobile-milestone-toggle-${grp.id}`}
+                        onClick={() => toggleMobileMilestone(grp.id)}
+                        className="flex min-h-[28px] coarse:min-h-[36px] items-center justify-between gap-2 font-mono text-[11px] font-bold text-text-primary"
                       >
-                        <div className="flex w-full items-center justify-between font-mono text-[10px] text-text-secondary">
-                          <span>
-                            {bk === "CONTAINER" ? "▭ " : ""}
-                            {iss.identifier}
-                            {iss.kind ? ` · ${iss.kind}` : ""}
-                          </span>
-                          <span>{iss.repo || "plan"}</span>
-                        </div>
-                        <div className="text-xs font-semibold text-text-primary">{iss.title}</div>
-                        <div className="flex w-full flex-wrap items-center justify-between gap-1">
-                          <span className="truncate font-mono text-[10px] text-text-secondary">
-                            {iss.explanation?.why || iss.reason || iss.canonical_state}
-                          </span>
-                          {prInfo && (
-                            <span
-                              className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${prInfo.toneClass}`}
-                            >
-                              {prInfo.text}
-                            </span>
-                          )}
-                        </div>
+                        <span className="flex items-center gap-1.5 truncate">
+                          <span>{collapsed ? "▸" : "▾"}</span>
+                          <span className="truncate">{grp.name}</span>
+                        </span>
+                        <span className={allDone ? "text-accent-green" : "text-text-secondary"}>
+                          {grp.doneCount}/{grp.totalCount}
+                          {allDone ? " ✓" : ""}
+                        </span>
                       </button>
-                    );
-                  })}
-                </section>
-              );
-            })}
+                      {!collapsed &&
+                        grp.issues.map((iss) => {
+                          const bk = normalizeBucket(iss);
+                          const bm = BUCKET_META[bk];
+                          const prInfo = describePRPill(iss.pr);
+                          const stateAction = getDirectStateAction(iss, detail);
+                          const rowBusy = stateBusyKey === iss.identifier;
+                          return (
+                            <div
+                              key={iss.identifier}
+                              className={`flex w-full flex-col gap-1 rounded-md border border-border bg-bg-card p-2 ${bm.nodeAccentClass}`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => openIssueSheet(iss.identifier)}
+                                className="w-full text-left"
+                              >
+                                <div className="flex w-full items-center justify-between font-mono text-[10px] text-text-secondary">
+                                  <span>
+                                    {bk === "CONTAINER" ? "▭ " : ""}
+                                    {iss.identifier}
+                                    {iss.kind ? ` · ${iss.kind}` : ""}
+                                  </span>
+                                  <span>{bm.short}</span>
+                                </div>
+                                <div className="text-xs font-semibold text-text-primary">
+                                  {iss.title}
+                                </div>
+                              </button>
+                              <div className="flex w-full flex-wrap items-center justify-between gap-1">
+                                <span className="truncate font-mono text-[10px] text-text-secondary">
+                                  {iss.superseded_by
+                                    ? `Superseded → ${iss.superseded_by}`
+                                    : iss.explanation?.why || iss.reason || iss.canonical_state}
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  {prInfo && (
+                                    <span
+                                      className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${prInfo.toneClass}`}
+                                    >
+                                      {prInfo.text}
+                                    </span>
+                                  )}
+                                  {stateAction && (
+                                    <button
+                                      type="button"
+                                      data-testid={`mobile-list-state-btn-${iss.identifier}`}
+                                      disabled={Boolean(stateBusyKey) || isDisconnected}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        quickMoveState(iss);
+                                      }}
+                                      className="min-h-[26px] coarse:min-h-[36px] rounded border border-border bg-bg-primary px-2 font-mono text-[10px] font-semibold text-text-primary disabled:opacity-45"
+                                    >
+                                      {rowBusy ? "…" : stateAction.label}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </section>
+                  );
+                })
+              : MOBILE_BUCKET_ORDER.map((bk) => {
+                  const list = visibleIssues.filter((i) => normalizeBucket(i) === bk);
+                  if (list.length === 0) return null;
+                  const bm = BUCKET_META[bk];
+                  return (
+                    <section key={bk} className="flex flex-col gap-1.5">
+                      <div
+                        className="flex items-center justify-between font-mono text-[10px] font-bold uppercase tracking-wider"
+                        style={{ color: bm.color }}
+                      >
+                        <span>
+                          {bm.label} ({bk})
+                        </span>
+                        <span>{list.length}</span>
+                      </div>
+                      {list.map((iss) => {
+                        const prInfo = describePRPill(iss.pr);
+                        const stateAction = getDirectStateAction(iss, detail);
+                        const rowBusy = stateBusyKey === iss.identifier;
+                        return (
+                          <div
+                            key={iss.identifier}
+                            className={`flex w-full flex-col gap-1 rounded-md border border-border bg-bg-card p-2 ${bm.nodeAccentClass}`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => openIssueSheet(iss.identifier)}
+                              className="w-full text-left"
+                            >
+                              <div className="flex w-full items-center justify-between font-mono text-[10px] text-text-secondary">
+                                <span>
+                                  {bk === "CONTAINER" ? "▭ " : ""}
+                                  {iss.identifier}
+                                  {iss.kind ? ` · ${iss.kind}` : ""}
+                                </span>
+                                <span>{iss.repo || "plan"}</span>
+                              </div>
+                              <div className="text-xs font-semibold text-text-primary">
+                                {iss.title}
+                              </div>
+                            </button>
+                            <div className="flex w-full flex-wrap items-center justify-between gap-1">
+                              <span className="truncate font-mono text-[10px] text-text-secondary">
+                                {iss.explanation?.why || iss.reason || iss.canonical_state}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                {prInfo && (
+                                  <span
+                                    className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${prInfo.toneClass}`}
+                                  >
+                                    {prInfo.text}
+                                  </span>
+                                )}
+                                {stateAction && (
+                                  <button
+                                    type="button"
+                                    data-testid={`mobile-list-state-btn-${iss.identifier}`}
+                                    disabled={Boolean(stateBusyKey) || isDisconnected}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      quickMoveState(iss);
+                                    }}
+                                    className="min-h-[26px] coarse:min-h-[36px] rounded border border-border bg-bg-primary px-2 font-mono text-[10px] font-semibold text-text-primary disabled:opacity-45"
+                                  >
+                                    {rowBusy ? "…" : stateAction.label}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </section>
+                  );
+                })}
           </div>
         ) : (
           <div data-testid="mobile-graph-waves" className="flex flex-col gap-2.5">
@@ -615,6 +818,15 @@ export function MobilePlanView({
                 onOpenClearQueue(k);
               }}
               onMutated={onMutated}
+              onRefreshPlan={onRefreshPlan}
+              onOpenRetarget={
+                onOpenRetarget
+                  ? (k) => {
+                      setInspectorOpen(false);
+                      onOpenRetarget(k);
+                    }
+                  : undefined
+              }
               onDiscussWithOperator={(iss, prompt) => {
                 setInspectorOpen(false);
                 setTab("operator");

@@ -150,6 +150,62 @@ func newClientBase(token string, kind AuthKind, provider TokenProvider, opts ...
 // ErrProjectNotFound means Linear answered and has no such project.
 var ErrProjectNotFound = errors.New("linear project not found")
 
+// ErrPermissionDenied is the sentinel wrapped by PermissionError.
+var ErrPermissionDenied = errors.New("linear permission denied")
+
+// PermissionError reports an HTTP 403 or GraphQL permission/authorization
+// error returned by Linear.
+type PermissionError struct {
+	StatusCode int
+	Code       string
+	Message    string
+}
+
+func (e *PermissionError) Error() string {
+	msg := strings.TrimSpace(e.Message)
+	if msg == "" {
+		msg = "Linear denied permission for this operation"
+	}
+	if e.Code != "" {
+		return fmt.Sprintf("linear permission denied (%s): %s", e.Code, msg)
+	}
+	if e.StatusCode > 0 {
+		return fmt.Sprintf("linear permission denied (HTTP %d): %s", e.StatusCode, msg)
+	}
+	return fmt.Sprintf("linear permission denied: %s", msg)
+}
+
+func (e *PermissionError) Unwrap() error { return ErrPermissionDenied }
+
+func isGraphQLPermissionError(errs []gqlError) (string, bool) {
+	for _, e := range errs {
+		code := strings.ToUpper(strings.TrimSpace(e.Extensions.Code))
+		switch code {
+		case "FORBIDDEN", "PERMISSION_DENIED", "AUTHENTICATION_ERROR":
+			return code, true
+		}
+		lower := strings.ToLower(e.Message)
+		for _, needle := range []string{
+			"permission denied",
+			"forbidden",
+			"not authorized",
+			"insufficient permission",
+			"access denied",
+			"don't have permission",
+			"do not have permission",
+			"does not have permission",
+			"lacks permission",
+			"invalid scope",
+			"missing scope",
+		} {
+			if strings.Contains(lower, needle) {
+				return code, true
+			}
+		}
+	}
+	return "", false
+}
+
 // redact keeps the API key and any active OAuth tokens out of error text built
 // from a response.
 func (c *Client) redact(s string, extraSecrets ...string) string {
@@ -249,6 +305,13 @@ func (c *Client) doOnce(ctx context.Context, payload []byte, out any, refreshed 
 			}
 			return &RateLimitError{ResetAt: resetAt, Message: text}
 		}
+		if resp.StatusCode == http.StatusForbidden {
+			text := c.redact(strings.TrimSpace(string(body)), secrets...)
+			if len(text) > maxErrorBodyBytes {
+				text = strings.ToValidUTF8(text[:maxErrorBodyBytes], "") + "…"
+			}
+			return &PermissionError{StatusCode: resp.StatusCode, Message: text}
+		}
 		if resp.StatusCode >= 400 {
 			// Redacted before the cut, which could otherwise split the secret.
 			text := c.redact(strings.TrimSpace(string(body)), secrets...)
@@ -268,10 +331,16 @@ func (c *Client) doOnce(ctx context.Context, payload []byte, out any, refreshed 
 		if resp.StatusCode == http.StatusTooManyRequests || gqlRateLimited {
 			return &RateLimitError{ResetAt: resetAt, Message: joined}
 		}
+		if permCode, isPerm := isGraphQLPermissionError(parsed.Errors); resp.StatusCode == http.StatusForbidden || isPerm {
+			return &PermissionError{StatusCode: resp.StatusCode, Code: permCode, Message: joined}
+		}
 		return fmt.Errorf("linear graphql error: %s", joined)
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return &RateLimitError{ResetAt: resetAt, Message: "HTTP 429 Too Many Requests"}
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		return &PermissionError{StatusCode: resp.StatusCode, Message: "HTTP 403 Forbidden"}
 	}
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("linear HTTP %d", resp.StatusCode)

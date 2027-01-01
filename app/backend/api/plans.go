@@ -553,6 +553,7 @@ func planErrorStatus(err error) (int, string) {
 		notAnswerable *planmachine.NotAnswerableError
 		missingState  *planmachine.MissingStateError
 		rlErr         *linear.RateLimitError
+		permErr       *linear.PermissionError
 	)
 	switch {
 	case errors.As(err, &pe):
@@ -567,6 +568,8 @@ func planErrorStatus(err error) (int, string) {
 		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, linear.ErrProjectNotFound):
 		return http.StatusNotFound, "unknown plan"
+	case errors.As(err, &permErr):
+		return http.StatusForbidden, permErr.Error()
 	case errors.As(err, &rlErr):
 		return http.StatusTooManyRequests, rlErr.Error()
 	default:
@@ -575,6 +578,11 @@ func planErrorStatus(err error) (int, string) {
 }
 
 func (s *Server) writePlanError(w http.ResponseWriter, err error) {
+	var permErr *linear.PermissionError
+	if errors.As(err, &permErr) {
+		writeErrorCode(w, http.StatusForbidden, "linear_permission_denied", permErr.Error())
+		return
+	}
 	var rlErr *linear.RateLimitError
 	if errors.As(err, &rlErr) && !rlErr.ResetAt.IsZero() {
 		if secs := int(time.Until(rlErr.ResetAt).Seconds()); secs > 0 {
@@ -1243,13 +1251,45 @@ func parsePlanTargetState(raw string) (planTargetState, error) {
 }
 
 type planStateBody struct {
-	State string `json:"state"`
+	State             string `json:"state"`
+	ExpectedUpdatedAt string `json:"expected_updated_at,omitempty"`
 }
 
 type planStateResponse struct {
-	Issue string `json:"issue"`
-	State string `json:"state"`
+	Issue              string `json:"issue"`
+	State              string `json:"state"`
+	StateName          string `json:"state_name,omitempty"`
+	UpdatedAt          string `json:"updated_at,omitempty"`
+	WorkerStillRunning bool   `json:"worker_still_running,omitempty"`
+	LiveTabs           int    `json:"live_tabs,omitempty"`
 	planWakes
+}
+
+func parseOptionalUpdatedAt(raw string) (time.Time, bool, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false, nil
+	}
+	ts, err := time.Parse(time.RFC3339Nano, trimmed)
+	if err != nil {
+		return time.Time{}, false, errors.New("expected_updated_at must be an RFC3339 timestamp")
+	}
+	return ts, true, nil
+}
+
+func matchesExpectedUpdatedAt(fresh linear.Issue, expected time.Time) bool {
+	return fresh.UpdatedAt.UTC().Truncate(time.Millisecond).Equal(expected.UTC().Truncate(time.Millisecond))
+}
+
+func writeStaleIssueConflict(w http.ResponseWriter, fresh linear.Issue) {
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"code":                    "stale_issue",
+		"error":                   fmt.Sprintf("%s was modified in Linear since last loaded; refresh and retry", fresh.Identifier),
+		"issue":                   fresh.Identifier,
+		"current_state":           cmp.Or(fresh.StateName, fresh.CanonicalState),
+		"current_canonical_state": fresh.CanonicalState,
+		"current_updated_at":      fresh.UpdatedAt.UTC().Format(time.RFC3339Nano),
+	})
 }
 
 // handlePlanState serves POST /api/plans/{id}/issues/{key}/state.
@@ -1278,6 +1318,11 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 	if !decodePlanBody(w, r, &body, false) {
 		return
 	}
+	expectedUpdatedAt, hasExpected, err := parseOptionalUpdatedAt(body.ExpectedUpdatedAt)
+	if err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
 	ctx, cancel := planContext(r, planWriteTimeout)
 	defer cancel()
 
@@ -1297,19 +1342,43 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 			s.writePlanError(w, err)
 			return
 		}
-		iss, err := client.GetIssue(ctx, key)
+		fresh, err := client.GetIssue(ctx, key)
 		if err != nil {
 			s.writePlanError(w, err)
 			return
 		}
-		err = planmachine.MoveIssue(ctx, planAnswerClient{client, s}, iss, string(target))
-		s.invalidatePlanCache(accountKey, "")
+		if hasExpected && !matchesExpectedUpdatedAt(fresh, expectedUpdatedAt) {
+			s.invalidatePlanCache(accountKey, fresh.ProjectSlug)
+			writeStaleIssueConflict(w, fresh)
+			return
+		}
+		moved, err := planmachine.MoveIssueReturning(ctx, planAnswerClient{client, s}, fresh, string(target))
+		s.invalidatePlanCache(accountKey, fresh.ProjectSlug)
 		if err != nil {
 			s.writePlanError(w, err)
 			return
 		}
-		s.NotifyPlansChanged("")
-		writeJSON(w, http.StatusOK, planStateResponse{Issue: iss.Identifier, State: string(target), planWakes: planWakes{Woke: []planWake{}}})
+		liveTabs := 0
+		if projRef := cmp.Or(fresh.ProjectSlug, fresh.ProjectID); projRef != "" {
+			if ws, _, berr := s.boundWorkspaces(ctx, linear.Project{SlugID: fresh.ProjectSlug, ID: fresh.ProjectID, URL: fresh.URL}); berr == nil && len(ws) > 0 {
+				tabs, _, _ := s.planTabs(ctx, ws)
+				liveTabs = len(tabs[fresh.Identifier])
+			}
+		}
+		var updatedStr string
+		if !moved.UpdatedAt.IsZero() {
+			updatedStr = moved.UpdatedAt.UTC().Format(time.RFC3339Nano)
+		}
+		s.NotifyPlansChanged(fresh.ProjectSlug)
+		writeJSON(w, http.StatusOK, planStateResponse{
+			Issue:              fresh.Identifier,
+			State:              string(target),
+			StateName:          cmp.Or(moved.StateName, string(target)),
+			UpdatedAt:          updatedStr,
+			WorkerStillRunning: liveTabs > 0,
+			LiveTabs:           liveTabs,
+			planWakes:          planWakes{Woke: []planWake{}},
+		})
 		return
 	}
 	accountKey, client, g, err := s.loadPlanAccount(ctx, explicitOrg, rawID)
@@ -1322,15 +1391,40 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, err)
 		return
 	}
-	err = planmachine.MoveIssue(ctx, planAnswerClient{client, s}, issue, string(target))
+	fresh, err := client.GetIssue(ctx, issue.ID)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	if hasExpected && !matchesExpectedUpdatedAt(fresh, expectedUpdatedAt) {
+		s.invalidatePlanCache(accountKey, g.Project.SlugID)
+		writeStaleIssueConflict(w, fresh)
+		return
+	}
+	moved, err := planmachine.MoveIssueReturning(ctx, planAnswerClient{client, s}, fresh, string(target))
 	s.invalidatePlanCache(accountKey, g.Project.SlugID)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
 	}
+	workspaces, _, _ := s.boundWorkspaces(ctx, g.Project)
+	tabs, _, _ := s.planTabs(ctx, workspaces)
+	liveTabs := len(tabs[key])
 	woke := s.wakeBoundWorkspaces(ctx, accountKey, g.Project, planStateWakePrefix+key)
 	s.NotifyPlansChanged(g.Project.SlugID)
-	writeJSON(w, http.StatusOK, planStateResponse{Issue: key, State: string(target), planWakes: woke})
+	var updatedStr string
+	if !moved.UpdatedAt.IsZero() {
+		updatedStr = moved.UpdatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	writeJSON(w, http.StatusOK, planStateResponse{
+		Issue:              key,
+		State:              string(target),
+		StateName:          cmp.Or(moved.StateName, string(target)),
+		UpdatedAt:          updatedStr,
+		WorkerStillRunning: liveTabs > 0,
+		LiveTabs:           liveTabs,
+		planWakes:          woke,
+	})
 }
 
 func (s *Server) refuseManualPlanDone(w http.ResponseWriter, ctx context.Context, explicitOrg, rawID, key string) {

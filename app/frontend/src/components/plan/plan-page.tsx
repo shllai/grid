@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
   DAEMON_SERVER,
   getPlan,
+  newPlanOpId,
+  pausePlan,
   safeHttpUrl,
   updatePlanExecutionHost,
   updatePlanPolicy,
@@ -62,6 +64,8 @@ import {
 } from "./plan-buckets";
 import { PlanMapDrawer } from "./plan-map-drawer";
 import { PlanOperatorPane } from "./plan-operator-pane";
+import { PlanRetargetModal } from "./plan-retarget-modal";
+import { classifyPlanStateError } from "./plan-state-helpers";
 import {
   PLAN_INSPECTOR_MIN_WIDTH,
   usePlanInspectorResize,
@@ -160,6 +164,10 @@ function PlanPageContent({ planId }: { planId: string }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [filterBucket, setFilterBucket] = useState<PlanBucket | "ALL">("ALL");
   const [showCanceled, setShowCanceled] = useState(false);
+  const [collapsedMilestoneIds, setCollapsedMilestoneIds] = useState<Set<string>>(() => new Set());
+  const [pauseBusy, setPauseBusy] = useState(false);
+  const [retargetOpen, setRetargetOpen] = useState(false);
+  const [retargetKeys, setRetargetKeys] = useState<string[] | undefined>(undefined);
   const [showEmptyBuckets, setShowEmptyBuckets] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [fitSignal, setFitSignal] = useState(0);
@@ -210,9 +218,23 @@ function PlanPageContent({ planId }: { planId: string }) {
   );
 
   const layout = useMemo(
-    () => computeDagLayout(detail?.issues ?? [], detail?.project.policy, { showCanceled }),
-    [detail?.issues, detail?.project.policy, showCanceled],
+    () =>
+      computeDagLayout(detail?.issues ?? [], detail?.project.policy, {
+        showCanceled,
+        milestones: detail?.milestones,
+        collapsedMilestoneIds,
+      }),
+    [collapsedMilestoneIds, detail?.issues, detail?.milestones, detail?.project.policy, showCanceled],
   );
+
+  const handleToggleMilestone = useCallback((milestoneId: string) => {
+    setCollapsedMilestoneIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(milestoneId)) next.delete(milestoneId);
+      else next.add(milestoneId);
+      return next;
+    });
+  }, []);
 
   const counts = useMemo(
     () => computeBucketCounts(detail?.issues ?? []),
@@ -503,11 +525,40 @@ function PlanPageContent({ planId }: { planId: string }) {
     return () => document.removeEventListener("rk:plan-discuss-operator", onPlanDiscuss);
   }, [hostOperatorTarget, planId]);
 
+  const handleTogglePause = useCallback(() => {
+    if (!detail || pauseBusy || isDisconnected) return;
+    const nextPaused = !detail.project.paused;
+    setPauseBusy(true);
+    void pausePlan(planId, nextPaused, { op_id: newPlanOpId() })
+      .then((res) => {
+        addToast(
+          res.paused
+            ? "Plan dispatch paused (running workers continue)."
+            : "Plan dispatch resumed.",
+        );
+        refetchQuietly();
+      })
+      .catch((err: unknown) => {
+        addToast(`Pause toggle failed: ${classifyPlanStateError(err).message}`);
+      })
+      .finally(() => {
+        setPauseBusy(false);
+      });
+  }, [addToast, detail, isDisconnected, pauseBusy, planId, refetchQuietly]);
+
+  const handleOpenRetarget = useCallback((issueKey?: string) => {
+    setRetargetKeys(issueKey ? [issueKey] : undefined);
+    setRetargetOpen(true);
+  }, []);
+
   // Register /plan/$id-specific Cmd+K palette actions (Constitution V)
   const queueOpen = planQueue?.isOpen ?? false;
   const paletteActions = useMemo(
     () =>
       buildPlanPageActions({
+        paused: Boolean(detail?.project.paused),
+        onTogglePause: detail ? handleTogglePause : undefined,
+        onRetarget: detail ? () => handleOpenRetarget() : undefined,
         onSwitchToDag: () => {
           setDesktopTab("dag");
           setMobileTab("frontier");
@@ -536,6 +587,8 @@ function PlanPageContent({ planId }: { planId: string }) {
       detail,
       handleChangeMergeMode,
       handleDiscussSelected,
+      handleOpenRetarget,
+      handleTogglePause,
       handleToggleShowCanceled,
       inspectorResize.resetWidth,
       isMobile,
@@ -768,6 +821,10 @@ function PlanPageContent({ planId }: { planId: string }) {
                 onSelectIssue={handleSelectIssue}
                 onOpenClearQueue={openQueue}
                 onMutated={refetchQuietly}
+                onRefreshPlan={handleRefresh}
+                onTogglePause={handleTogglePause}
+                pauseBusy={pauseBusy}
+                onOpenRetarget={handleOpenRetarget}
                 onDiscussWithOperator={handleDiscussIssue}
                 onPreviewArtifact={setPreviewArtifact}
                 tab={mobileTab}
@@ -945,6 +1002,29 @@ function PlanPageContent({ planId }: { planId: string }) {
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
+                    data-testid="plan-header-pause"
+                    aria-pressed={Boolean(detail.project.paused)}
+                    disabled={pauseBusy || isDisconnected}
+                    onClick={handleTogglePause}
+                    className={`${controlClass({ variant: "wide" })} px-2.5 text-[11px] font-semibold ${
+                      detail.project.paused
+                        ? "border-signal-yellow bg-signal-yellow/15 text-signal-yellow"
+                        : "border-border text-text-primary"
+                    } disabled:opacity-45`}
+                  >
+                    {detail.project.paused ? "▶ Resume" : "⏸ Pause"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="plan-header-retarget"
+                    disabled={isDisconnected}
+                    onClick={() => handleOpenRetarget()}
+                    className={`${controlClass({ variant: "wide" })} border-signal-yellow/60 px-2.5 text-[11px] font-semibold text-signal-yellow disabled:opacity-45`}
+                  >
+                    Retarget…
+                  </button>
+                  <button
+                    type="button"
                     data-testid="plan-header-needs-you"
                     onClick={() => openQueue()}
                     className={`${controlClass({ variant: "wide" })} px-2.5 text-[11px] font-bold ${
@@ -983,6 +1063,24 @@ function PlanPageContent({ planId }: { planId: string }) {
                   )}
                 </div>
               </header>
+
+              {detail.project.paused && (
+                <div
+                  role="status"
+                  data-testid="plan-paused-banner"
+                  className="flex flex-wrap items-center justify-between gap-2 border-b border-signal-yellow/60 bg-signal-yellow/10 px-3 py-1.5 font-mono text-[11px] text-signal-yellow"
+                >
+                  <span>⏸ Dispatch paused — running workers continue; no new launches.</span>
+                  <button
+                    type="button"
+                    disabled={pauseBusy || isDisconnected}
+                    onClick={handleTogglePause}
+                    className="rounded border border-signal-yellow/60 bg-bg-primary px-2 py-0.5 text-[10.5px] font-semibold text-signal-yellow hover:border-signal-yellow disabled:opacity-45"
+                  >
+                    ▶ Resume dispatch
+                  </button>
+                </div>
+              )}
 
               {isDisconnected && (
                 <div
@@ -1188,6 +1286,7 @@ function PlanPageContent({ planId }: { planId: string }) {
                       selectedKey={selectedIssue?.identifier ?? null}
                       filterBucket={filterBucket}
                       onSelectIssue={handleSelectIssue}
+                      onToggleMilestone={handleToggleMilestone}
                       fitSignal={fitSignal}
                       hiddenCanceledCount={hiddenCanceledCount}
                     />
@@ -1234,6 +1333,8 @@ function PlanPageContent({ planId }: { planId: string }) {
                           onSelectIssue={handleSelectIssue}
                           onOpenClearQueue={openQueue}
                           onMutated={refetchQuietly}
+                          onRefreshPlan={handleRefresh}
+                          onOpenRetarget={handleOpenRetarget}
                           onDiscussWithOperator={handleDiscussIssue}
                           onPreviewArtifact={setPreviewArtifact}
                         />
@@ -1252,6 +1353,17 @@ function PlanPageContent({ planId }: { planId: string }) {
         <ArtifactPreviewModal
           artifact={previewArtifact}
           onClose={() => setPreviewArtifact(null)}
+        />
+      )}
+      {detail && (
+        <PlanRetargetModal
+          open={retargetOpen}
+          slug={planId}
+          initialIssueKeys={retargetKeys}
+          isDisconnected={isDisconnected}
+          onClose={() => setRetargetOpen(false)}
+          onApplied={() => refetchQuietly()}
+          onSelectIssue={handleSelectIssue}
         />
       )}
     </div>

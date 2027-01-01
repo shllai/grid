@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PlanBucket } from "@/api/client";
 import { controlClass } from "@/components/control";
 import { formatPlanTabLabel } from "@/lib/plan-address";
-import type { DagLayoutResult } from "./dag-layout";
+import {
+  type DagLayoutResult,
+  milestoneSummaryTargetKey,
+} from "./dag-layout";
 import { BUCKET_META, describePRPill, KIND_BADGE_CLASS } from "./plan-buckets";
 
 export const MIN_SCALE = 0.45;
@@ -109,6 +112,7 @@ export function DagCanvas({
   selectedKey,
   filterBucket,
   onSelectIssue,
+  onToggleMilestone,
   fitSignal = 0,
   hiddenCanceledCount = 0,
   initialViewport,
@@ -120,6 +124,7 @@ export function DagCanvas({
   selectedKey: string | null;
   filterBucket: PlanBucket | "ALL";
   onSelectIssue: (key: string) => void;
+  onToggleMilestone?: (milestoneId: string) => void;
   fitSignal?: number;
   hiddenCanceledCount?: number;
   initialViewport?: DagInitialViewport;
@@ -253,15 +258,62 @@ export function DagCanvas({
       if (filterBucket === "ALL" || node.bucket === filterBucket) {
         vis.add(node.issue.identifier);
         if (node.parentKey) vis.add(node.parentKey);
+        if (node.milestoneId) vis.add(milestoneSummaryTargetKey(node.milestoneId));
       }
     }
     for (const cont of layout.containers) {
       if (filterBucket === "ALL" || cont.bucket === filterBucket) {
         vis.add(cont.issue.identifier);
+        if (cont.milestoneId) vis.add(milestoneSummaryTargetKey(cont.milestoneId));
+      }
+    }
+    for (const ms of layout.milestones) {
+      if (ms.collapsed) {
+        if (filterBucket === "ALL") {
+          vis.add(milestoneSummaryTargetKey(ms.id));
+        } else if (
+          (filterBucket === "DONE" && ms.progress.doneCount > 0) ||
+          (filterBucket === "AI_RUNNING" && ms.progress.runningCount > 0) ||
+          (filterBucket === "IN_REVIEW" && ms.progress.inReviewCount > 0) ||
+          (filterBucket === "HITL_ACTIONABLE" && ms.progress.needsYouCount > 0) ||
+          (filterBucket === "BACKLOG" && ms.progress.backlogCount > 0) ||
+          (filterBucket === "BLOCKED" && ms.progress.blockedCount > 0)
+        ) {
+          vis.add(milestoneSummaryTargetKey(ms.id));
+        }
       }
     }
     return vis;
-  }, [filterBucket, layout.containers, layout.nodes]);
+  }, [filterBucket, layout.containers, layout.milestones, layout.nodes]);
+
+  const minimapRef = useRef<SVGSVGElement | null>(null);
+  const minimapDragRef = useRef(false);
+
+  const panToMinimapClientPoint = useCallback(
+    (clientX: number, clientY: number) => {
+      const svg = minimapRef.current;
+      const vp = viewportRef.current;
+      if (!svg || layout.width <= 0 || layout.height <= 0) return;
+      const svgRect = svg.getBoundingClientRect();
+      if (svgRect.width <= 0 || svgRect.height <= 0) return;
+      const nx = Math.min(1, Math.max(0, (clientX - svgRect.left) / svgRect.width));
+      const ny = Math.min(1, Math.max(0, (clientY - svgRect.top) / svgRect.height));
+      const worldX = nx * layout.width;
+      const worldY = ny * layout.height;
+      const vpW = vp?.clientWidth || DEFAULT_VIEWPORT_WIDTH;
+      const vpH = vp?.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
+      const cur = viewRef.current;
+      const next: DagViewportTransform = {
+        scale: cur.scale,
+        x: Math.round(vpW / 2 - worldX * cur.scale),
+        y: Math.round(vpH / 2 - worldY * cur.scale),
+      };
+      viewRef.current = next;
+      setView(next);
+      onViewportChangeRef.current?.(next, "pan");
+    },
+    [layout.height, layout.width],
+  );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -306,7 +358,9 @@ export function DagCanvas({
         backgroundSize: "20px 20px",
       }}
     >
-      {layout.nodes.length === 0 && layout.containers.length === 0 ? (
+      {layout.nodes.length === 0 &&
+      layout.containers.length === 0 &&
+      layout.milestones.length === 0 ? (
         <div className="flex h-full min-h-[420px] items-center justify-center p-6 text-xs text-text-secondary">
           {hiddenCanceledCount > 0
             ? "All issues in this plan are canceled. Enable Show canceled to view them."
@@ -332,6 +386,160 @@ export function DagCanvas({
               Wave {col.wave}
             </div>
           ))}
+
+          {/* Native Linear Milestones (expanded frames + collapsed summary cards) */}
+          {layout.milestones.map((ms) => {
+            const msTargetKey = milestoneSummaryTargetKey(ms.id);
+            const allDone =
+              ms.progress.totalCount > 0 &&
+              ms.progress.doneCount === ms.progress.totalCount;
+            const dimmed = filterBucket !== "ALL" && !visibleKeys.has(msTargetKey);
+            const pct =
+              ms.progress.totalCount > 0
+                ? Math.round((ms.progress.doneCount / ms.progress.totalCount) * 100)
+                : 0;
+
+            if (ms.collapsed) {
+              return (
+                <div
+                  key={ms.id}
+                  data-testid={`milestone-card-${ms.id}`}
+                  data-milestone-collapsed="true"
+                  data-dag-interactive="true"
+                  className={`absolute z-[2] flex flex-col justify-between rounded-[10px] border border-border bg-bg-card/95 px-3 py-2 shadow-xs transition-all hover:border-accent ${
+                    allDone ? "border-accent-green/50" : ""
+                  } ${dimmed ? "opacity-25" : "opacity-100"}`}
+                  style={{
+                    left: `${ms.x}px`,
+                    top: `${ms.y}px`,
+                    width: `${ms.width}px`,
+                    height: `${ms.height}px`,
+                  }}
+                >
+                  <div className="flex items-center gap-2 font-mono">
+                    <button
+                      type="button"
+                      data-dag-interactive="true"
+                      data-testid={`milestone-toggle-${ms.id}`}
+                      aria-expanded={false}
+                      aria-label={`Expand milestone ${ms.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleMilestone?.(ms.id);
+                      }}
+                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-border bg-bg-primary text-[10px] text-text-secondary hover:border-accent hover:text-text-primary shrink-0"
+                    >
+                      ▸
+                    </button>
+                    <span className="truncate text-[11.5px] font-bold text-text-primary">
+                      {ms.name}
+                    </span>
+                    <span className="ml-auto shrink-0 font-mono text-[10px] text-text-secondary tabular-nums">
+                      {ms.progress.doneCount}/{ms.progress.totalCount}
+                      {allDone ? " ✓" : ""}
+                    </span>
+                  </div>
+
+                  <div className="h-[3px] w-full overflow-hidden rounded-sm bg-bg-inset">
+                    <div
+                      className={`h-full transition-all ${
+                        allDone ? "bg-accent-green" : "bg-accent"
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1.5 font-mono text-[9.5px] text-text-secondary">
+                    <span className="rounded border border-border bg-bg-inset px-1 py-0.5 text-[9px] uppercase">
+                      Collapsed
+                    </span>
+                    {(ms.incomingBlockerCount ?? 0) > 0 && (
+                      <span
+                        data-testid={`milestone-in-count-${ms.id}`}
+                        className="rounded border border-border bg-bg-primary px-1 py-0.5 text-[9px]"
+                      >
+                        ← {ms.incomingBlockerCount}
+                      </span>
+                    )}
+                    {(ms.outgoingBlockedCount ?? 0) > 0 && (
+                      <span
+                        data-testid={`milestone-out-count-${ms.id}`}
+                        className="rounded border border-border bg-bg-primary px-1 py-0.5 text-[9px]"
+                      >
+                        {ms.outgoingBlockedCount} →
+                      </span>
+                    )}
+                    {ms.progress.needsYouCount > 0 && (
+                      <span className="ml-auto text-signal-yellow">
+                        {ms.progress.needsYouCount} needs you
+                      </span>
+                    )}
+                    {ms.progress.runningCount > 0 && ms.progress.needsYouCount === 0 && (
+                      <span className="ml-auto text-accent">
+                        {ms.progress.runningCount} running
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={ms.id}
+                data-testid={`milestone-frame-${ms.id}`}
+                data-milestone-collapsed="false"
+                className={`pointer-events-none absolute z-0 rounded-[12px] border border-border/80 transition-opacity ${
+                  allDone ? "border-accent-green/45" : ""
+                } ${dimmed ? "opacity-25" : "opacity-100"}`}
+                style={{
+                  left: `${ms.x}px`,
+                  top: `${ms.y}px`,
+                  width: `${ms.width}px`,
+                  height: `${ms.height}px`,
+                  background: "color-mix(in srgb, var(--color-bg-card) 45%, transparent)",
+                }}
+              >
+                <div className="pointer-events-auto flex items-center gap-2 rounded-t-[11px] border-b border-border/70 bg-bg-card/85 px-3 py-2 font-mono">
+                  {onToggleMilestone && (
+                    <button
+                      type="button"
+                      data-dag-interactive="true"
+                      data-testid={`milestone-toggle-${ms.id}`}
+                      aria-expanded={true}
+                      aria-label={`Collapse milestone ${ms.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleMilestone(ms.id);
+                      }}
+                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-border bg-bg-primary text-[10px] text-text-secondary hover:border-accent hover:text-text-primary shrink-0"
+                    >
+                      ▾
+                    </button>
+                  )}
+                  <span className="truncate text-[11.5px] font-bold text-text-primary">
+                    {ms.name}
+                  </span>
+                  {ms.targetDate && (
+                    <span className="rounded border border-border px-1.5 py-0.5 text-[9.5px] text-text-muted shrink-0">
+                      {ms.targetDate}
+                    </span>
+                  )}
+                  <span className="ml-auto flex items-center gap-2 text-[10px] text-text-secondary shrink-0 tabular-nums">
+                    {ms.progress.runningCount > 0 && (
+                      <span className="text-accent">{ms.progress.runningCount} running</span>
+                    )}
+                    {ms.progress.needsYouCount > 0 && (
+                      <span className="text-signal-yellow">{ms.progress.needsYouCount} needs you</span>
+                    )}
+                    <span className={allDone ? "font-semibold text-accent-green" : ""}>
+                      {ms.progress.doneCount}/{ms.progress.totalCount} done{allDone ? " ✓" : ""}
+                    </span>
+                  </span>
+                </div>
+              </div>
+            );
+          })}
 
           {/* Parent -> Sub-Issue CONTAINER frames */}
           {layout.containers.map((cont) => {
@@ -452,18 +660,53 @@ export function DagCanvas({
               }
 
               return (
-                <path
-                  key={edge.id}
-                  data-edge-id={edge.id}
-                  data-edge-status={edge.status}
-                  d={edge.d}
-                  fill="none"
-                  stroke={stroke}
-                  strokeWidth={highlighted ? 2.5 : edge.status === "canceled" ? 2 : 1.7}
-                  strokeDasharray={dash}
-                  opacity={dimmed ? 0.14 : 1}
-                  markerEnd={marker}
-                />
+                <g key={edge.id}>
+                  <path
+                    data-edge-id={edge.id}
+                    data-edge-status={edge.status}
+                    data-bundled-count={edge.bundledCount ?? 1}
+                    d={edge.d}
+                    fill="none"
+                    stroke={stroke}
+                    strokeWidth={highlighted ? 2.5 : (edge.bundledCount ?? 1) > 1 ? 2.2 : edge.status === "canceled" ? 2 : 1.7}
+                    strokeDasharray={dash}
+                    opacity={dimmed ? 0.14 : 1}
+                    markerEnd={marker}
+                  />
+                  {(edge.bundledCount ?? 1) > 1 && (
+                    <g
+                      data-testid={`dag-edge-bundle-${edge.id}`}
+                      opacity={dimmed ? 0.25 : 1}
+                    >
+                      <title>
+                        {(edge.bundledPairs ?? [])
+                          .map((p) => `${p.fromKey} -> ${p.toKey}`)
+                          .join(", ")}
+                      </title>
+                      <rect
+                        x={edge.midX - 13}
+                        y={edge.midY - 9}
+                        width={26}
+                        height={18}
+                        rx={9}
+                        fill="var(--color-bg-card)"
+                        stroke={stroke}
+                        strokeWidth={1.2}
+                      />
+                      <text
+                        x={edge.midX}
+                        y={edge.midY + 3.5}
+                        textAnchor="middle"
+                        fill="var(--color-text-primary)"
+                        fontSize={10}
+                        fontFamily="monospace"
+                        fontWeight={700}
+                      >
+                        ×{edge.bundledCount}
+                      </text>
+                    </g>
+                  )}
+                </g>
               );
             })}
           </svg>
@@ -477,6 +720,7 @@ export function DagCanvas({
             const tab = iss.tabs[0];
             const prInfo = describePRPill(iss.pr);
             const kindCls = KIND_BADGE_CLASS[iss.kind] ?? "text-text-secondary border-border bg-bg-inset";
+            const supersededBy = iss.superseded_by?.trim();
 
             return (
               <button
@@ -484,12 +728,15 @@ export function DagCanvas({
                 type="button"
                 data-dag-interactive="true"
                 data-testid={`dag-node-${iss.identifier}`}
+                data-superseded-by={supersededBy || undefined}
                 aria-pressed={selected}
                 onClick={(e) => {
                   e.stopPropagation();
                   onSelectIssue(iss.identifier);
                 }}
-                className={`absolute z-[4] flex flex-col justify-between rounded-[7px] border-[1.5px] bg-bg-card px-2.5 py-1.5 text-left transition-all hover:border-accent ${bm.nodeAccentClass} ${
+                className={`absolute z-[4] flex flex-col justify-between rounded-[7px] border-[1.5px] bg-bg-card px-2.5 py-1.5 text-left transition-all hover:border-accent ${
+                  supersededBy ? "border-l-[3px] border-l-amber-400/80" : bm.nodeAccentClass
+                } ${
                   selected
                     ? "border-accent-bright ring-2 ring-accent/35"
                     : "border-border"
@@ -510,18 +757,29 @@ export function DagCanvas({
                       </span>
                     )}
                   </span>
-                  <span
-                    className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${bm.chipClass}`}
-                  >
-                    {bm.short}
-                  </span>
+                  {supersededBy ? (
+                    <span
+                      data-testid={`dag-superseded-badge-${iss.identifier}`}
+                      className="shrink-0 rounded-full border border-amber-400/50 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-amber-300"
+                    >
+                      Superseded → {supersededBy}
+                    </span>
+                  ) : (
+                    <span
+                      className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${bm.chipClass}`}
+                    >
+                      {bm.short}
+                    </span>
+                  )}
                 </div>
 
                 <div
                   className={`line-clamp-2 text-[11.5px] font-semibold leading-snug ${
-                    node.bucket === "CANCELED"
-                      ? "text-text-secondary line-through"
-                      : "text-text-primary"
+                    supersededBy
+                      ? "text-text-secondary italic"
+                      : node.bucket === "CANCELED"
+                        ? "text-text-secondary line-through"
+                        : "text-text-primary"
                   }`}
                 >
                   {iss.title}
@@ -602,13 +860,91 @@ export function DagCanvas({
         </span>
       </div>
 
-      {/* Edge & container legend */}
-      <div className="pointer-events-none absolute bottom-2.5 right-2.5 z-15 hidden flex-wrap gap-2.5 rounded-md border border-border bg-bg-card/90 px-2.5 py-1 font-mono text-[10px] text-text-secondary backdrop-blur-xs sm:flex">
-        <span className="text-accent-green">━━ Done</span>
-        <span className="text-cyan-400">┅┅ Stacked (In Review)</span>
-        <span className="text-signal-red">┄┄ Canceled (Fail-Closed)</span>
-        <span className="text-signal-purple">▭ CONTAINER</span>
-      </div>
+      {/* Clickable Minimap + Edge & container legend */}
+      {layout.width > 0 && layout.height > 0 && (
+        <div
+          data-dag-interactive="true"
+          data-testid="dag-minimap"
+          title="Click or drag minimap to pan DAG"
+          className="absolute bottom-2.5 right-2.5 z-15 flex flex-col items-end gap-1.5"
+        >
+          <div className="rounded-md border border-border bg-bg-card/90 p-1 backdrop-blur-xs shadow-sm">
+            <svg
+              ref={minimapRef}
+              role="img"
+              aria-label="Plan DAG minimap"
+              data-testid="dag-minimap-svg"
+              viewBox={`0 0 ${layout.width} ${layout.height}`}
+              preserveAspectRatio="xMidYMid meet"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                minimapDragRef.current = true;
+                panToMinimapClientPoint(e.clientX, e.clientY);
+              }}
+              onPointerMove={(e) => {
+                if (!minimapDragRef.current) return;
+                e.stopPropagation();
+                panToMinimapClientPoint(e.clientX, e.clientY);
+              }}
+              onPointerUp={() => {
+                minimapDragRef.current = false;
+              }}
+              onPointerLeave={() => {
+                minimapDragRef.current = false;
+              }}
+              className="h-[68px] w-[124px] cursor-crosshair block"
+            >
+              {layout.milestones.map((ms) => (
+                <rect
+                  key={ms.id}
+                  x={ms.x}
+                  y={ms.y}
+                  width={ms.width}
+                  height={ms.height}
+                  rx={12}
+                  fill="color-mix(in srgb, var(--color-border) 28%, transparent)"
+                  stroke="var(--color-border)"
+                  strokeWidth={6}
+                />
+              ))}
+              {layout.nodes.map((n) => (
+                <rect
+                  key={n.issue.identifier}
+                  x={n.x}
+                  y={n.y}
+                  width={n.width}
+                  height={n.height}
+                  rx={8}
+                  fill={BUCKET_META[n.bucket].color}
+                  opacity={0.75}
+                />
+              ))}
+              <rect
+                data-testid="dag-minimap-viewport"
+                x={Math.max(0, -view.x / view.scale)}
+                y={Math.max(0, -view.y / view.scale)}
+                width={Math.min(
+                  layout.width,
+                  (viewportRef.current?.clientWidth || DEFAULT_VIEWPORT_WIDTH) / view.scale,
+                )}
+                height={Math.min(
+                  layout.height,
+                  (viewportRef.current?.clientHeight || DEFAULT_VIEWPORT_HEIGHT) / view.scale,
+                )}
+                fill="color-mix(in srgb, var(--color-accent) 14%, transparent)"
+                stroke="var(--color-accent-bright)"
+                strokeWidth={Math.max(8, layout.width * 0.012)}
+              />
+            </svg>
+          </div>
+          <div className="pointer-events-none hidden flex-wrap gap-2.5 rounded-md border border-border bg-bg-card/90 px-2.5 py-1 font-mono text-[10px] text-text-secondary backdrop-blur-xs sm:flex">
+            <span className="text-accent-green">━━ Done</span>
+            <span className="text-cyan-400">┅┅ Stacked (In Review)</span>
+            <span className="text-signal-red">┄┄ Canceled (Fail-Closed)</span>
+            <span className="text-signal-purple">▭ CONTAINER</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

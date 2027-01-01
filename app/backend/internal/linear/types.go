@@ -111,6 +111,7 @@ const (
 	RetryCommentPrefix      = "Retry requested"
 	RetryHintCommentPrefix  = "Retry hint:"
 	DispatchedCommentPrefix = "Dispatched in "
+	SupersededCommentPrefix = "Superseded by "
 )
 
 // Actors owning an issue kind.
@@ -195,6 +196,7 @@ type ProjectPolicy struct {
 	OwnerHost   string        `json:"owner_host,omitempty"`
 	BaseBranch  string        `json:"base_branch,omitempty"`
 	DefaultMode ExecutionMode `json:"default_mode,omitempty"`
+	Paused      bool          `json:"paused,omitempty"`
 }
 
 // PolicyPatch carries partial-merge updates to Project.content `## Policy`.
@@ -208,6 +210,7 @@ type PolicyPatch struct {
 	OwnerHost   *string `json:"owner_host,omitempty"`
 	BaseBranch  *string `json:"base_branch,omitempty"`
 	DefaultMode *string `json:"default_mode,omitempty"`
+	Paused      *bool   `json:"paused,omitempty"`
 }
 
 // ProjectSummary is one row returned by ListProjects or ListProjectsByLabel.

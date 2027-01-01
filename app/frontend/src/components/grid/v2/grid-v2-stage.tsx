@@ -46,7 +46,10 @@ import {
   type WorkspaceSelection,
 } from "@/types/grid-v2";
 import { GridV2PaneTabBar } from "./grid-v2-pane-tab-bar";
-import type { PlanTabSummary } from "./grid-v2-plan-tab-view";
+import type {
+  PlanActionCommand,
+  PlanTabSummary,
+} from "./grid-v2-plan-tab-view";
 import { GridV2TabToolbar } from "./grid-v2-tab-toolbar";
 import { GridV2TabView } from "./grid-v2-tab-view";
 
@@ -225,7 +228,9 @@ export function GridV2Stage({
   const [stageRectForPreview, setStageRectForPreview] = useState<PageRect | null>(null);
   const [planSummaries, setPlanSummaries] = useState<Record<string, PlanTabSummary>>({});
   const [planZoomCommands, setPlanZoomCommands] = useState<Record<string, DagZoomCommand>>({});
+  const [planActionCommands, setPlanActionCommands] = useState<Record<string, PlanActionCommand>>({});
   const zoomSeqRef = useRef(0);
+  const actionSeqRef = useRef(0);
 
   const handlePlanSummaryChange = useCallback(
     (tabId: string, summary: PlanTabSummary | null) => {
@@ -241,7 +246,8 @@ export function GridV2Stage({
           cur &&
           cur.done === summary.done &&
           cur.total === summary.total &&
-          cur.zoom === summary.zoom
+          cur.zoom === summary.zoom &&
+          cur.paused === summary.paused
         ) {
           return prev;
         }
@@ -257,6 +263,17 @@ export function GridV2Stage({
       setPlanZoomCommands((prev) => ({
         ...prev,
         [tabId]: { id, ...cmd },
+      }));
+    },
+    [],
+  );
+
+  const handlePlanAction = useCallback(
+    (tabId: string, type: "toggle_pause" | "retarget") => {
+      const id = ++actionSeqRef.current;
+      setPlanActionCommands((prev) => ({
+        ...prev,
+        [tabId]: { id, type },
       }));
     },
     [],
@@ -536,6 +553,8 @@ export function GridV2Stage({
             onUpdatePlanMode={onUpdatePlanMode}
             onUpdatePlanViewport={onUpdatePlanViewport}
             onPlanZoomAction={(cmd) => handlePlanZoomAction(activeTab.id, cmd)}
+            onPlanPauseToggle={() => handlePlanAction(activeTab.id, "toggle_pause")}
+            onPlanRetarget={() => handlePlanAction(activeTab.id, "retarget")}
             planSummary={planSummaries[activeTab.id] ?? null}
             onDragStartTab={(tid) => setDraggingTabId(tid)}
             onDragEndTab={() => {
@@ -556,6 +575,7 @@ export function GridV2Stage({
               liveViews={liveViews}
               findOpen={findOpenTabId === activeTab.id}
               planZoomCommand={planZoomCommands[activeTab.id] ?? null}
+              planActionCommand={planActionCommands[activeTab.id] ?? null}
               onFindOpenChange={onFindOpenChange}
               onRegisterExportHandle={onRegisterExportHandle}
               onFocusTab={onSelectTab}

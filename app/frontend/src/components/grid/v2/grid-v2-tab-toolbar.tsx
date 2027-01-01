@@ -95,6 +95,8 @@ export interface GridV2TabToolbarProps {
   onUpdatePlanMode?: (tabId: string, mode: "dag" | "list") => void;
   onUpdatePlanViewport?: (tabId: string, viewport: PlanTabViewport) => void;
   onPlanZoomAction?: (cmd: { delta?: number; fit?: boolean }) => void;
+  onPlanPauseToggle?: () => void;
+  onPlanRetarget?: () => void;
   planSummary?: PlanTabSummary | null;
   onDragStartTab?: (tabId: string) => void;
   onDragEndTab?: () => void;
@@ -160,6 +162,8 @@ export function GridV2TabToolbar({
   onUpdatePlanMode,
   onUpdatePlanViewport,
   onPlanZoomAction,
+  onPlanPauseToggle,
+  onPlanRetarget,
   planSummary,
   onDragStartTab,
   onDragEndTab,
@@ -807,6 +811,42 @@ export function GridV2TabToolbar({
                 </>
               )}
 
+              {planView && (
+                <div className="flex items-center gap-1 shrink-0">
+                  {onPlanPauseToggle && (
+                    <button
+                      type="button"
+                      data-testid={`grid-v2-plan-pause-${tab.id}`}
+                      aria-pressed={Boolean(planSummary?.paused)}
+                      title={
+                        planSummary?.paused
+                          ? "Resume new plan dispatch"
+                          : "Pause new dispatch (running workers continue)"
+                      }
+                      onClick={onPlanPauseToggle}
+                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold shrink-0 ${
+                        planSummary?.paused
+                          ? "border-signal-yellow bg-signal-yellow/15 text-signal-yellow"
+                          : "border-border bg-bg-primary text-text-secondary hover:text-text-primary"
+                      }`}
+                    >
+                      {planSummary?.paused ? "▶ Resume" : "⏸ Pause"}
+                    </button>
+                  )}
+                  {onPlanRetarget && (
+                    <button
+                      type="button"
+                      data-testid={`grid-v2-plan-retarget-${tab.id}`}
+                      title="Preview and retarget active plan"
+                      onClick={onPlanRetarget}
+                      className="rounded border border-border bg-bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-text-secondary hover:border-signal-yellow/60 hover:text-signal-yellow shrink-0"
+                    >
+                      Retarget…
+                    </button>
+                  )}
+                </div>
+              )}
+
               {planBinding && (onAssignPlanOperator || onClearPlanOperator) && (
                 <>
                   <button
@@ -1308,45 +1348,79 @@ export function GridV2TabToolbar({
                   </>
                 )}
 
-                {planView && (planView.viewport.mode ?? "dag") === "dag" && onPlanZoomAction && (
+                {planView && (onPlanPauseToggle || onPlanRetarget || ((planView.viewport.mode ?? "dag") === "dag" && onPlanZoomAction)) && (
                   <>
                     <div className="my-1 border-t border-border" />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid={`grid-v2-menu-plan-zoom-in-${tab.id}`}
-                      onClick={() => {
-                        setOverflowOpen(false);
-                        onPlanZoomAction({ delta: 0.1 });
-                      }}
-                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
-                    >
-                      <span>Zoom DAG in</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid={`grid-v2-menu-plan-zoom-out-${tab.id}`}
-                      onClick={() => {
-                        setOverflowOpen(false);
-                        onPlanZoomAction({ delta: -0.1 });
-                      }}
-                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
-                    >
-                      <span>Zoom DAG out</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid={`grid-v2-menu-plan-zoom-fit-${tab.id}`}
-                      onClick={() => {
-                        setOverflowOpen(false);
-                        onPlanZoomAction({ fit: true });
-                      }}
-                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
-                    >
-                      <span>Fit DAG</span>
-                    </button>
+                    {onPlanPauseToggle && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid={`grid-v2-menu-plan-pause-${tab.id}`}
+                        onClick={() => {
+                          setOverflowOpen(false);
+                          onPlanPauseToggle();
+                        }}
+                        className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                      >
+                        <span>
+                          {planSummary?.paused ? "Resume Plan Dispatch" : "Pause Plan Dispatch"}
+                        </span>
+                      </button>
+                    )}
+                    {onPlanRetarget && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid={`grid-v2-menu-plan-retarget-${tab.id}`}
+                        onClick={() => {
+                          setOverflowOpen(false);
+                          onPlanRetarget();
+                        }}
+                        className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                      >
+                        <span>Retarget Active Plan…</span>
+                      </button>
+                    )}
+                    {(planView.viewport.mode ?? "dag") === "dag" && onPlanZoomAction && (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid={`grid-v2-menu-plan-zoom-in-${tab.id}`}
+                          onClick={() => {
+                            setOverflowOpen(false);
+                            onPlanZoomAction({ delta: 0.1 });
+                          }}
+                          className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                        >
+                          <span>Zoom DAG in</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid={`grid-v2-menu-plan-zoom-out-${tab.id}`}
+                          onClick={() => {
+                            setOverflowOpen(false);
+                            onPlanZoomAction({ delta: -0.1 });
+                          }}
+                          className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                        >
+                          <span>Zoom DAG out</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid={`grid-v2-menu-plan-zoom-fit-${tab.id}`}
+                          onClick={() => {
+                            setOverflowOpen(false);
+                            onPlanZoomAction({ fit: true });
+                          }}
+                          className="flex w-full items-center rounded px-2 py-1.5 text-left text-text-primary hover:bg-bg-hover"
+                        >
+                          <span>Fit DAG</span>
+                        </button>
+                      </>
+                    )}
                   </>
                 )}
 
