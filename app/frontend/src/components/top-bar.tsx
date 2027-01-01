@@ -52,7 +52,7 @@ import { ModifierHintBadge } from "@/components/modifier-hint-badge";
 import { useAppZoom } from "@/hooks/use-app-zoom";
 import { useActionChord } from "@/hooks/use-action-chord";
 import { useModifierHint } from "@/hooks/use-modifier-hints";
-import { useOccludes } from "@/hooks/use-occludes";
+import { useOccludes, useOccludingOpen } from "@/hooks/use-occludes";
 import type { ProjectSession, WindowInfo } from "@/types";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
@@ -861,6 +861,11 @@ export function TopBar({
   // inside TopBarOverflowMenu from context — 260720-ml7k).
   const updateOverflowed = (showChip || updating) && overflowItems.some((e) => e.id === "update-chip");
 
+  // In the desktop shell this row also drags the window, except while an
+  // overlay is open. Menus opened from the strip above precede this header in
+  // the document, so their own no-drag would lose to it (globals.css).
+  const overlayOpen = useOccludingOpen();
+
   return (
     // pt guard: viewport-fit=cover (safe-area work, 260724-2bmy) can expose the
     // status-bar area in standalone PWA mode, so browsers/PWA keep the
@@ -874,7 +879,7 @@ export function TopBar({
     <>
       <header
         role={twoRowDesktop && !isShell() ? "presentation" : undefined}
-        className={`relative px-3 ${isShell() ? "" : "pt-[env(safe-area-inset-top)]"} ${showWorkspaceTab || twoRowDesktop ? "" : "border-b-[3px] border-border"}`}
+        className={`relative px-3 ${isShell() ? (overlayOpen ? "" : "rk-shell-drag") : "pt-[env(safe-area-inset-top)]"} ${showWorkspaceTab || twoRowDesktop ? "" : "border-b-[3px] border-border"}`}
         // While the head shows, shift Row 2 content right of the content
         // column's left edge (`sidebarHeadWidth`). Two-row seamless chrome uses
         // +6px to align with the tile header's px-1.5 icon axis; standalone

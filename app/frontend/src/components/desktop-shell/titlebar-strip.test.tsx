@@ -11,6 +11,7 @@ import {
 import { ThemeProvider } from "@/contexts/theme-context";
 import { HostMetricsProvider, MetricsProvider } from "@/contexts/session-context";
 import { ToastProvider } from "@/components/toast";
+import { acquire } from "@/lib/overlay-presence";
 import { deriveUIColors, DEFAULT_DARK_THEME } from "@/themes";
 import {
   SettingsDialogContext,
@@ -2159,6 +2160,33 @@ describe("ShellTitlebarStrip live projection", () => {
     await waitFor(() => {
       expect(bridge.list.mock.calls.length).toBe(before + 1);
     });
+  });
+});
+
+describe("ShellTitlebarStrip tool slot drag area", () => {
+  it("leaves the slot draggable and makes it clickable while an overlay is open", () => {
+    shellBridge(hosts);
+    let slot: HTMLDivElement | null = null;
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <SettingsDialogContext.Provider value={testSettingsDialogValue}>
+            <InstanceAccentValueProvider value={accentValue()}>
+              <ShellHostsProvider>
+                <ShellTitlebarStrip connected toolRef={(el) => { slot = el; }} />
+              </ShellHostsProvider>
+            </InstanceAccentValueProvider>
+          </SettingsDialogContext.Provider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+    expect(slot).toHaveClass("rk-terminal-tools");
+    expect(slot).not.toHaveClass("rk-shell-no-drag");
+    let release = () => {};
+    act(() => { release = acquire("transient"); });
+    expect(slot).toHaveClass("rk-shell-no-drag");
+    act(() => release());
+    expect(slot).not.toHaveClass("rk-shell-no-drag");
   });
 });
 

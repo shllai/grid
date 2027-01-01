@@ -206,18 +206,30 @@ summary {
   transition: none;
 }
 
-/* Desktop-shell titlebar strip (260731-ofws): the Electron shell hides the
-   native titlebar, so the SPA-drawn strip is the window's drag surface. The
-   class exists because `-webkit-app-region` is not part of React's
-   CSSProperties (no inline-style cast needed). No-op in plain browsers. */
+/* Desktop-shell drag surfaces: the Electron shell hides the native titlebar,
+   so the SPA-drawn strip and the top bar below it move the window. The class
+   exists because `-webkit-app-region` is not part of React's CSSProperties
+   (no inline-style cast needed). No-op in plain browsers.
+
+   Chromium builds the region by walking the layout tree in document order,
+   adding each `drag` box and subtracting each `no-drag` box. It ignores
+   z-index, and it skips inline (non-box) elements. So a no-drag element only
+   wins over drag surfaces that come before it in the document. The property
+   inherits, so everything inside a drag surface drags unless carved out. */
 .rk-shell-drag {
   -webkit-app-region: drag;
 }
 
-/* Scoped drag carve-out: the strip's interactive islands — each host square,
-   the `+` square, the key-hint pill, and the open host menu — are no-drag;
-   everything else in the band (the nameplate, the gutters) stays a drag
-   surface. Same CSS-utility rationale as above. */
+/* Controls inside a drag surface, and floating surfaces that can land on one,
+   keep their clicks. `.rk-shell-strip` is the html marker class the shell strip
+   sets. */
+.rk-shell-drag :is(a, button, input, select, textarea, summary, [role="button"], [contenteditable="true"], [draggable="true"]),
+.rk-shell-strip :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-floating-ui-portal] > *) {
+  -webkit-app-region: no-drag;
+}
+
+/* Explicit carve-out for an island the rules above cannot infer: a container
+   whose gaps must not drag, or a floating surface with no role. */
 .rk-shell-no-drag {
   -webkit-app-region: no-drag;
 }

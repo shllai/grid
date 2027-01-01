@@ -11,6 +11,7 @@ import { HostMetricsProvider, MetricsProvider, StandaloneSessionContextProvider 
 import { ThemeProvider } from "@/contexts/theme-context";
 import { ShellHostsProvider } from "@/components/desktop-shell/shell-hosts-context";
 import { ShellTitlebarStrip } from "@/components/desktop-shell/titlebar-strip";
+import { _resetForTests as resetOverlayPresence, acquire } from "@/lib/overlay-presence";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { ToastProvider } from "@/components/toast";
 import { FocusedTerminalProvider } from "@/contexts/focused-terminal-context";
@@ -271,6 +272,38 @@ describe("TopBar", () => {
       window.gridShell = { version: "1.0.0", platform: "darwin" };
       renderTopBar();
       expect(screen.getByRole("banner").className).not.toContain("pt-[env(safe-area-inset-top)]");
+    });
+  });
+
+  describe("window drag surface", () => {
+    afterEach(() => {
+      delete window.gridShell;
+      resetOverlayPresence();
+    });
+
+    it("is a drag surface in the desktop shell only", () => {
+      const { unmount } = renderTopBar();
+      expect(screen.getByRole("banner")).not.toHaveClass("rk-shell-drag");
+      unmount();
+      window.gridShell = { version: "1.0.0", platform: "darwin" };
+      renderTopBar();
+      expect(screen.getByRole("banner")).toHaveClass("rk-shell-drag");
+    });
+
+    it("stops dragging until the last open overlay closes", () => {
+      window.gridShell = { version: "1.0.0", platform: "darwin" };
+      renderTopBar();
+      let releaseMenu = () => {};
+      let releaseDialog = () => {};
+      act(() => {
+        releaseMenu = acquire("transient");
+        releaseDialog = acquire("modal");
+      });
+      expect(screen.getByRole("banner")).not.toHaveClass("rk-shell-drag");
+      act(() => releaseMenu());
+      expect(screen.getByRole("banner")).not.toHaveClass("rk-shell-drag");
+      act(() => releaseDialog());
+      expect(screen.getByRole("banner")).toHaveClass("rk-shell-drag");
     });
   });
 
