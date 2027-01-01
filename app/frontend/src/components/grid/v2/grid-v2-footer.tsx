@@ -18,6 +18,10 @@ import {
   type GridV2HostEntry,
 } from "@/contexts/grid-v2-workspace-context";
 import {
+  resolvePageDisplayTitle,
+  resolveTabDisplayTitle,
+} from "@/lib/grid-v2-display-name";
+import {
   extractTabPrAndBranch,
   gridV2TabToWindowInfo,
 } from "@/lib/grid-v2-view-adapters";
@@ -220,10 +224,18 @@ export function GridV2Footer({ compact = false }: GridV2FooterProps) {
       const exec = statusDotState(winInfo).execution;
       if (exec === "waiting") {
         waitingCount++;
-        waitingTabs.push({ tabId: tab.id, title: tab.title, state: "waiting" });
+        waitingTabs.push({
+          tabId: tab.id,
+          title: resolveTabDisplayTitle(tab, rec),
+          state: "waiting",
+        });
       } else if (exec === "working") {
         runningCount++;
-        waitingTabs.push({ tabId: tab.id, title: tab.title, state: "working" });
+        waitingTabs.push({
+          tabId: tab.id,
+          title: resolveTabDisplayTitle(tab, rec),
+          state: "working",
+        });
       }
     }
     return { terminalCount, waitingTabs, waitingCount, runningCount };
@@ -288,7 +300,11 @@ export function GridV2Footer({ compact = false }: GridV2FooterProps) {
         >
           <span className="inline-flex items-center gap-1 min-w-0 truncate text-text-secondary">
             <PanelsTopLeftIcon size={12} />
-            <span className="truncate">{selectedPage?.title ?? "No Page"}</span>
+            <span className="truncate">
+              {selectedPage && workspace
+                ? resolvePageDisplayTitle(selectedPage, workspace, reconciledTabs)
+                : "No Page"}
+            </span>
           </span>
           {focusedTab && (
             <>
@@ -297,7 +313,9 @@ export function GridV2Footer({ compact = false }: GridV2FooterProps) {
               </span>
               <span className="inline-flex items-center gap-1 min-w-0 truncate">
                 <KindIcon kind={focusedTab.kind} size={12} />
-                <span className="truncate">{focusedTab.title}</span>
+                <span className="truncate">
+                  {resolveTabDisplayTitle(focusedTab, reconciledTabs[focusedTab.id])}
+                </span>
               </span>
             </>
           )}

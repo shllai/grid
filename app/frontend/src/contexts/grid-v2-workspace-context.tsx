@@ -53,6 +53,10 @@ import { PlanBindingsApiError, setPlanOperatorV2 } from "@/api/plan-bindings-v2"
 import { useOptionalShellHosts } from "@/components/desktop-shell/shell-hosts-context";
 import { useOptionalToast } from "@/components/toast";
 import {
+  resolvePageDisplayTitle,
+  resolveTabDisplayTitle,
+} from "@/lib/grid-v2-display-name";
+import {
   applyOptimisticSelectTabV2,
   applyOptimisticSplitWeightsV2,
   collectPageTabIds,
@@ -73,6 +77,7 @@ import { reportShellGridV2State, reportShellGridV2TabAddress } from "@/lib/shell
 import { markWindowRead } from "@/lib/tab-unread";
 import {
   deriveWorkspaceSelection,
+  findPaneByTab,
   isValidTabId,
   parseCanonicalTabUrl,
   validateHttpsFqdnOrigin,
@@ -549,6 +554,12 @@ export interface GridV2WorkspaceProviderProps {
   hosts?: HostConnection[];
   /** Optional external callback invoked when switching active host. */
   onSelectHost?: (hostKey: string) => void;
+  /**
+   * Optional interval (ms) for refreshing reconciled terminal state (`agent`,
+   * `foreground_comm`, `cwd`) on the active connected host without changing
+   * layout rev. Defaults to 2500ms; pass 0 to disable.
+   */
+  reconcilePollMs?: number;
   children: ReactNode;
 }
 
@@ -556,6 +567,7 @@ export function GridV2WorkspaceProvider({
   connection: connectionOverride,
   hosts: hostsProp,
   onSelectHost,
+  reconcilePollMs = 2500,
   children,
 }: GridV2WorkspaceProviderProps) {
   const toast = useOptionalToast();
@@ -803,6 +815,23 @@ export function GridV2WorkspaceProvider({
     }
     void refreshHostByKey(hostKey, conn, { skipIfMutating: true });
   }, [hostKey, hostReady, conn.origin, conn.hostId, conn.status, refreshHostByKey, updateHostSlice]);
+
+  // Periodically refresh reconciled terminal telemetry (agent, foreground_comm,
+  // cwd) on the active connected host so automatic Tab and Page display names
+  // follow live activity without rewriting stored titles or bumping rev.
+  useEffect(() => {
+    if (!hostReady || reconcilePollMs <= 0) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      if (!slicesRef.current[hostKey]?.workspaceData) return;
+      void refreshHostByKey(hostKey, conn, { skipIfMutating: true });
+    }, reconcilePollMs);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [hostKey, hostReady, conn.origin, conn.hostId, conn.status, reconcilePollMs, refreshHostByKey]);
 
   // Prefetch all non-active registered hosts so the multi-host sidebar displays
   // their Pages and Tabs immediately.
@@ -1117,10 +1146,13 @@ export function GridV2WorkspaceProvider({
         if (!doc || !tab) return s;
         const page = doc.pages[tab.page_id];
         if (!page) return s;
+        const nextLayout = applyOptimisticSelectTabV2(page.layout, tabId);
+        const focusedPane = findPaneByTab(nextLayout, tabId);
         const nextPage: PageV2 = {
           ...page,
+          focused_pane_id: focusedPane?.id ?? page.focused_pane_id,
           focused_tab_id: tabId,
-          layout: applyOptimisticSelectTabV2(page.layout, tabId),
+          layout: nextLayout,
         };
         const nextDoc: WorkspaceDocV2 = {
           ...doc,
@@ -1875,11 +1907,12 @@ export function GridV2WorkspaceProvider({
           rec?.terminal?.argv?.[0] ??
           tab?.terminal?.spawn?.argv?.[0];
 
+        const tabDisplayTitle = tab ? resolveTabDisplayTitle(tab, rec) : tabId;
         if (tab?.kind === "terminal" && rec?.terminal?.active_work && !confirmActiveWork) {
           const confirmation: Extract<PendingCloseConfirmation, { kind: "tab" }> = {
             kind: "tab",
             tabId,
-            title: tab.title,
+            title: tabDisplayTitle,
             hostId: doc.host_id,
             hostName,
             ...(cwd ? { cwd } : {}),
@@ -1887,7 +1920,7 @@ export function GridV2WorkspaceProvider({
             isOperator,
             isHostOperator,
             operatorPlanKeys,
-            reason: `Terminal "${tab.title}" has active work. Confirm to terminate.`,
+            reason: `Terminal "${tabDisplayTitle}" has active work. Confirm to terminate.`,
           };
           updateHostSlice(key, (s) => ({ ...s, pendingCloseConfirmation: confirmation }));
           return { status: "confirmation_required", confirmation };
@@ -1920,7 +1953,7 @@ export function GridV2WorkspaceProvider({
             const confirmation: Extract<PendingCloseConfirmation, { kind: "tab" }> = {
               kind: "tab",
               tabId,
-              title: tab?.title ?? tabId,
+              title: tabDisplayTitle,
               hostId: doc.host_id,
               hostName,
               ...(cwd ? { cwd } : {}),
@@ -1997,7 +2030,7 @@ export function GridV2WorkspaceProvider({
             t?.terminal?.spawn?.argv?.[0];
           return {
             tabId: id,
-            title: t?.title ?? id,
+            title: t ? resolveTabDisplayTitle(t, r) : id,
             ...(cwd ? { cwd } : {}),
             ...(command ? { command } : {}),
             isOperator: roles.isOperator,
@@ -2006,6 +2039,9 @@ export function GridV2WorkspaceProvider({
           };
         };
 
+        const pageDisplayTitle = page
+          ? resolvePageDisplayTitle(page, doc, slice?.workspaceData?.tabs)
+          : pageId;
         if (page && !confirmActiveWork) {
           const activeTabIds = collectPageTabIds(page).filter(
             (id) =>
@@ -2016,12 +2052,12 @@ export function GridV2WorkspaceProvider({
             const confirmation: Extract<PendingCloseConfirmation, { kind: "page" }> = {
               kind: "page",
               pageId,
-              title: page.title,
+              title: pageDisplayTitle,
               hostId: doc.host_id,
               hostName,
               activeTabIds,
               activeTabs: activeTabIds.map(buildActiveTabMeta),
-              reason: `Page "${page.title}" has ${activeTabIds.length} active terminal(s). Confirm to terminate.`,
+              reason: `Page "${pageDisplayTitle}" has ${activeTabIds.length} active terminal(s). Confirm to terminate.`,
             };
             updateHostSlice(key, (s) => ({ ...s, pendingCloseConfirmation: confirmation }));
             return { status: "confirmation_required", confirmation };
@@ -2056,7 +2092,7 @@ export function GridV2WorkspaceProvider({
             const confirmation: Extract<PendingCloseConfirmation, { kind: "page" }> = {
               kind: "page",
               pageId,
-              title: page?.title ?? pageId,
+              title: pageDisplayTitle,
               hostId: doc.host_id,
               hostName,
               activeTabIds: ids,

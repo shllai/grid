@@ -34,6 +34,10 @@ import { useKeybindings } from "@/hooks/use-keybindings";
 import { useSidebarResize } from "@/hooks/use-sidebar-resize";
 import { matchGridChord } from "@/lib/grid-chords";
 import {
+  resolvePageDisplayTitle,
+  resolveTabDisplayTitle,
+} from "@/lib/grid-v2-display-name";
+import {
   getAdjacentTabInPane,
   getAdjacentVisibleTabId,
 } from "@/lib/grid-v2-layout";
@@ -124,7 +128,7 @@ function buildPlanTabSpec(projectRef: string, title?: string): NewTabSpec {
 function defaultSpecForKind(kind: Exclude<TabKind, "plan">): NewTabSpec {
   switch (kind) {
     case "terminal":
-      return { kind: "terminal", title: "Terminal" };
+      return { kind: "terminal" };
     case "webview":
       return { kind: "webview", title: "Preview", webview: { url: "" } };
     case "settings":
@@ -299,14 +303,30 @@ function GridV2InnerShell({
     [setSidebarOpen, sidebarOpen],
   );
 
+  const selectedPageTitle = useMemo(
+    () =>
+      selectedPage && workspace
+        ? resolvePageDisplayTitle(selectedPage, workspace, reconciledTabs)
+        : "",
+    [reconciledTabs, selectedPage, workspace],
+  );
+
+  const focusedTabTitle = useMemo(
+    () =>
+      focusedTab
+        ? resolveTabDisplayTitle(focusedTab, reconciledTabs[focusedTab.id])
+        : "",
+    [focusedTab, reconciledTabs],
+  );
+
   const topBarSlot = useMemo(
     () => ({
       connected: Boolean(activeHostEntry?.available ?? true),
       sessions: [],
       currentSession: null,
       currentWindow: null,
-      sessionName: selectedPage?.title ?? "",
-      windowName: focusedTab?.title ?? "",
+      sessionName: selectedPageTitle,
+      windowName: focusedTabTitle,
       sidebarOpen,
       server: hostId ?? "",
       onNavigate: () => {},
@@ -314,10 +334,10 @@ function GridV2InnerShell({
     }),
     [
       activeHostEntry?.available,
-      focusedTab?.title,
+      focusedTabTitle,
       hostId,
       onToggleSidebar,
-      selectedPage?.title,
+      selectedPageTitle,
       sidebarOpen,
     ],
   );
@@ -335,7 +355,7 @@ function GridV2InnerShell({
       } else if (selectedPage) {
         void ctx.createFocusedTab(selectedPage.id, spec, { focus: true });
       } else {
-        void ctx.createSoloPage(spec, { title: spec.title, select: true });
+        void ctx.createSoloPage(spec, { select: true });
       }
     },
     [ctx, selectedPage, workspace?.tabs],
@@ -396,7 +416,7 @@ function GridV2InnerShell({
       }
       void ctx.createSoloPage(
         { kind: "settings", title: "Settings", settings: { section } },
-        { title: "Settings", select: true },
+        { select: true },
       );
     },
     [ctx, selectedPage, workspace],
@@ -412,7 +432,7 @@ function GridV2InnerShell({
       if (selectedPage) {
         void ctx.createFocusedTab(selectedPage.id, spec, { focus: true });
       } else {
-        void ctx.createSoloPage(spec, { title: spec.title, select: true });
+        void ctx.createSoloPage(spec, { select: true });
       }
     },
     [ctx, selectedPage],
@@ -450,7 +470,7 @@ function GridV2InnerShell({
 
   const handleSplitTab = useCallback(
     (tid: string, dir: SplitDir) => {
-      void ctx.splitTab(tid, dir, { kind: "terminal", title: "Split Terminal" });
+      void ctx.splitTab(tid, dir, { kind: "terminal" });
     },
     [ctx.splitTab],
   );
@@ -539,9 +559,12 @@ function GridV2InnerShell({
         setPendingTakeover({
           role: "host",
           fromTabId: currentOpId,
-          fromTabTitle: workspace.tabs[currentOpId].title,
+          fromTabTitle: resolveTabDisplayTitle(
+            workspace.tabs[currentOpId],
+            reconciledTabs[currentOpId],
+          ),
           toTabId: tabId,
-          toTabTitle: targetTab.title,
+          toTabTitle: resolveTabDisplayTitle(targetTab, reconciledTabs[tabId]),
         });
         return;
       }
@@ -550,7 +573,7 @@ function GridV2InnerShell({
         deliverHandoff: false,
       });
     },
-    [ctx, workspace],
+    [ctx, reconciledTabs, workspace],
   );
 
   const handleClearHostOperator = useCallback(() => {
@@ -571,9 +594,12 @@ function GridV2InnerShell({
           role: "plan",
           planKey,
           fromTabId: currentOpId,
-          fromTabTitle: workspace.tabs[currentOpId].title,
+          fromTabTitle: resolveTabDisplayTitle(
+            workspace.tabs[currentOpId],
+            reconciledTabs[currentOpId],
+          ),
           toTabId: tabId,
-          toTabTitle: targetTab.title,
+          toTabTitle: resolveTabDisplayTitle(targetTab, reconciledTabs[tabId]),
         });
         return;
       }
@@ -582,7 +608,7 @@ function GridV2InnerShell({
         deliverHandoff: false,
       });
     },
-    [ctx, workspace],
+    [ctx, reconciledTabs, workspace],
   );
 
   const handleClearPlanOperator = useCallback(
@@ -802,7 +828,7 @@ function GridV2InnerShell({
       {
         id: "grid-v2-new-tab",
         label: "New Tab",
-        description: "in focused Pane (falls back to top-left)",
+        description: "in active Pane",
         shortcut: chordHintFor("create-window", bindings, keybindingHost.platform),
         onSelect: () => handleCreateTabInFocusedOrTopLeft("terminal"),
       },
@@ -829,15 +855,15 @@ function GridV2InnerShell({
             ? {
                 id: "grid-v2-operator-clear-host",
                 label: "Operator: Clear Host Operator Role",
-                description: focusedTab.title,
+                description: focusedTabTitle,
                 onSelect: handleClearHostOperator,
               }
             : {
                 id: "grid-v2-operator-assign-host",
                 label: "Operator: Assign Focused Tab as Host Operator",
                 description: workspace.host_operator_tab_id
-                  ? `${focusedTab.title} (takeover)`
-                  : focusedTab.title,
+                  ? `${focusedTabTitle} (takeover)`
+                  : focusedTabTitle,
                 onSelect: () => handleAssignHostOperator(focusedTab.id),
               },
         );
@@ -846,7 +872,7 @@ function GridV2InnerShell({
             actions.push({
               id: `grid-v2-operator-clear-plan-${b.plan_key}`,
               label: `Operator: Clear Plan Operator (${b.plan_key})`,
-              description: focusedTab.title,
+              description: focusedTabTitle,
               onSelect: () => handleClearPlanOperator(b.plan_key),
             });
           } else {
@@ -854,8 +880,8 @@ function GridV2InnerShell({
               id: `grid-v2-operator-assign-plan-${b.plan_key}`,
               label: `Operator: Assign Focused Tab as Plan Operator (${b.plan_key})`,
               description: b.operator_tab_id
-                ? `${focusedTab.title} (takeover)`
-                : focusedTab.title,
+                ? `${focusedTabTitle} (takeover)`
+                : focusedTabTitle,
               onSelect: () => handleAssignPlanOperator(b.plan_key, focusedTab.id),
             });
           }
@@ -866,29 +892,27 @@ function GridV2InnerShell({
         {
           id: "grid-v2-split-right",
           label: "Split Right",
-          description: focusedTab.title,
+          description: focusedTabTitle,
           onSelect: () => {
             void ctx.splitTab(focusedTab.id, "h", {
               kind: "terminal",
-              title: "Split Terminal",
             });
           },
         },
         {
           id: "grid-v2-split-below",
           label: "Split Below",
-          description: focusedTab.title,
+          description: focusedTabTitle,
           onSelect: () => {
             void ctx.splitTab(focusedTab.id, "v", {
               kind: "terminal",
-              title: "Split Terminal",
             });
           },
         },
         {
           id: "grid-v2-toggle-maximize",
           label: maximizedTabId ? "Restore Panes" : "Maximize Pane",
-          description: focusedTab.title,
+          description: focusedTabTitle,
           shortcut: chordHintFor(
             "grid-toggle-maximize",
             bindings,
@@ -918,7 +942,7 @@ function GridV2InnerShell({
           {
             id: "grid-v2-find-terminal",
             label: "Find in Terminal",
-            description: focusedTab.title,
+            description: focusedTabTitle,
             shortcut: chordHintFor(
               "terminal-find",
               bindings,
@@ -932,13 +956,13 @@ function GridV2InnerShell({
           {
             id: "grid-v2-export-txt",
             label: "Export Terminal (.txt)",
-            description: focusedTab.title,
+            description: focusedTabTitle,
             onSelect: () => handleExportTab(focusedTab.id, "txt"),
           },
           {
             id: "grid-v2-export-md",
             label: "Export Terminal (.md)",
-            description: focusedTab.title,
+            description: focusedTabTitle,
             onSelect: () => handleExportTab(focusedTab.id, "md"),
           },
         );
@@ -1023,7 +1047,7 @@ function GridV2InnerShell({
         {
           id: "grid-v2-close-tab",
           label: "Close Tab",
-          description: focusedTab.title,
+          description: focusedTabTitle,
           shortcut: chordHintFor("kill-window", bindings, keybindingHost.platform),
           onSelect: () => {
             void ctx.closeTab(focusedTab.id);
@@ -1034,10 +1058,13 @@ function GridV2InnerShell({
 
     if (workspace?.host_operator_tab_id) {
       const hostOpId = workspace.host_operator_tab_id;
+      const hostOpTab = workspace.tabs[hostOpId];
       actions.push({
         id: "grid-v2-operator-focus-host",
         label: "Operator: Focus Host Operator",
-        description: workspace.tabs[hostOpId]?.title ?? hostOpId,
+        description: hostOpTab
+          ? resolveTabDisplayTitle(hostOpTab, reconciledTabs[hostOpId])
+          : hostOpId,
         onSelect: () => void ctx.selectTab(hostOpId),
       });
     }
@@ -1048,6 +1075,7 @@ function GridV2InnerShell({
     ctx,
     focusedAddress,
     focusedTab,
+    focusedTabTitle,
     handleAssignHostOperator,
     handleAssignPlanOperator,
     handleClearHostOperator,
@@ -1058,6 +1086,7 @@ function GridV2InnerShell({
     keybindingHost.platform,
     maximizedTabId,
     planQueue?.detail,
+    reconciledTabs,
     selectedPage?.layout,
     selection.focused_tab_id,
     toast,

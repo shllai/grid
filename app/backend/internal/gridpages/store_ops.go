@@ -28,12 +28,9 @@ func defaultTitleForKind(kind gridv2.TabKind) string {
 	return "Tab"
 }
 
-func buildTabFromSpec(tabID, pageID, canonicalOrigin string, spec gridv2.NewTabSpec, fallbackTitle string, now time.Time) (gridv2.Tab, error) {
+func buildTabFromSpec(tabID, pageID, canonicalOrigin string, spec gridv2.NewTabSpec, now time.Time) (gridv2.Tab, error) {
 	title := strings.TrimSpace(spec.Title)
-	if title == "" {
-		title = strings.TrimSpace(fallbackTitle)
-	}
-	if title == "" {
+	if title == "" && spec.Kind != gridv2.TabTerminal {
 		title = defaultTitleForKind(spec.Kind)
 	}
 	addr, err := gridv2.FormatTabAddress(canonicalOrigin, tabID)
@@ -574,14 +571,8 @@ func (s *Store) CreatePage(ctx context.Context, req gridv2.CreatePageReq, termin
 
 		now := s.nowUTC()
 		pageTitle := strings.TrimSpace(req.Title)
-		if pageTitle == "" {
-			pageTitle = strings.TrimSpace(req.Tab.Title)
-		}
-		if pageTitle == "" {
-			pageTitle = defaultTitleForKind(req.Tab.Kind)
-		}
 
-		tab, err := buildTabFromSpec(tabID, pageID, doc.CanonicalOrigin, req.Tab, pageTitle, now)
+		tab, err := buildTabFromSpec(tabID, pageID, doc.CanonicalOrigin, req.Tab, now)
 		if err != nil {
 			return err
 		}
@@ -745,7 +736,7 @@ func (s *Store) UpdatePage(ctx context.Context, pageID string, req gridv2.Update
 
 		now := s.nowUTC()
 		if req.Title != nil {
-			pg.Title = *req.Title
+			pg.Title = strings.TrimSpace(*req.Title)
 		}
 		pg.UpdatedAt = now
 		doc.Pages[pageID] = pg
@@ -902,13 +893,7 @@ func (s *Store) CreateTab(ctx context.Context, req gridv2.CreateTabReq, terminal
 				return err
 			}
 			pageTitle := strings.TrimSpace(req.Placement.PageTitle)
-			if pageTitle == "" {
-				pageTitle = strings.TrimSpace(req.Tab.Title)
-			}
-			if pageTitle == "" {
-				pageTitle = defaultTitleForKind(req.Tab.Kind)
-			}
-			tab, err = buildTabFromSpec(tabID, pageID, doc.CanonicalOrigin, req.Tab, pageTitle, now)
+			tab, err = buildTabFromSpec(tabID, pageID, doc.CanonicalOrigin, req.Tab, now)
 			if err != nil {
 				return err
 			}
@@ -947,7 +932,7 @@ func (s *Store) CreateTab(ctx context.Context, req gridv2.CreateTabReq, terminal
 			if err != nil {
 				return err
 			}
-			tab, err = buildTabFromSpec(tabID, pg.ID, doc.CanonicalOrigin, req.Tab, "", now)
+			tab, err = buildTabFromSpec(tabID, pg.ID, doc.CanonicalOrigin, req.Tab, now)
 			if err != nil {
 				return err
 			}
@@ -986,7 +971,7 @@ func (s *Store) CreateTab(ctx context.Context, req gridv2.CreateTabReq, terminal
 			if err != nil {
 				return err
 			}
-			tab, err = buildTabFromSpec(tabID, pg.ID, doc.CanonicalOrigin, req.Tab, "", now)
+			tab, err = buildTabFromSpec(tabID, pg.ID, doc.CanonicalOrigin, req.Tab, now)
 			if err != nil {
 				return err
 			}
@@ -1016,7 +1001,7 @@ func (s *Store) CreateTab(ctx context.Context, req gridv2.CreateTabReq, terminal
 			if err != nil {
 				return err
 			}
-			tab, err = buildTabFromSpec(tabID, pg.ID, doc.CanonicalOrigin, req.Tab, "", now)
+			tab, err = buildTabFromSpec(tabID, pg.ID, doc.CanonicalOrigin, req.Tab, now)
 			if err != nil {
 				return err
 			}
@@ -1107,7 +1092,7 @@ func (s *Store) UpdateTab(ctx context.Context, tabID string, req gridv2.UpdateTa
 		}
 
 		if req.Title != nil {
-			tab.Title = *req.Title
+			tab.Title = strings.TrimSpace(*req.Title)
 		}
 		if req.Tags != nil {
 			for _, tag := range *req.Tags {
@@ -1272,7 +1257,7 @@ func (s *Store) SplitTab(ctx context.Context, anchorTabID string, req gridv2.Spl
 		}
 
 		now := s.nowUTC()
-		tab, err := buildTabFromSpec(tabID, pg.ID, doc.CanonicalOrigin, req.Tab, "", now)
+		tab, err := buildTabFromSpec(tabID, pg.ID, doc.CanonicalOrigin, req.Tab, now)
 		if err != nil {
 			return err
 		}
@@ -1437,9 +1422,6 @@ func (s *Store) MoveTab(ctx context.Context, tabID string, req gridv2.MoveTabReq
 				return err
 			}
 			pageTitle := strings.TrimSpace(req.Target.PageTitle)
-			if pageTitle == "" {
-				pageTitle = tab.Title
-			}
 			targetPane = &gridv2.LayoutNode{
 				Type:        gridv2.LayoutPane,
 				ID:          newPaneID,

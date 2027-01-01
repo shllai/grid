@@ -182,7 +182,7 @@ describe("grid-v2-tab-drag", () => {
       kind: "move",
       payload: { host_id: HOST_A, tab_id: TAB_OP },
       sourcePageId: PAGE_RELEASE,
-      target: { mode: "new_page", page_title: "Operator" },
+      target: { mode: "new_page" },
       focus: true,
     });
   });

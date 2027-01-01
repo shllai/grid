@@ -1052,6 +1052,12 @@ func (s *Server) readGridPlanTabs(ctx context.Context, workspace string) workspa
 		if !ok {
 			continue
 		}
+		var term *gridv2.ReconciledTerminal
+		if rerr == nil && rec.Tabs != nil {
+			if rt, rok := rec.Tabs[tab.ID]; rok {
+				term = rt.Terminal
+			}
+		}
 		tabURL := tab.Address().Display()
 		view := planTabView{
 			Server:    hostID,
@@ -1060,7 +1066,7 @@ func (s *Server) readGridPlanTabs(ctx context.Context, workspace string) workspa
 			Workspace: hostID,
 			TabID:     tab.ID,
 			URL:       tabURL,
-			Name:      tab.Title,
+			Name:      gridv2.ResolveTabDisplayTitle(tab, term),
 		}
 		cwd := ""
 		if tab.Terminal != nil && tab.Terminal.Spawn != nil {

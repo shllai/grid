@@ -20,6 +20,7 @@ import {
 } from "@/contexts/grid-v2-workspace-context";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useOccludes } from "@/hooks/use-occludes";
+import { resolveTabDisplayTitle } from "@/lib/grid-v2-display-name";
 import { focusedTabIdForPage } from "@/lib/grid-v2-layout";
 import { findPaneByTab, type TabV2 } from "@/types/grid-v2";
 import { getGridV2Terminal } from "./grid-v2-terminal-registry";
@@ -240,15 +241,19 @@ export function GridV2PageCompose() {
     getGridV2Terminal(captured.hostKey, captured.tabId)?.focusTerminal?.();
   }, []);
 
+  const selectedTargetTitle = selectedTargetTab
+    ? resolveTabDisplayTitle(selectedTargetTab, reconciledTabs[selectedTargetTab.id])
+    : "";
+
   const terminalAdapter = useMemo<ComposeTerminalAdapter | null>(() => {
     if (!workspace || !selectedTargetTab) return null;
     return {
       draftKey: `grid-v2:${workspace.host_id}:${selectedTargetTab.id}`,
-      label: selectedTargetTab.title,
+      label: selectedTargetTitle,
       canUpload: false,
       onSend: handleSend,
     };
-  }, [workspace, selectedTargetTab, handleSend]);
+  }, [workspace, selectedTargetTab, selectedTargetTitle, handleSend]);
 
   if (!workspace || !selectedPage || !selectedTargetTab || !terminalAdapter) {
     return null;
@@ -263,7 +268,7 @@ export function GridV2PageCompose() {
         open={pickerOpen}
         data-testid="grid-v2-compose-target-picker"
         data-target-tab-id={selectedTargetTab.id}
-        aria-label={`Compose target: ${selectedTargetTab.title}`}
+        aria-label={`Compose target: ${selectedTargetTitle}`}
         aria-expanded={pickerOpen}
         aria-haspopup="listbox"
         {...getReferenceProps({
@@ -275,7 +280,7 @@ export function GridV2PageCompose() {
         <span aria-hidden="true" className="text-text-muted shrink-0">
           &gt;_
         </span>
-        <span className="truncate">{selectedTargetTab.title}</span>
+        <span className="truncate">{selectedTargetTitle}</span>
         <span aria-hidden="true" className="text-text-muted shrink-0">
           ▾
         </span>
@@ -326,7 +331,7 @@ export function GridV2PageCompose() {
                     </span>
                     <span className="min-w-0">
                       <span className="block truncate font-medium text-text-primary">
-                        {t.title}
+                        {resolveTabDisplayTitle(t, reconciledTabs[t.id])}
                       </span>
                       {cwd && (
                         <span className="block truncate text-[10px] text-text-muted">

@@ -53,7 +53,7 @@ test("grid pages v2 pane headers, drag sources, compose target picker, and Cance
     // 2. Split a second visible terminal and switch ComposeStrip target picker between visible terminals
     await page.getByTestId("grid-v2-split-v-tab_7kf3m9x2qp4d").click();
     await expect(page.getByTestId("grid-v2-compose-target-picker")).toContainText(
-      "Split Terminal",
+      "grid",
     );
     await beat(page, 500);
 

@@ -241,7 +241,7 @@ test.describe("Multi-host Page sidebar, status rows, Tab moves and footer (deskt
     await page.getByTestId("grid-v2-tab-view-tab_8cj5t3b7hm2e").dispatchEvent("mousedown");
     await hostASection.getByTestId("grid-v2-page-add-top-left-pg_3mx8k4qp9w2d").click();
     await expect(
-      page.getByTestId("grid-v2-pane-tab-bar-tab_7kf3m9x2qp4d").getByText("Top-Left Tab"),
+      page.getByTestId("grid-v2-pane-tab-bar-tab_7kf3m9x2qp4d").getByText("grid"),
     ).toBeVisible();
 
     // Real sidebar drag of Operator onto Scratch on aws-01

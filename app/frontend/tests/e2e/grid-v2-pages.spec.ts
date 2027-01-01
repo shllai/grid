@@ -147,7 +147,7 @@ test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
     // Top-left `+` on Release page creates a Tab in the top-left pane even while right pane is focused
     await page.getByTestId("grid-v2-page-add-top-left-pg_3mx8k4qp9w2d").click();
     await expect(
-      page.getByTestId("grid-v2-pane-tab-bar-tab_7kf3m9x2qp4d").getByText("Top-Left Tab"),
+      page.getByTestId("grid-v2-pane-tab-bar-tab_7kf3m9x2qp4d").getByText("grid"),
     ).toBeVisible();
     await expect(planTab).toHaveAttribute("data-tab-focused", "true");
 
@@ -163,7 +163,7 @@ test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
     const soloTabId = await page.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id");
     expect(soloTabId).toMatch(/^tab_[0-9a-z]{12}$/);
     await expect(page.getByTestId(`grid-v2-toolbar-title-${soloTabId!}`)).toContainText(
-      "New Solo",
+      "grid",
     );
 
     await page.getByTestId(`grid-v2-overflow-${soloTabId!}`).click();
@@ -221,5 +221,96 @@ test.describe("Grid Pages API v2 isolated entry (SHL-205)", () => {
       "data-error-kind",
       "rev_conflict",
     );
+  });
+
+  /**
+   * Proves: automatic terminal Tabs and Pages follow reconciled activity
+   * (`agent`, `foreground_comm`, `cwd`) across splits and Tab close without
+   * rewriting stored titles or bumping `rev`, while manual Tab and Page renames
+   * stay fixed independently (even when matching a fallback like `"Terminal"`).
+   * Steps:
+   * 1. Create a solo Page via Workspace `+` and split it horizontally -> both start auto-named `"grid"`.
+   * 2. Mutate reconciled `foreground_comm` (`"vim"`) on Tab 1 and `agent` (`"claude:..."`) on Tab 2 and verify live poll updates the automatic Page name without changing `rev`.
+   * 3. Switch focus between split Panes and to another Page -> verify the automatic Page follows its focused Pane and remembers its focus while inactive.
+   * 4. Close the focused Tab -> verify the automatic Page recomputes from the remaining Tab.
+   * 5. Rename the remaining Tab to `"Terminal"` and verify it stays fixed across live command updates.
+   */
+  test("names terminal Tabs by activity and follows selected Tab for automatic Page names", async ({
+    page,
+  }) => {
+    const server = await installGridV2RouteMock(page);
+    await page.goto("/__grid-v2");
+
+    const hostASection = page.getByTestId(`grid-v2-host-section-${V2_HOST_A_ID}`);
+    await hostASection.getByTestId(`grid-v2-host-add-page-${V2_HOST_A_ID}`).click();
+
+    const pageId = await page.getByTestId("grid-v2-shell").getAttribute("data-selected-page-id");
+    const tab1Id = await page.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id");
+    expect(pageId).toMatch(/^pg_/);
+    expect(tab1Id).toMatch(/^tab_/);
+    await expect(page.getByTestId(`grid-v2-toolbar-title-${tab1Id!}`)).toHaveText("grid");
+
+    // Split horizontally -> 2nd automatic terminal Tab
+    await page.getByTestId(`grid-v2-split-h-${tab1Id!}`).click();
+    await expect(page.getByTestId("grid-v2-shell")).not.toHaveAttribute(
+      "data-focused-tab-id",
+      tab1Id!,
+    );
+    const tab2Id = await page.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id");
+    expect(tab2Id).toMatch(/^tab_/);
+
+    // Update reconciled terminal activity on the mock server without bumping workspace rev
+    const hostState = server.getHostState(V2_HOST_A_ID)!;
+    const revBefore = hostState.snapshot.workspace!.rev;
+    hostState.snapshot.tabs![tab1Id!].terminal!.foreground_comm = "vim";
+    hostState.snapshot.tabs![tab2Id!].terminal!.foreground_comm = "node";
+    hostState.snapshot.tabs![tab2Id!].terminal!.agent = {
+      state: "active",
+      agent_session: "claude:sess-e2e",
+    };
+
+    // Background reconcile poll updates Tab & automatic Page titles with zero rev bump
+    await expect(page.getByTestId(`grid-v2-toolbar-title-${tab1Id!}`)).toHaveText("vim", {
+      timeout: 6000,
+    });
+    await expect(page.getByTestId(`grid-v2-toolbar-title-${tab2Id!}`)).toHaveText("Claude");
+    await expect(hostASection.getByTestId(`grid-v2-select-page-${pageId!}`)).toContainText(
+      "Claude",
+    );
+    expect(hostState.snapshot.workspace!.rev).toBe(revBefore);
+    expect(hostState.snapshot.workspace!.pages[pageId!].title).toBe("");
+    expect(hostState.snapshot.workspace!.tabs[tab1Id!].title).toBe("");
+    expect(hostState.snapshot.workspace!.tabs[tab2Id!].title).toBe("");
+
+    // Focus left split pane -> automatic Page follows "vim"
+    await page.getByTestId(`grid-v2-tab-view-${tab1Id!}`).dispatchEvent("mousedown");
+    await expect(hostASection.getByTestId(`grid-v2-select-page-${pageId!}`)).toContainText("vim");
+
+    // Switch away to Scratch -> inactive automatic Page remembers its own focus ("vim")
+    await hostASection.getByTestId("grid-v2-select-page-pg_6rv2t8yn4h5c").click();
+    await expect(page.getByTestId("grid-v2-shell")).toHaveAttribute(
+      "data-selected-page-id",
+      "pg_6rv2t8yn4h5c",
+    );
+    await expect(hostASection.getByTestId(`grid-v2-select-page-${pageId!}`)).toContainText("vim");
+
+    // Switch back, close tab1 ("vim") -> automatic Page recomputes to remaining tab2 ("Claude")
+    await hostASection.getByTestId(`grid-v2-select-page-${pageId!}`).click();
+    await page.getByTestId(`grid-v2-close-tab-${tab1Id!}`).click();
+    await expect(page.getByTestId(`grid-v2-tab-view-${tab1Id!}`)).toHaveCount(0);
+    await expect(hostASection.getByTestId(`grid-v2-select-page-${pageId!}`)).toContainText(
+      "Claude",
+    );
+
+    // Rename tab2 to "Terminal" (matches fallback) via toolbar -> stays fixed despite live Claude agent
+    await page.getByTestId(`grid-v2-overflow-${tab2Id!}`).click();
+    await page.getByTestId(`grid-v2-menu-rename-${tab2Id!}`).click();
+    await page.getByTestId(`grid-v2-rename-input-${tab2Id!}`).fill("Terminal");
+    await page.getByTestId(`grid-v2-rename-submit-${tab2Id!}`).click();
+    await expect(page.getByTestId(`grid-v2-toolbar-title-${tab2Id!}`)).toHaveText("Terminal");
+    await expect(hostASection.getByTestId(`grid-v2-select-page-${pageId!}`)).toContainText(
+      "Terminal",
+    );
+    expect(hostState.snapshot.workspace!.tabs[tab2Id!].title).toBe("Terminal");
   });
 });

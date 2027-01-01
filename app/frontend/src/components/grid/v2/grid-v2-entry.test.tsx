@@ -338,7 +338,7 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
       const focused = screen.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id");
       expect(focused).toBeTruthy();
       expect(screen.getByTestId(`grid-v2-toolbar-title-${focused}`)).toHaveTextContent(
-        "New Solo",
+        "grid",
       );
     });
   });
@@ -655,5 +655,131 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
         "general",
       );
     });
+  });
+
+  it("follows terminal activity, split focus, inactive-page focus, and independent manual renames for automatic Tabs and Pages", async () => {
+    render(<GridV2HarnessPage />);
+    const hostASection = await screen.findByTestId("grid-v2-host-section-host_y8m4k2qx7n3p");
+
+    // 1. Workspace + creates an automatic solo Page & terminal Tab (folder "grid", zero placement terms).
+    fireEvent.click(screen.getByTestId("grid-v2-host-add-page-host_y8m4k2qx7n3p"));
+    let pageId = "";
+    let tab1Id = "";
+    await waitFor(() => {
+      const shell = screen.getByTestId("grid-v2-shell");
+      pageId = shell.getAttribute("data-selected-page-id") ?? "";
+      tab1Id = shell.getAttribute("data-focused-tab-id") ?? "";
+      expect(pageId).toMatch(/^pg_/);
+      expect(tab1Id).toMatch(/^tab_/);
+      expect(screen.getByTestId(`grid-v2-toolbar-title-${tab1Id}`)).toHaveTextContent("grid");
+    });
+
+    const hostState = mockServer.getHostState("host_y8m4k2qx7n3p")!;
+    expect(hostState.snapshot.workspace?.pages[pageId]?.title).toBe("");
+    expect(hostState.snapshot.workspace?.tabs[tab1Id]?.title).toBe("");
+
+    // 2. Split right -> 2nd automatic terminal Tab created and focused.
+    fireEvent.click(screen.getByTestId(`grid-v2-split-h-${tab1Id}`));
+    let tab2Id = "";
+    await waitFor(() => {
+      tab2Id = screen.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id") ?? "";
+      expect(tab2Id).toMatch(/^tab_/);
+      expect(tab2Id).not.toBe(tab1Id);
+    });
+    expect(hostState.snapshot.workspace?.tabs[tab2Id]?.title).toBe("");
+
+    // Simulate live process updates on both Tabs without changing stored titles or rev.
+    const revBeforeProcess = hostState.snapshot.workspace!.rev;
+    hostState.snapshot.tabs![tab1Id].terminal!.foreground_comm = "vim";
+    hostState.snapshot.tabs![tab2Id].terminal!.foreground_comm = "node";
+    hostState.snapshot.tabs![tab2Id].terminal!.agent = {
+      state: "active",
+      agent_session: "claude:sess-live",
+    };
+
+    // Wait for the background reconcile poll to pick up live command & agent changes
+    // WITHOUT rewriting stored titles or changing workspace.rev!
+    await waitFor(
+      () => {
+        expect(screen.getByTestId(`grid-v2-toolbar-title-${tab1Id}`)).toHaveTextContent("vim");
+        expect(screen.getByTestId(`grid-v2-toolbar-title-${tab2Id}`)).toHaveTextContent("Claude");
+        expect(within(hostASection).getByTestId(`grid-v2-select-page-${pageId}`)).toHaveTextContent(
+          "Claude",
+        );
+      },
+      { timeout: 4500 },
+    );
+    expect(hostState.snapshot.workspace!.rev).toBe(revBeforeProcess);
+    expect(hostState.snapshot.workspace?.pages[pageId]?.title).toBe("");
+    expect(hostState.snapshot.workspace?.tabs[tab1Id]?.title).toBe("");
+    expect(hostState.snapshot.workspace?.tabs[tab2Id]?.title).toBe("");
+
+    // Focus tab1 -> automatic Page follows left split pane ("vim").
+    fireEvent.mouseDown(screen.getByTestId(`grid-v2-tab-view-${tab1Id}`));
+    await waitFor(() => {
+      expect(within(hostASection).getByTestId(`grid-v2-select-page-${pageId}`)).toHaveTextContent(
+        "vim",
+      );
+    });
+
+    // Focus tab2 -> automatic Page follows right split pane ("Claude").
+    fireEvent.mouseDown(screen.getByTestId(`grid-v2-tab-view-${tab2Id}`));
+    await waitFor(() => {
+      expect(within(hostASection).getByTestId(`grid-v2-select-page-${pageId}`)).toHaveTextContent(
+        "Claude",
+      );
+    });
+
+    // Switch to Scratch Page -> inactive auto Page remembers its own focus ("Claude")!
+    fireEvent.click(within(hostASection).getByTestId("grid-v2-select-page-pg_6rv2t8yn4h5c"));
+    await waitFor(() => {
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+        "data-selected-page-id",
+        "pg_6rv2t8yn4h5c",
+      );
+    });
+    expect(within(hostASection).getByTestId(`grid-v2-select-page-${pageId}`)).toHaveTextContent(
+      "Claude",
+    );
+
+    // Switch back to auto Page and rename tab2 to "Terminal" (matches fallback!) via sidebar menu.
+    fireEvent.click(within(hostASection).getByTestId(`grid-v2-select-page-${pageId}`));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute("data-selected-page-id", pageId),
+    );
+    fireEvent.click(within(hostASection).getByTestId(`grid-v2-row-actions-btn-${tab2Id}`));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const tabRenameInput = within(hostASection).getByTestId(`grid-v2-rename-input-${tab2Id}`);
+    fireEvent.change(tabRenameInput, { target: { value: "Terminal" } });
+    fireEvent.keyDown(tabRenameInput, { key: "Enter" });
+
+    // Manually renamed Tab supplies its name to the automatic Page and ignores live agent/command.
+    await waitFor(() => {
+      expect(hostState.snapshot.workspace?.tabs[tab2Id]?.title).toBe("Terminal");
+      expect(hostState.snapshot.workspace?.pages[pageId]?.title).toBe("");
+      expect(screen.getByTestId(`grid-v2-toolbar-title-${tab2Id}`)).toHaveTextContent("Terminal");
+      expect(within(hostASection).getByTestId(`grid-v2-select-page-${pageId}`)).toHaveTextContent(
+        "Terminal",
+      );
+    });
+
+    // Manually rename the Page -> stays fixed when switching back to tab1 ("vim").
+    fireEvent.click(within(hostASection).getByTestId(`grid-v2-page-actions-btn-${pageId}`));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename Page" }));
+    const pageRenameInput = within(hostASection).getByTestId(`grid-v2-rename-page-input-${pageId}`);
+    fireEvent.change(pageRenameInput, { target: { value: "Fixed Work" } });
+    fireEvent.keyDown(pageRenameInput, { key: "Enter" });
+    await waitFor(() => {
+      expect(hostState.snapshot.workspace?.pages[pageId]?.title).toBe("Fixed Work");
+    });
+
+    fireEvent.mouseDown(screen.getByTestId(`grid-v2-tab-view-${tab1Id}`));
+    await waitFor(() => {
+      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute("data-focused-tab-id", tab1Id);
+    });
+    expect(within(hostASection).getByTestId(`grid-v2-select-page-${pageId}`)).toHaveTextContent(
+      "Fixed Work",
+    );
+    expect(revBeforeProcess).toBeGreaterThan(0);
   });
 });

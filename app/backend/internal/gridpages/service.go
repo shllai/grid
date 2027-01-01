@@ -176,7 +176,22 @@ func (sv *Service) LookupOp(ctx context.Context, opID string) (gridv2.OpLookupRe
 
 // ResolveTarget resolves a bare tab_<12> or canonical HTTPS URL on this host.
 func (sv *Service) ResolveTarget(ctx context.Context, target string) (gridv2.ResolvedTab, error) {
-	return sv.store.ResolveTarget(ctx, target)
+	resolved, err := sv.store.ResolveTarget(ctx, target)
+	if err != nil {
+		return gridv2.ResolvedTab{}, err
+	}
+	if strings.TrimSpace(resolved.Title) == "" {
+		if rt, rerr := sv.ReconcileTab(ctx, resolved.TabID); rerr == nil {
+			resolved.Title = rt.Title
+		} else {
+			resolved.Title = gridv2.ResolveTabDisplayTitle(gridv2.Tab{
+				ID:     resolved.TabID,
+				PageID: resolved.PageID,
+				Kind:   resolved.Kind,
+			}, nil)
+		}
+	}
+	return resolved, nil
 }
 
 // UpdateWorkspace updates host Workspace metadata with CAS and op_id.

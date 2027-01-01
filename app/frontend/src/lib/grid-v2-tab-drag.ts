@@ -416,7 +416,6 @@ export function resolveGridTabDrop(params: {
       sourcePageId,
       target: {
         mode: "new_page",
-        page_title: sourceTab.title,
       },
       focus: true,
     };
