@@ -146,7 +146,7 @@ test("entitlements.mac.plist declares exactly the three minimal Electron 45 Hard
   }
 });
 
-test("electron-builder.yml configures Hardened Runtime, entitlements, notarization, and dmg signing", () => {
+test("electron-builder.yml configures Hardened Runtime, entitlements, signIgnore, DMG-only notarization, and dmg signing", () => {
   const yml = fs.readFileSync(path.join(DESKTOP_ROOT, "electron-builder.yml"), "utf8");
   const uncommented = yml
     .split("\n")
@@ -160,9 +160,35 @@ test("electron-builder.yml configures Hardened Runtime, entitlements, notarizati
   assert.match(uncommented, /^\s+gatekeeperAssess:\s*false$/m);
   assert.match(uncommented, /^\s+entitlements:\s*build\/entitlements\.mac\.plist$/m);
   assert.match(uncommented, /^\s+entitlementsInherit:\s*build\/entitlements\.mac\.plist$/m);
-  assert.match(uncommented, /^\s+notarize:\s*true$/m);
+  assert.match(uncommented, /^\s+notarize:\s*false$/m);
+  assert.match(uncommented, /^\s+signIgnore:\n\s+-\s+'\\.\(pak\|icns\|nib\|dat\|bin\|asar\)\$'$/m);
   assert.match(uncommented, /^dmg:\n\s+sign:\s*true$/m);
   assert.match(uncommented, /^afterPack:\s*\.\/after-pack\.js$/m);
+
+  // Verify the signIgnore regex skips non-Mach-O resource files without
+  // matching any real Mach-O executables, dylibs, or nested bundles.
+  const ignorePattern = /\.(pak|icns|nib|dat|bin|asar)$/;
+  for (const skip of [
+    "Grid.app/Contents/Resources/app.asar",
+    "Grid.app/Contents/Resources/icon.icns",
+    "Grid.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources/en.lproj/locale.pak",
+    "Grid.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources/icudtl.dat",
+    "Grid.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources/v8_context_snapshot.arm64.bin",
+    "Grid.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources/MainMenu.nib",
+  ]) {
+    assert.equal(ignorePattern.test(skip), true, `signIgnore should skip ${skip}`);
+  }
+  for (const sign of [
+    "Grid.app",
+    "Grid.app/Contents/MacOS/Grid",
+    "Grid.app/Contents/Frameworks/Electron Framework.framework",
+    "Grid.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/libffmpeg.dylib",
+    "Grid.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Helpers/chrome_crashpad_handler",
+    "Grid.app/Contents/Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt",
+    "Grid.app/Contents/Frameworks/Grid Helper (Renderer).app",
+  ]) {
+    assert.equal(ignorePattern.test(sign), false, `signIgnore must not skip ${sign}`);
+  }
 });
 
 test("build-desktop.sh defaults macOS local builds without CSC_LINK to ad-hoc signing", () => {

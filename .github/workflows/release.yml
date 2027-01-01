@@ -323,33 +323,20 @@ jobs:
             exit 1
           fi
 
-      - name: Build DMGs (Developer ID signed + notarized .app)
+      - name: Build DMGs (Developer ID signed)
         if: steps.signing.outputs.signed == 'true'
         env:
-          NOTARIZE_METHOD: ${{ steps.signing.outputs.notarize_method }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_API_KEY: ${{ steps.signing.outputs.api_key_path }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          # app-builder-lib checks APPLE_ID before APPLE_API_KEY; clear the
-          # unselected auth pair so only the detected method is active.
-          if [ "$NOTARIZE_METHOD" = "api-key" ]; then
-            unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD
-          else
-            unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
-          fi
           cd app/desktop
           pnpm exec electron-builder --mac --publish never \
             --config.extraMetadata.version="${{ needs.prepare.outputs.version }}" \
-            --config.forceCodeSigning=true
+            --config.forceCodeSigning=true \
+            --config.mac.notarize=false
 
-      # electron-builder notarizes and staples the .app before DMG assembly,
-      # but dmg-builder does not notarize or staple the outer .dmg container.
+      # Submit all arch DMGs to Apple's notary service in parallel; notarizing
+      # the outer .dmg covers both the DMG and the signed .app inside it.
       - name: Notarize and staple DMGs
         if: steps.signing.outputs.signed == 'true'
         env:
@@ -367,20 +354,39 @@ jobs:
             echo "::error::No DMG artifacts found in app/desktop/release/" >&2
             exit 1
           fi
+          auth_args=()
+          if [ "$NOTARIZE_METHOD" = "api-key" ]; then
+            auth_args=(--key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
+          else
+            auth_args=(--apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID")
+          fi
+          log_dir="$(mktemp -d "${RUNNER_TEMP}/notary-logs.XXXXXX")"
+          pids=()
+          logs=()
           for dmg in "${dmgs[@]}"; do
-            if [ "$NOTARIZE_METHOD" = "api-key" ]; then
-              xcrun notarytool submit "$dmg" \
-                --key "$APPLE_API_KEY" \
-                --key-id "$APPLE_API_KEY_ID" \
-                --issuer "$APPLE_API_ISSUER" \
-                --wait
-            else
-              xcrun notarytool submit "$dmg" \
-                --apple-id "$APPLE_ID" \
-                --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-                --team-id "$APPLE_TEAM_ID" \
-                --wait
+            log_file="${log_dir}/$(basename "$dmg").log"
+            logs+=("$log_file")
+            xcrun notarytool submit "$dmg" "${auth_args[@]}" --wait >"$log_file" 2>&1 &
+            pids+=($!)
+          done
+          failed=0
+          for i in "${!dmgs[@]}"; do
+            dmg="${dmgs[$i]}"
+            log_file="${logs[$i]}"
+            rc=0
+            wait "${pids[$i]}" || rc=$?
+            echo "=== notarytool: $(basename "$dmg") ==="
+            cat "$log_file"
+            if [ "$rc" -ne 0 ] || ! grep -q 'status: Accepted' "$log_file"; then
+              echo "::error::Notarization failed for $dmg (exit $rc)" >&2
+              failed=1
             fi
+          done
+          rm -rf "$log_dir"
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          for dmg in "${dmgs[@]}"; do
             xcrun stapler staple "$dmg"
           done
 
@@ -423,8 +429,9 @@ jobs:
                 exit 1
               }
             fi
+            # spctl checks Apple's notary record for Grid.app's CDHash (issued
+            # when the enclosing DMG was notarized); stapling lives on the DMG.
             spctl --assess --type execute --verbose=4 "$app"
-            xcrun stapler validate "$app"
           done
 
           dmgs=(app/desktop/release/*.dmg)
