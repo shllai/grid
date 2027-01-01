@@ -377,4 +377,276 @@ test.describe("Grid Terminal Renderer (real gmuxd)", () => {
     await expect(term.getByTestId("grid-accessible-layer")).toContainText("MOBILE_GRID_OK");
     expect(errors).toEqual([]);
   });
+
+  /**
+   * Proves: `<GridTerminal>` detects single-line bare URLs, soft-wrapped bare
+   * URLs, and file paths (`path:line:col`), routes clicks through
+   * `rk:terminal-link`, cancels activation on drag-selection over a link, and
+   * steps global `terminalFontSize` on Ctrl+wheel.
+   *
+   * Steps:
+   * 1. Create a scripted terminal and open `/__grid-terminal` with a window
+   *    listener recording cancelable `rk:terminal-link` events.
+   * 2. Emit a single-line bare URL, a long bare URL that wraps onto a second
+   *    row, and a `src/app.tsx:42:10` file path.
+   * 3. Hover the single-line bare URL -> assert `TerminalLinkCard` opens with
+   *    `Web tile`; drag > 5px across it -> assert zero link events; click it ->
+   *    assert internal URL event dispatched.
+   * 4. Hover and click the continuation row of the wrapped URL -> assert full
+   *    unwrapped URI appears in the card header and dispatches on click.
+   * 5. Hover and click `src/app.tsx:42:10` -> assert `Open in Code` card and
+   *    `kind: "file"` dispatch with line 42 and col 10.
+   * 6. Dispatch Ctrl+wheel up/down over the viewport -> assert global font size
+   *    steps up and back down with zero uncaught errors.
+   */
+  test("detects bare URLs (single & wrapped), file links, drag-cancels selection, and steps font on Ctrl+wheel", async ({
+    page,
+  }) => {
+    const s = await rig.createScriptedTerminal({ cols: 60, rows: 24 });
+    const errors = await gotoHarness(page, { t: s.target });
+
+    const term = page.getByTestId("grid-terminal-0");
+    await expect(term).toHaveAttribute("data-is-owner", "true");
+
+    await page.evaluate(() => {
+      (window as unknown as { __linkEvents?: unknown[] }).__linkEvents = [];
+      window.addEventListener("rk:terminal-link", (ev) => {
+        if (ev instanceof CustomEvent) {
+          (window as unknown as { __linkEvents: unknown[] }).__linkEvents.push(ev.detail);
+          ev.preventDefault();
+        }
+      });
+    });
+
+    const longWrappedUrl =
+      "https://example.com/very/long/wrapped/path/segment/alpha/beta/gamma/delta/epsilon/zeta/eta/theta/iota/kappa/lambda/mu/nu/xi/omicron/pi/rho/sigma/tau/upsilon/phi/chi/psi/omega/wrapped-end-token";
+    s.runScript(
+      `printf 'BARE https://example.com/single-link\\r\\n'` +
+        ` && printf 'WRAP ${longWrappedUrl}\\r\\n'` +
+        ` && printf 'FILE src/app.tsx:42:10\\r\\n'`,
+    );
+
+    const acc = term.getByTestId("grid-accessible-layer");
+    await expect(acc).toContainText("src/app.tsx:42:10");
+
+    const canvas = term.getByTestId("grid-terminal-canvas");
+    const canvasBox = await canvas.boundingBox();
+    expect(canvasBox).not.toBeNull();
+
+    const rowInfo = await acc.evaluate((el) => {
+      const texts = Array.from(el.children).map((c) => c.textContent ?? "");
+      const wrapRowStart = texts.findIndex((t) => t.includes("WRAP https://example.com/"));
+      return {
+        totalRows: texts.length,
+        measuredCols: wrapRowStart >= 0 ? texts[wrapRowStart].length : 80,
+        bareRow: texts.findIndex((t) => t.includes("https://example.com/single-link")),
+        wrapRowStart,
+        wrapRowCont: texts.findIndex((t) => t.includes("wrapped-end-token")),
+        fileRow: texts.findIndex((t) => t.includes("src/app.tsx:42:10")),
+      };
+    });
+    expect(rowInfo.bareRow).toBeGreaterThanOrEqual(0);
+    expect(rowInfo.wrapRowStart).toBeGreaterThanOrEqual(0);
+    expect(rowInfo.wrapRowCont).toBeGreaterThan(rowInfo.wrapRowStart);
+    expect(rowInfo.fileRow).toBeGreaterThanOrEqual(0);
+
+    const rowH = canvasBox!.height / Math.max(1, rowInfo.totalRows);
+    const colW = canvasBox!.width / Math.max(1, rowInfo.measuredCols);
+    const cellPoint = (row: number, col: number) => ({
+      x: canvasBox!.x + (col + 0.5) * colW,
+      y: canvasBox!.y + (row + 0.5) * rowH,
+    });
+
+    // 1. Hover single-line bare URL -> TerminalLinkCard appears
+    const barePt = cellPoint(rowInfo.bareRow, 12);
+    await page.mouse.move(barePt.x, barePt.y);
+    await expect(term.getByTestId("terminal-link-card")).toBeVisible();
+    await expect(term.getByTestId("terminal-link-open-internal")).toHaveText("Web tile");
+
+    // Drag > 5px over the bare URL -> drag-cancel prevents link dispatch
+    await page.mouse.move(barePt.x, barePt.y);
+    await page.mouse.down();
+    await page.mouse.move(barePt.x + 60, barePt.y, { steps: 4 });
+    await page.mouse.up();
+    const afterDrag = await page.evaluate(
+      () => (window as unknown as { __linkEvents: unknown[] }).__linkEvents,
+    );
+    expect(afterDrag).toEqual([]);
+
+    // Plain click on bare URL -> dispatches internal URL event
+    await page.mouse.click(barePt.x, barePt.y);
+    const afterBare = await page.evaluate(
+      () => (window as unknown as { __linkEvents: unknown[] }).__linkEvents,
+    );
+    expect(afterBare).toHaveLength(1);
+    expect(afterBare[0]).toMatchObject({
+      kind: "url",
+      uri: "https://example.com/single-link",
+      mode: "internal",
+    });
+
+    // 2. Hover & click continuation row of wrapped bare URL -> full unwrapped URI
+    const wrapPt = cellPoint(rowInfo.wrapRowCont, 4);
+    await page.mouse.move(wrapPt.x, wrapPt.y);
+    await expect(term.getByTestId("terminal-link-card-uri")).toContainText(longWrappedUrl);
+    await page.mouse.click(wrapPt.x, wrapPt.y);
+    const afterWrap = await page.evaluate(
+      () => (window as unknown as { __linkEvents: unknown[] }).__linkEvents,
+    );
+    expect(afterWrap).toHaveLength(2);
+    expect(afterWrap[1]).toMatchObject({
+      kind: "url",
+      uri: longWrappedUrl,
+      mode: "internal",
+    });
+
+    // 3. Hover & click file-path link -> Open in Code + kind: "file"
+    const filePt = cellPoint(rowInfo.fileRow, 8);
+    await page.mouse.move(filePt.x, filePt.y);
+    await expect(term.getByTestId("terminal-link-open-internal")).toHaveText("Open in Code");
+    await expect(term.getByTestId("terminal-link-open-external")).toHaveCount(0);
+    await page.mouse.click(filePt.x, filePt.y);
+    const afterFile = await page.evaluate(
+      () => (window as unknown as { __linkEvents: unknown[] }).__linkEvents,
+    );
+    expect(afterFile).toHaveLength(3);
+    expect(afterFile[2]).toMatchObject({
+      kind: "file",
+      uri: "src/app.tsx:42:10",
+      path: "src/app.tsx",
+      line: 42,
+      col: 10,
+    });
+
+    // 4. Ctrl+wheel steps global terminalFontSize up and back down
+    const fontEl = page.getByTestId("harness-font-size");
+    const fontBefore = Number.parseInt((await fontEl.textContent()) ?? "13", 10);
+    const vp = term.getByTestId("grid-terminal-viewport");
+    await vp.evaluate((el) => {
+      el.dispatchEvent(
+        new WheelEvent("wheel", { deltaY: -80, ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    await expect(fontEl).toHaveText(`${fontBefore + 1}px`);
+    await vp.evaluate((el) => {
+      el.dispatchEvent(
+        new WheelEvent("wheel", { deltaY: 80, ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    await expect(fontEl).toHaveText(`${fontBefore}px`);
+
+    expect(errors).toEqual([]);
+  });
+
+  /**
+   * Proves: On a mobile coarse-pointer viewport, tapping a link in
+   * `<GridTerminal>` opens the docked `TerminalLinkBar` instead of navigating
+   * immediately or showing the desktop hover card, and routes the chosen action
+   * through `rk:terminal-link`.
+   *
+   * Steps:
+   * 1. Create a scripted terminal and open a touch-enabled 390x844 mobile
+   *    browser context on `/__grid-terminal` with a `rk:terminal-link` listener.
+   * 2. Emit a bare HTTPS URL and a `src/mobile.ts:12` file path.
+   * 3. Tap the bare URL -> assert `terminal-link-bar` opens (and no immediate
+   *    link dispatch occurs), then tap `Web tile` -> assert dispatch and dismiss.
+   * 4. Tap the file path -> assert `terminal-link-bar-internal` reads
+   *    `Open in Code` with no external button, then tap it -> assert file event.
+   */
+  test("opens docked TerminalLinkBar on mobile coarse-pointer tap for bare URL and file links", async ({
+    browser,
+  }) => {
+    const s = await rig.createScriptedTerminal({ cols: 48, rows: 24 });
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    const page = await ctx.newPage();
+    try {
+      const errors = await gotoHarness(page, { t: s.target });
+      const term = page.getByTestId("grid-terminal-0");
+      await expect(term).toHaveAttribute("data-is-owner", "true");
+
+      await page.evaluate(() => {
+        (window as unknown as { __linkEvents?: unknown[] }).__linkEvents = [];
+        window.addEventListener("rk:terminal-link", (ev) => {
+          if (ev instanceof CustomEvent) {
+            (window as unknown as { __linkEvents: unknown[] }).__linkEvents.push(ev.detail);
+            ev.preventDefault();
+          }
+        });
+      });
+
+      s.runScript(
+        `printf 'https://example.com/mobile\\r\\nsrc/mobile.ts:12\\r\\n'`,
+      );
+      const acc = term.getByTestId("grid-accessible-layer");
+      await expect(acc).toContainText("src/mobile.ts:12");
+
+      const canvas = term.getByTestId("grid-terminal-canvas");
+      const canvasBox = await canvas.boundingBox();
+      expect(canvasBox).not.toBeNull();
+      const rowInfo = await acc.evaluate((el) => {
+        const texts = Array.from(el.children).map((c) => c.textContent ?? "");
+        return {
+          totalRows: texts.length,
+          urlRow: texts.findIndex((t) => t.includes("https://example.com/mobile")),
+          fileRow: texts.findIndex((t) => t.includes("src/mobile.ts:12")),
+        };
+      });
+      const rowH = canvasBox!.height / Math.max(1, rowInfo.totalRows);
+      const colW = canvasBox!.width / 48;
+
+      // Tap bare URL -> TerminalLinkBar opens, no immediate dispatch
+      await page.touchscreen.tap(
+        canvasBox!.x + 6 * colW,
+        canvasBox!.y + (rowInfo.urlRow + 0.5) * rowH,
+      );
+      await expect(term.getByTestId("terminal-link-card")).toHaveCount(0);
+      await expect(term.getByTestId("terminal-link-bar")).toBeVisible();
+      await expect(term.getByTestId("terminal-link-bar-uri")).toHaveText(
+        "https://example.com/mobile",
+      );
+      const beforeAction = await page.evaluate(
+        () => (window as unknown as { __linkEvents: unknown[] }).__linkEvents,
+      );
+      expect(beforeAction).toEqual([]);
+
+      await term.getByTestId("terminal-link-bar-internal").tap();
+      await expect(term.getByTestId("terminal-link-bar")).toBeHidden();
+      const afterUrl = await page.evaluate(
+        () => (window as unknown as { __linkEvents: unknown[] }).__linkEvents,
+      );
+      expect(afterUrl).toHaveLength(1);
+      expect(afterUrl[0]).toMatchObject({
+        kind: "url",
+        uri: "https://example.com/mobile",
+        mode: "internal",
+      });
+
+      // Tap file path -> TerminalLinkBar shows "Open in Code" without external button
+      await page.touchscreen.tap(
+        canvasBox!.x + 4 * colW,
+        canvasBox!.y + (rowInfo.fileRow + 0.5) * rowH,
+      );
+      await expect(term.getByTestId("terminal-link-bar-internal")).toHaveText("Open in Code");
+      await expect(term.getByTestId("terminal-link-bar-external")).toHaveCount(0);
+      await term.getByTestId("terminal-link-bar-internal").tap();
+      const afterFile = await page.evaluate(
+        () => (window as unknown as { __linkEvents: unknown[] }).__linkEvents,
+      );
+      expect(afterFile).toHaveLength(2);
+      expect(afterFile[1]).toMatchObject({
+        kind: "file",
+        uri: "src/mobile.ts:12",
+        path: "src/mobile.ts",
+        line: 12,
+      });
+
+      expect(errors).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
 });

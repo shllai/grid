@@ -132,6 +132,7 @@ export class PaneInstanceBuilder {
       const row = frame.rowsData[r];
       const y = r * ch;
       const sel = frame.getSelectionForRow?.(r) ?? null;
+      const hoveredLinkSpan = frame.getHoveredLinkForRow?.(r) ?? null;
       const matches = frame.getMatchesForRow?.(r) ?? null;
       const colCount = Math.min(frame.cols, row.cells.length);
 
@@ -183,7 +184,8 @@ export class PaneInstanceBuilder {
         }
 
         const isHoveredLink =
-          frame.hoveredHyperlinkId !== 0 && cell.style.hyperlinkId === frame.hoveredHyperlinkId;
+          (frame.hoveredHyperlinkId !== 0 && cell.style.hyperlinkId === frame.hoveredHyperlinkId) ||
+          (hoveredLinkSpan !== null && c >= hoveredLinkSpan.startCol && c <= hoveredLinkSpan.endCol);
         const attrs = cell.style.attrs;
         const span = cell.width === CellWidth.Wide ? 2 : 1;
         const cellW = span * cw;

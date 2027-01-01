@@ -7,9 +7,16 @@ import {
   useState,
 } from "react";
 import { FindBar } from "@/components/find-bar";
+import { TerminalLinkBar } from "@/components/terminal-link-bar";
 import { TerminalLinkCard } from "@/components/terminal-link-card";
+import {
+  useOptionalChromeDispatch,
+  useOptionalChromeState,
+} from "@/contexts/chrome-context";
 import { useTheme } from "@/contexts/theme-context";
+import { COARSE_POINTER_QUERY } from "@/hooks/use-coarse-pointer";
 import { useKeybindings } from "@/hooks/use-keybindings";
+import { evaluateMediaQuery } from "@/hooks/use-media-query";
 import { useShellTerminalLinkHosts } from "@/hooks/use-shell-terminal-link-hosts";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -39,7 +46,7 @@ import {
 import { DEFAULT_TERMINAL_FONT_FAMILY } from "@/lib/gmux/renderer/glyph-atlas";
 import { ResolvedPalette } from "@/lib/gmux/renderer/palette";
 import type { PreferredBackend } from "@/lib/gmux/renderer/types-renderer";
-import { openSafeTerminalUrl, validateSafeTerminalUrl } from "@/lib/gmux/safe-url";
+import { validateSafeTerminalUrl } from "@/lib/gmux/safe-url";
 import { ScrollbackManager } from "@/lib/gmux/scrollback-manager";
 import {
   exportGridTranscript,
@@ -62,10 +69,21 @@ import {
 } from "@/lib/gmux/types";
 import { isHostCycleChord, shouldRefuseTerminalChord } from "@/lib/keybindings";
 import {
+  TERMINAL_LINK_DRAG_THRESHOLD_PX,
+  TERMINAL_LINK_HOVER_CLOSE_GRACE_MS,
+  TERMINAL_LINK_HOVER_OPEN_DELAY_MS,
+  TERMINAL_LINK_HOVER_RETARGET_DELAY_MS,
+  TERMINAL_LINK_HOVER_WARM_MS,
   classifyTerminalLink,
+  dispatchTerminalLink,
   isExternalLinkClick,
+  isSameTerminalLink,
   type HoveredTerminalLink,
+  type TerminalLinkFileRef,
+  type TerminalLinkKind,
+  type TerminalLinkOpenMode,
 } from "@/lib/terminal-links";
+import { createGestureArm, createWheelAccumulator } from "@/lib/zoom-gesture";
 import {
   IDLE_PROGRESS,
   PROGRESS_ERROR,
@@ -83,6 +101,13 @@ import {
   type AccessibleTextLayerSnapshot,
 } from "./accessible-layer";
 import { ClipboardConsentBar } from "./clipboard-consent-bar";
+import {
+  computeGridLinkAnchor,
+  detectGridLinkAt,
+  hoveredLinkSpanForRow,
+  toHoveredTerminalLink,
+  type DetectedGridLink,
+} from "./grid-links";
 import {
   ImeCompositionController,
   computeImeAnchorPosition,
@@ -179,6 +204,24 @@ export interface GridTerminalProps {
   testId?: string;
 }
 
+interface GridHoveredLink {
+  detected: DetectedGridLink;
+  link: HoveredTerminalLink;
+  hyperlinkId: number;
+  blockedReason: string | null;
+}
+
+interface PendingLinkPress {
+  link: GridHoveredLink;
+  x: number;
+  y: number;
+  external: boolean;
+  coarse: boolean;
+  anchor: { absRow: number; col: number };
+}
+
+const LINK_DISMISS_IGNORED_KEYS = new Set(["Meta", "Control", "Alt", "Shift"]);
+
 export function GridTerminal({
   target,
   readOnly = false,
@@ -186,7 +229,7 @@ export function GridTerminal({
   allowTakeover = true,
   priority,
   maxFps,
-  fontSize = 13,
+  fontSize: fontSizeProp,
   fontFamily = DEFAULT_TERMINAL_FONT_FAMILY,
   macOptionIsMeta = true,
   preferredBackend,
@@ -207,6 +250,14 @@ export function GridTerminal({
 }: GridTerminalProps) {
   const paneId = useId();
   const { theme } = useTheme();
+  const chromeState = useOptionalChromeState();
+  const chromeDispatch = useOptionalChromeDispatch();
+  const fontSize = fontSizeProp ?? chromeState?.terminalFontSize ?? 13;
+  const fontSizeRef = useRef(fontSize);
+  fontSizeRef.current = fontSize;
+  const targetRef = useRef(target);
+  targetRef.current = target;
+
   const activePalette = paletteOverride ?? theme.palette;
   const resolvedPalette = useMemo(() => new ResolvedPalette(activePalette), [activePalette]);
   const { bindings: appBindings, host: keybindingHost } = useKeybindings();
@@ -253,10 +304,21 @@ export function GridTerminal({
   const [scrollOffset, setScrollOffset] = useState(0);
   const lastImePosRef = useRef({ left: -1, top: -1 });
   const [preeditText, setPreeditText] = useState("");
-  const [hoveredLink, setHoveredLink] = useState<{
-    link: HoveredTerminalLink;
-    hyperlinkId: number;
-    blockedReason: string | null;
+  const [hoveredLink, setHoveredLink] = useState<GridHoveredLink | null>(null);
+  const hoveredLinkRef = useRef<GridHoveredLink | null>(null);
+  const [cardLink, setCardLink] = useState<GridHoveredLink | null>(null);
+  const cardLinkRef = useRef<GridHoveredLink | null>(null);
+  cardLinkRef.current = cardLink;
+  const pointerInCardRef = useRef(false);
+  const hoverOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverWarmUntilRef = useRef(0);
+  const pendingLinkPressRef = useRef<PendingLinkPress | null>(null);
+  const swallowNextMouseUpRef = useRef(false);
+  const [mobileLink, setMobileLink] = useState<{
+    uri: string;
+    kind: TerminalLinkKind;
+    fileRef?: TerminalLinkFileRef;
   } | null>(null);
   const [blockedToast, setBlockedToast] = useState<string | null>(null);
 
@@ -311,6 +373,7 @@ export function GridTerminal({
     isFocused,
     interactiveOwner,
     hoveredHyperlinkId: hoveredLink?.hyperlinkId ?? 0,
+    hoveredDetectedLink: hoveredLink?.detected ?? null,
     findMatches,
     findMatchIdx,
     searchRowsCache,
@@ -327,6 +390,7 @@ export function GridTerminal({
     isFocused,
     interactiveOwner,
     hoveredHyperlinkId: hoveredLink?.hyperlinkId ?? 0,
+    hoveredDetectedLink: hoveredLink?.detected ?? null,
     findMatches,
     findMatchIdx,
     searchRowsCache,
@@ -448,6 +512,7 @@ export function GridTerminal({
         resolvedPalette: pal,
         isFocused: focusedNow,
         hoveredHyperlinkId,
+        hoveredDetectedLink,
         findMatches: matches,
         findMatchIdx: activeMatchIdx,
         searchRowsCache: allSearchRows,
@@ -472,6 +537,9 @@ export function GridTerminal({
         rowsData: rows,
         palette: pal,
         hoveredHyperlinkId,
+        getHoveredLinkForRow: hoveredDetectedLink
+          ? (vRow: number) => hoveredLinkSpanForRow(hoveredDetectedLink, vRow, frame.cols)
+          : undefined,
         getSelectionForRow: normSel
           ? (vRow: number) => selectionForViewportRow(normSel, topAbsRow + vRow, frame.cols)
           : undefined,
@@ -526,7 +594,7 @@ export function GridTerminal({
   }, [
     resolvedPalette,
     selectionVersion,
-    hoveredLink?.hyperlinkId,
+    hoveredLink,
     isFocused,
     findMatches,
     findMatchIdx,
@@ -581,7 +649,11 @@ export function GridTerminal({
     progressRef.current = IDLE_PROGRESS;
     setProgress(IDLE_PROGRESS);
     syncScrollOffset(0);
+    hoveredLinkRef.current = null;
+    pendingLinkPressRef.current = null;
     setHoveredLink(null);
+    setCardLink(null);
+    setMobileLink(null);
     setStatusMessage("Connecting");
 
     state.setCallbacks({
@@ -1108,6 +1180,99 @@ export function GridTerminal({
     }
   }, [syncScrollOffset]);
 
+  // Link hover lifecycle, drag-cancel activation, and mobile TerminalLinkBar
+  const clearHoverTimers = useCallback(() => {
+    if (hoverOpenTimerRef.current !== null) {
+      clearTimeout(hoverOpenTimerRef.current);
+      hoverOpenTimerRef.current = null;
+    }
+    if (hoverCloseTimerRef.current !== null) {
+      clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const dismissLinkCard = useCallback(() => {
+    pointerInCardRef.current = false;
+    clearHoverTimers();
+    hoveredLinkRef.current = null;
+    setHoveredLink((prev) => (prev === null ? prev : null));
+    setCardLink((prev) => (prev === null ? prev : null));
+  }, [clearHoverTimers]);
+
+  const scheduleLinkCardClose = useCallback(() => {
+    clearHoverTimers();
+    hoverCloseTimerRef.current = setTimeout(() => {
+      hoverCloseTimerRef.current = null;
+      hoverWarmUntilRef.current = Date.now() + TERMINAL_LINK_HOVER_WARM_MS;
+      pointerInCardRef.current = false;
+      setCardLink(null);
+    }, TERMINAL_LINK_HOVER_CLOSE_GRACE_MS);
+  }, [clearHoverTimers]);
+
+  const handleCardMouseEnter = useCallback(() => {
+    pointerInCardRef.current = true;
+    hoveredLinkRef.current = null;
+    clearHoverTimers();
+  }, [clearHoverTimers]);
+
+  const handleCardMouseLeave = useCallback(() => {
+    pointerInCardRef.current = false;
+    scheduleLinkCardClose();
+  }, [scheduleLinkCardClose]);
+
+  const openTerminalLink = useCallback(
+    (
+      uri: string,
+      mode: TerminalLinkOpenMode,
+      linkTarget?: { kind?: TerminalLinkKind; fileRef?: TerminalLinkFileRef },
+    ) => {
+      dismissLinkCard();
+      if (linkTarget?.kind === "file" || linkTarget?.fileRef) {
+        dispatchTerminalLink({
+          kind: "file",
+          uri,
+          path: linkTarget.fileRef?.path ?? uri,
+          line: linkTarget.fileRef?.line,
+          col: linkTarget.fileRef?.col,
+          server: "",
+          windowId: targetRef.current,
+        });
+        return;
+      }
+      const safety = validateSafeTerminalUrl(uri);
+      if (!safety.safe) {
+        setBlockedToast(`Blocked unsafe link: ${safety.reason}`);
+        setStatusMessage("Blocked unsafe link");
+        return;
+      }
+      dispatchTerminalLink({
+        kind: "url",
+        uri: safety.normalizedUrl,
+        mode: safety.protocol === "mailto:" ? "external" : mode,
+        server: "",
+        windowId: targetRef.current,
+      });
+    },
+    [dismissLinkCard],
+  );
+  const openTerminalLinkRef = useRef(openTerminalLink);
+  openTerminalLinkRef.current = openTerminalLink;
+
+  useEffect(() => {
+    dismissLinkCard();
+    setMobileLink(null);
+  }, [target, dismissLinkCard]);
+
+  useEffect(() => () => clearHoverTimers(), [clearHoverTimers]);
+
+  // Dismiss hover card whenever scroll offset changes so anchors never drift
+  useEffect(() => {
+    if (hoveredLinkRef.current !== null || cardLinkRef.current !== null) {
+      dismissLinkCard();
+    }
+  }, [scrollOffset, dismissLinkCard]);
+
   // Mouse handlers on viewport
   const getCellAtPointer = useCallback((clientX: number, clientY: number) => {
     const vp = viewportRef.current;
@@ -1135,39 +1300,364 @@ export function GridTerminal({
     return { ...coords, rect, cellWidthCss, cellHeightCss, metrics: m, frame };
   }, []);
 
+  const detectLinkAtHit = useCallback(
+    (
+      hit: NonNullable<ReturnType<typeof getCellAtPointer>>,
+      clientX: number,
+    ): GridHoveredLink | null => {
+      const rows = scrollbackRef.current.buildViewportRows(
+        hit.frame.rowsData,
+        hit.frame.cols,
+        makeBlankRow,
+      );
+      const detected = detectGridLinkAt(rows, hit.row, hit.col, (id) =>
+        gridStateRef.current.getHyperlink(id),
+      );
+      if (!detected) return null;
+
+      const vpRect = viewportRef.current?.getBoundingClientRect();
+      const hasVpRect = Boolean(vpRect && (vpRect.width > 0 || vpRect.height > 0));
+      const offsetLeft = hasVpRect && vpRect ? hit.rect.left - vpRect.left : 0;
+      const offsetTop = hasVpRect && vpRect ? hit.rect.top - vpRect.top : 0;
+      const anchor = computeGridLinkAnchor(
+        detected,
+        hit.cellWidthCss,
+        hit.cellHeightCss,
+        hit.frame.cols,
+        offsetLeft,
+        offsetTop,
+      );
+      const pointerX =
+        hasVpRect && vpRect
+          ? clientX - vpRect.left
+          : clientX - hit.rect.left;
+      return {
+        detected,
+        hyperlinkId: detected.hyperlinkId,
+        blockedReason: detected.blockedReason,
+        link: toHoveredTerminalLink(detected, anchor, pointerX),
+      };
+    },
+    [],
+  );
+
+  const updateHoverFromHit = useCallback(
+    (next: GridHoveredLink | null) => {
+      const prev = hoveredLinkRef.current;
+      if (next) {
+        if (isSameTerminalLink(prev?.link, next.link)) {
+          hoveredLinkRef.current = next;
+          return;
+        }
+        hoveredLinkRef.current = next;
+        setHoveredLink(next);
+        if (evaluateMediaQuery(COARSE_POINTER_QUERY)) return;
+
+        clearHoverTimers();
+        const openCard = cardLinkRef.current;
+        if (openCard) {
+          if (isSameTerminalLink(openCard.link, next.link)) return;
+          hoverOpenTimerRef.current = setTimeout(() => {
+            hoverOpenTimerRef.current = null;
+            if (isSameTerminalLink(hoveredLinkRef.current?.link, next.link)) {
+              setCardLink(next);
+            }
+          }, TERMINAL_LINK_HOVER_RETARGET_DELAY_MS);
+          return;
+        }
+
+        const warm = Date.now() < hoverWarmUntilRef.current;
+        const delay = warm ? 0 : TERMINAL_LINK_HOVER_OPEN_DELAY_MS;
+        if (delay === 0) {
+          setCardLink(next);
+          return;
+        }
+        hoverOpenTimerRef.current = setTimeout(() => {
+          hoverOpenTimerRef.current = null;
+          if (isSameTerminalLink(hoveredLinkRef.current?.link, next.link)) {
+            setCardLink(next);
+          }
+        }, delay);
+        return;
+      }
+
+      if (prev !== null) {
+        hoveredLinkRef.current = null;
+        setHoveredLink(null);
+        if (evaluateMediaQuery(COARSE_POINTER_QUERY)) return;
+        if (pointerInCardRef.current) return;
+        if (cardLinkRef.current !== null) {
+          scheduleLinkCardClose();
+        } else {
+          clearHoverTimers();
+        }
+      }
+    },
+    [clearHoverTimers, scheduleLinkCardClose],
+  );
+
   const activeMouseTracking = useCallback((modes: number): MouseTrackingMode => {
     return explicitMouseModeRef.current ?? mouseTrackingFromModes(modes);
   }, []);
 
+  // Window-level mouseup (completes drag-cancel link press or selection drag),
+  // Escape/keydown dismiss, and container mouseleave dismiss.
+  useEffect(() => {
+    const rootEl = containerRef.current;
+    if (!rootEl) return;
+
+    function onWindowMouseUp(e: MouseEvent) {
+      const press = pendingLinkPressRef.current;
+      if (press) {
+        pendingLinkPressRef.current = null;
+        swallowNextMouseUpRef.current = true;
+        if (
+          Math.hypot(e.clientX - press.x, e.clientY - press.y) >
+          TERMINAL_LINK_DRAG_THRESHOLD_PX
+        ) {
+          return;
+        }
+        dismissLinkCard();
+        if (press.link.link.kind !== "file") {
+          const safety = validateSafeTerminalUrl(press.link.link.uri);
+          if (!safety.safe) {
+            setBlockedToast(`Blocked unsafe link: ${safety.reason}`);
+            setStatusMessage("Blocked unsafe link");
+            return;
+          }
+        }
+        if (press.coarse) {
+          setMobileLink({
+            uri: press.link.link.uri,
+            kind: press.link.link.kind,
+            fileRef: press.link.link.fileRef,
+          });
+          return;
+        }
+        openTerminalLinkRef.current(
+          press.link.link.uri,
+          press.external ? "external" : "internal",
+          press.link.link,
+        );
+        return;
+      }
+
+      if (isDraggingSelRef.current) {
+        isDraggingSelRef.current = false;
+        const sel = selectionRef.current;
+        if (sel && sel.anchor.absRow === sel.focus.absRow && sel.anchor.col === sel.focus.col) {
+          selectionRef.current = null;
+          setSelectionVersion((v) => v + 1);
+        }
+      }
+    }
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (LINK_DISMISS_IGNORED_KEYS.has(e.key)) return;
+      dismissLinkCard();
+      if (e.key === "Escape") setMobileLink(null);
+    }
+
+    function onRootMouseLeave() {
+      dismissLinkCard();
+    }
+
+    window.addEventListener("mouseup", onWindowMouseUp, { capture: true });
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    rootEl.addEventListener("mouseleave", onRootMouseLeave);
+    return () => {
+      pendingLinkPressRef.current = null;
+      window.removeEventListener("mouseup", onWindowMouseUp, { capture: true });
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
+      rootEl.removeEventListener("mouseleave", onRootMouseLeave);
+    };
+  }, [dismissLinkCard]);
+
+  // Coarse-pointer capture-phase contextmenu gate (matching TerminalClient)
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const coarse = () => evaluateMediaQuery(COARSE_POINTER_QUERY);
+    function suppressContextMenu(e: Event) {
+      if (!coarse()) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    vp.addEventListener("contextmenu", suppressContextMenu, { capture: true });
+    return () => {
+      vp.removeEventListener("contextmenu", suppressContextMenu, { capture: true });
+    };
+  }, []);
+
+  // Ctrl/Cmd+wheel and touchpad-pinch zoom gestures -> global terminalFontSize
+  const fontStepRef = useRef({
+    increaseTerminalFont: chromeDispatch?.increaseTerminalFont,
+    decreaseTerminalFont: chromeDispatch?.decreaseTerminalFont,
+  });
+  fontStepRef.current = {
+    increaseTerminalFont: chromeDispatch?.increaseTerminalFont,
+    decreaseTerminalFont: chromeDispatch?.decreaseTerminalFont,
+  };
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const feed = createWheelAccumulator();
+    const arm = createGestureArm();
+    const step = (steps: number) => {
+      const { increaseTerminalFont: up, decreaseTerminalFont: down } = fontStepRef.current;
+      const fn = steps > 0 ? up : down;
+      if (!fn) return;
+      for (let i = 0; i < Math.abs(steps); i++) fn();
+    };
+    const onWheel = (e: WheelEvent) => {
+      dismissLinkCard();
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      step(feed(e.deltaY));
+    };
+    const onGestureStart = () => arm.reset();
+    const onGestureChange = (e: Event) => {
+      const scale = (e as { scale?: unknown }).scale;
+      if (typeof scale !== "number") return;
+      e.preventDefault();
+      step(arm.change(scale));
+    };
+    vp.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    vp.addEventListener("gesturestart", onGestureStart);
+    vp.addEventListener("gesturechange", onGestureChange);
+    return () => {
+      vp.removeEventListener("wheel", onWheel, { capture: true });
+      vp.removeEventListener("gesturestart", onGestureStart);
+      vp.removeEventListener("gesturechange", onGestureChange);
+    };
+  }, [dismissLinkCard]);
+
+  // Mobile single-finger touch-to-scroll (matching TerminalClient)
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+
+    let startY = 0;
+    let accumulatedDelta = 0;
+    let activeTouch = false;
+
+    function onTouchStart(e: TouchEvent) {
+      if (!evaluateMediaQuery(COARSE_POINTER_QUERY)) {
+        activeTouch = false;
+        return;
+      }
+      if (e.touches.length !== 1) {
+        activeTouch = false;
+        return;
+      }
+      startY = e.touches[0].clientY;
+      accumulatedDelta = 0;
+      activeTouch = true;
+    }
+
+    function onTouchMove(e: TouchEvent) {
+      if (!evaluateMediaQuery(COARSE_POINTER_QUERY)) return;
+      if (!activeTouch || e.touches.length !== 1) return;
+
+      const currentY = e.touches[0].clientY;
+      const dy = startY - currentY; // positive = swiped up (see newer content)
+      accumulatedDelta += dy;
+      startY = currentY;
+
+      setMobileLink(null);
+      dismissLinkCard();
+
+      const lineHeight = Math.max(
+        1,
+        engineRef.current?.cellMetrics.cellHeightCss || fontSizeRef.current,
+      );
+      const lines = Math.trunc(accumulatedDelta / lineHeight);
+      if (lines === 0) return;
+      accumulatedDelta -= lines * lineHeight;
+
+      const frame = gridStateRef.current.getPresentedFrame();
+      const tracking = frame ? activeMouseTracking(frame.modes) : "off";
+      if (
+        frame &&
+        shouldForwardMouseToTerminal(tracking, false) &&
+        callbacksRef.current.interactiveOwner &&
+        !scrollbackRef.current.isScrolledUp
+      ) {
+        const col = Math.floor(frame.cols / 2);
+        const row = Math.floor(frame.rows / 2);
+        const kind = lines > 0 ? "scrollDown" : "scrollUp";
+        const count = Math.abs(lines);
+        for (let i = 0; i < count; i++) {
+          streamRef.current?.inputMouse(kind, "none", col, row, 0);
+        }
+        return;
+      }
+
+      scrollViewportBy(-lines);
+    }
+
+    function onTouchEnd() {
+      activeTouch = false;
+    }
+
+    vp.addEventListener("touchstart", onTouchStart, { passive: true, capture: true });
+    vp.addEventListener("touchmove", onTouchMove, { passive: true, capture: true });
+    vp.addEventListener("touchend", onTouchEnd, { passive: true, capture: true });
+    vp.addEventListener("touchcancel", onTouchEnd, { passive: true, capture: true });
+    return () => {
+      vp.removeEventListener("touchstart", onTouchStart, { capture: true });
+      vp.removeEventListener("touchmove", onTouchMove, { capture: true });
+      vp.removeEventListener("touchend", onTouchEnd, { capture: true });
+      vp.removeEventListener("touchcancel", onTouchEnd, { capture: true });
+    };
+  }, [activeMouseTracking, dismissLinkCard, scrollViewportBy]);
+
   const handleViewportMouseDown = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      if (e.target instanceof HTMLElement && e.target.closest("button, a, input, select")) {
+      if (
+        e.target instanceof HTMLElement &&
+        e.target.closest(
+          "button, a, input, select, [data-testid='terminal-link-card'], [data-testid='terminal-link-bar']",
+        )
+      ) {
         return;
       }
       e.preventDefault();
-      focusTerminal();
+      swallowNextMouseUpRef.current = false;
       const hit = getCellAtPointer(e.clientX, e.clientY);
-      if (!hit) return;
+      const coarse = evaluateMediaQuery(COARSE_POINTER_QUERY);
+
+      if (!hit) {
+        setMobileLink(null);
+        focusTerminal();
+        return;
+      }
 
       const sb = scrollbackRef.current;
       const tracking = activeMouseTracking(hit.frame.modes);
 
-      // Left click on hovered OSC 8 hyperlink
-      if (e.button === 0 && !e.shiftKey && hoveredLink) {
-        const uri = hoveredLink.link.uri;
-        const safety = validateSafeTerminalUrl(uri);
-        if (!safety.safe) {
-          setBlockedToast(`Blocked unsafe link: ${safety.reason}`);
-          setStatusMessage(`Blocked unsafe link`);
+      // Single plain left-press on any link (OSC 8 > bare URL > file path):
+      // arm drag-cancel press; actual open happens on mouseup within threshold.
+      if (e.button === 0 && !e.shiftKey && e.detail <= 1) {
+        const linkHit = detectLinkAtHit(hit, e.clientX);
+        if (linkHit) {
+          if (!coarse) focusTerminal();
+          const absRow = Math.max(0, sb.totalScrollbackLines - sb.offset) + hit.row;
+          pendingLinkPressRef.current = {
+            link: linkHit,
+            x: e.clientX,
+            y: e.clientY,
+            external: !coarse && isExternalLinkClick(e.nativeEvent, keybindingHost.platform),
+            coarse,
+            anchor: { absRow, col: hit.col },
+          };
           return;
         }
-        openSafeTerminalUrl(uri, {
-          mode: isExternalLinkClick(e.nativeEvent, keybindingHost.platform)
-            ? "external"
-            : "internal",
-        });
-        return;
       }
+
+      setMobileLink(null);
+      focusTerminal();
 
       if (shouldForwardMouseToTerminal(tracking, e.shiftKey) && interactiveOwner && !sb.isScrolledUp) {
         streamRef.current?.inputMouse(
@@ -1223,7 +1713,7 @@ export function GridTerminal({
       focusTerminal,
       getCellAtPointer,
       activeMouseTracking,
-      hoveredLink,
+      detectLinkAtHit,
       keybindingHost.platform,
       interactiveOwner,
     ],
@@ -1236,6 +1726,26 @@ export function GridTerminal({
 
       const sb = scrollbackRef.current;
       const tracking = activeMouseTracking(hit.frame.modes);
+
+      // Dragging past threshold cancels pending link press and starts selection
+      const press = pendingLinkPressRef.current;
+      if (press) {
+        if (
+          Math.hypot(e.clientX - press.x, e.clientY - press.y) >
+          TERMINAL_LINK_DRAG_THRESHOLD_PX
+        ) {
+          pendingLinkPressRef.current = null;
+          dismissLinkCard();
+          const absRow = Math.max(0, sb.totalScrollbackLines - sb.offset) + hit.row;
+          selectionRef.current = {
+            anchor: press.anchor,
+            focus: { absRow, col: hit.col },
+          };
+          isDraggingSelRef.current = true;
+          setSelectionVersion((v) => v + 1);
+        }
+        return;
+      }
 
       if (isDraggingSelRef.current && selectionRef.current) {
         const absRow = Math.max(0, sb.totalScrollbackLines - sb.offset) + hit.row;
@@ -1260,49 +1770,25 @@ export function GridTerminal({
         }
       }
 
-      // Inspect cell for OSC 8 hyperlink hover
-      const rows = sb.buildViewportRows(hit.frame.rowsData, hit.frame.cols, makeBlankRow);
-      const cell = rows[hit.row]?.cells[hit.col];
-      const linkId = cell?.style.hyperlinkId ?? 0;
-      if (linkId > 0) {
-        const entry = gridStateRef.current.getHyperlink(linkId);
-        if (entry) {
-          const safety = validateSafeTerminalUrl(entry.uri);
-          const cw = hit.cellWidthCss;
-          const ch = hit.cellHeightCss;
-          setHoveredLink({
-            hyperlinkId: linkId,
-            blockedReason: safety.safe ? null : safety.reason,
-            link: {
-              uri: entry.uri,
-              text: entry.uri,
-              kind: "osc8",
-              wrapped: false,
-              range: {
-                start: { x: hit.col + 1, y: hit.row + 1 },
-                end: { x: hit.col + 1, y: hit.row + 1 },
-              },
-              anchor: {
-                left: hit.col * cw,
-                top: hit.row * ch,
-                width: cw,
-                height: ch,
-              },
-              pointerX: e.clientX - hit.rect.left,
-            },
-          });
-          return;
-        }
-      }
-      if (hoveredLink !== null) {
-        setHoveredLink(null);
-      }
+      // Inspect cell for OSC 8 > bare URL > file path link hover
+      updateHoverFromHit(detectLinkAtHit(hit, e.clientX));
     },
-    [getCellAtPointer, activeMouseTracking, interactiveOwner, hoveredLink],
+    [
+      getCellAtPointer,
+      activeMouseTracking,
+      interactiveOwner,
+      dismissLinkCard,
+      detectLinkAtHit,
+      updateHoverFromHit,
+    ],
   );
 
   const handleViewportMouseUp = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
+      if (swallowNextMouseUpRef.current) {
+        swallowNextMouseUpRef.current = false;
+        return;
+      }
       if (isDraggingSelRef.current) {
         isDraggingSelRef.current = false;
         const sel = selectionRef.current;
@@ -1333,6 +1819,7 @@ export function GridTerminal({
 
   const handleViewportWheel = useCallback(
     (e: React.WheelEvent<HTMLDivElement>) => {
+      if (e.ctrlKey || e.metaKey) return;
       const hit = getCellAtPointer(e.clientX, e.clientY);
       if (!hit) return;
       const tracking = activeMouseTracking(hit.frame.modes);
@@ -1378,18 +1865,29 @@ export function GridTerminal({
     );
   }, [preeditText, metrics.cellWidthCss, metrics.cellHeightCss]);
 
-  const linkClassification = hoveredLink
-    ? classifyTerminalLink(
-        hoveredLink.link.uri,
-        [
-          tabLinkCtx.canonicalUrl,
-          tabLinkCtx.windowOrigin ||
-            hostConn.origin ||
-            (typeof window !== "undefined" ? window.location.origin : ""),
-        ],
-        shellHosts,
-      )
-    : null;
+  const selfOrigins = useMemo(
+    () => [
+      tabLinkCtx.canonicalUrl,
+      tabLinkCtx.windowOrigin ||
+        hostConn.origin ||
+        (typeof window !== "undefined" ? window.location.origin : ""),
+    ],
+    [tabLinkCtx.canonicalUrl, tabLinkCtx.windowOrigin, hostConn.origin],
+  );
+  const cardClassification = useMemo(
+    () =>
+      cardLink
+        ? classifyTerminalLink(cardLink.link.uri, selfOrigins, shellHosts, cardLink.link)
+        : null,
+    [cardLink, selfOrigins, shellHosts],
+  );
+  const mobileClassification = useMemo(
+    () =>
+      mobileLink
+        ? classifyTerminalLink(mobileLink.uri, selfOrigins, shellHosts, mobileLink)
+        : null,
+    [mobileLink, selfOrigins, shellHosts],
+  );
 
   return (
     <div
@@ -1510,19 +2008,27 @@ export function GridTerminal({
       <div
         ref={viewportRef}
         data-testid="grid-terminal-viewport"
-        className={`relative flex-1 min-h-0 w-full select-none ${
+        className={`relative flex-1 min-h-0 w-full select-none coarse:touch-none ${
           interactiveOwner ? "overflow-hidden" : "overflow-auto"
         }`}
         style={{
           cursor: hoveredLink ? "pointer" : "text",
           backgroundColor: activePalette.background,
         }}
+        onContextMenu={(e) => e.preventDefault()}
         onMouseDown={handleViewportMouseDown}
         onMouseMove={handleViewportMouseMove}
         onMouseUp={handleViewportMouseUp}
         onMouseLeave={() => {
-          isDraggingSelRef.current = false;
+          hoveredLinkRef.current = null;
           setHoveredLink(null);
+          if (!pointerInCardRef.current) {
+            if (cardLinkRef.current !== null) {
+              scheduleLinkCardClose();
+            } else {
+              clearHoverTimers();
+            }
+          }
         }}
         onWheel={handleViewportWheel}
       >
@@ -1582,33 +2088,31 @@ export function GridTerminal({
           </div>
         )}
 
-        {/* Adaptive OSC 8 hover card or blocked-URL safety indicator */}
-        {hoveredLink && linkClassification && (
-          hoveredLink.blockedReason ? (
+        {/* Adaptive hover card (OSC 8, bare URL, file path) or blocked-URL safety indicator */}
+        {cardLink && cardClassification && (
+          cardLink.blockedReason ? (
             <div
               data-testid="grid-blocked-link-badge"
               className="absolute z-30 px-2 py-1 rounded border border-signal-red bg-bg-card text-signal-red font-mono text-xs shadow-lg"
               style={{
-                left: `${Math.max(8, hoveredLink.link.anchor.left)}px`,
-                top: `${Math.max(8, hoveredLink.link.anchor.top - 28)}px`,
+                left: `${Math.max(8, cardLink.link.anchor.left)}px`,
+                top: `${Math.max(8, cardLink.link.anchor.top - 28)}px`,
               }}
+              onMouseEnter={handleCardMouseEnter}
+              onMouseLeave={handleCardMouseLeave}
             >
-              Blocked unsafe URL: {hoveredLink.blockedReason}
+              Blocked unsafe URL: {cardLink.blockedReason}
             </div>
           ) : (
             <TerminalLinkCard
-              link={hoveredLink.link}
-              classification={linkClassification}
+              link={cardLink.link}
+              classification={cardClassification}
               platform={keybindingHost.platform}
               containerRef={viewportRef}
-              onOpenInternal={(uri) => {
-                openSafeTerminalUrl(uri, { mode: "internal" });
-              }}
-              onOpenExternal={(uri) => {
-                openSafeTerminalUrl(uri, { mode: "external" });
-              }}
-              onMouseEnter={() => {}}
-              onMouseLeave={() => setHoveredLink(null)}
+              onOpenInternal={(uri) => openTerminalLink(uri, "internal", cardLink.link)}
+              onOpenExternal={(uri) => openTerminalLink(uri, "external", cardLink.link)}
+              onMouseEnter={handleCardMouseEnter}
+              onMouseLeave={handleCardMouseLeave}
             />
           )
         )}
@@ -1691,6 +2195,17 @@ export function GridTerminal({
           label={`Terminal ${target}`}
         />
       </div>
+
+      {/* Coarse-pointer / mobile docked link action bar */}
+      {mobileLink && mobileClassification && (
+        <TerminalLinkBar
+          uri={mobileLink.uri}
+          classification={mobileClassification}
+          onOpenInternal={(uri) => openTerminalLink(uri, "internal", mobileLink)}
+          onOpenExternal={(uri) => openTerminalLink(uri, "external", mobileLink)}
+          onDismiss={() => setMobileLink(null)}
+        />
+      )}
     </div>
   );
 }
