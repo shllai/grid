@@ -355,3 +355,82 @@ func TestMatchesOwnerHost(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeAndValidateRemoteOrigin(t *testing.T) {
+	valid := []struct {
+		raw  string
+		want string
+	}{
+		{"https://grid-build.tail1234.ts.net", "https://grid-build.tail1234.ts.net"},
+		{"HTTPS://Grid-Build.Tail1234.TS.NET:443/api/health", "https://grid-build.tail1234.ts.net"},
+		{"grid-build.tail1234.ts.net", "https://grid-build.tail1234.ts.net"},
+		{"grid-build.tail1234.ts.net:8443", "https://grid-build.tail1234.ts.net:8443"},
+		{"https://corp.example.com:8443/path", "https://corp.example.com:8443"},
+		{"https://[2001:DB8::1]:8443", "https://[2001:db8::1]:8443"},
+	}
+	for _, tc := range valid {
+		got, err := NormalizeRemoteOrigin(tc.raw)
+		if err != nil || got != tc.want {
+			t.Errorf("NormalizeRemoteOrigin(%q) = (%q, %v), want %q", tc.raw, got, err, tc.want)
+		}
+		if msg := ValidateRemoteOrigin(tc.want); msg != "" {
+			t.Errorf("ValidateRemoteOrigin(%q) = %q, want valid", tc.want, msg)
+		}
+	}
+
+	rejected := []string{
+		"",
+		"http://10.0.0.12:6133",
+		"http://grid-build.tail1234.ts.net",
+		"http://127.0.0.1:6133",
+		"http://localhost:6133",
+		"https://127.0.0.1:6133",
+		"https://localhost:6133",
+		"https://[::1]:8443",
+		"https://0.0.0.0:8443",
+		"https://[::]:8443",
+		"https://user:pass@grid-build.tail1234.ts.net",
+		"https://token@grid-build.tail1234.ts.net",
+		"ssh://grid-build",
+		"example.com",
+	}
+	for _, raw := range rejected {
+		if got, err := NormalizeRemoteOrigin(raw); err == nil {
+			t.Errorf("NormalizeRemoteOrigin(%q) = %q, want error", raw, got)
+		}
+		if msg := ValidateRemoteOrigin(raw); msg == "" {
+			t.Errorf("ValidateRemoteOrigin(%q) = empty, want error", raw)
+		}
+	}
+}
+
+func TestNormalizeTargetOrigin(t *testing.T) {
+	// Allows loopback HTTP and remote HTTPS (including bare *.ts.net).
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{"http://127.0.0.1:6133", "http://127.0.0.1:6133"},
+		{"http://localhost:6133/api", "http://localhost:6133"},
+		{"http://[::1]:6133", "http://[::1]:6133"},
+		{"https://grid-build.tail1234.ts.net", "https://grid-build.tail1234.ts.net"},
+		{"grid-build.tail1234.ts.net", "https://grid-build.tail1234.ts.net"},
+	} {
+		got, err := NormalizeTargetOrigin(tc.raw)
+		if err != nil || got != tc.want {
+			t.Errorf("NormalizeTargetOrigin(%q) = (%q, %v), want %q", tc.raw, got, err, tc.want)
+		}
+	}
+	// Rejects remote HTTP and credentials.
+	for _, bad := range []string{
+		"http://10.0.0.12:6133",
+		"http://vm.tail1234.ts.net",
+		"http://example.com",
+		"https://user:pass@vm.tail1234.ts.net",
+		"http://user:pass@127.0.0.1:6133",
+	} {
+		if got, err := NormalizeTargetOrigin(bad); err == nil {
+			t.Errorf("NormalizeTargetOrigin(%q) = %q, want error", bad, got)
+		}
+	}
+}

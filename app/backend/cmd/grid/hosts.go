@@ -19,6 +19,7 @@ import (
 
 	"grid/api"
 	"grid/internal/daemon/autostart"
+	"grid/internal/gridv2"
 	"grid/internal/hosts"
 
 	"github.com/spf13/cobra"
@@ -133,27 +134,31 @@ func selfOriginsForOrigin(localOrigin string) []string {
 func newHostsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hosts",
-		Short: "Manage direct and tailnet Grid hosts (~/.config/grid/hosts.yaml)",
-		Long: `Manage direct HTTP(S) and Tailscale peer hosts stored in
-~/.config/grid/hosts.yaml.
+		Short: "Manage remote Grid hosts (~/.config/grid/hosts.yaml)",
+		Long: `Manage verified remote HTTPS and Tailscale peer hosts stored in
+~/.config/grid/hosts.yaml (schema version 2).
 
-The hosts store is shared across the grid CLI (including --host <name>),
-the Host Operator, and Grid.app (Settings Tab → Hosts), without requiring a
-running local daemon.
+Each entry stores a normalized HTTPS origin and its verified host_<12> ID.
+Display names and accent colors are owned by each host's Settings API and
+cached optionally by host_id for offline display only. Localhost is discovered
+separately and never stored in hosts.yaml.
 
 Subcommands:
-  add        Register a direct or tailnet Grid host URL
-  link       Enable built-in Tailscale if needed and link this host to a peer
-  list       Show all registered direct and tailnet hosts
-  default    Inspect, set, or clear the CLI default host
-  remove     Remove a host from hosts.yaml
-  check      Probe hosts for reachability, version, and canonicalUrl drift`,
-		Example: `  grid hosts add https://grid-loom2.tail1234.ts.net
-  grid hosts default loom2
-  grid hosts link grid-loom2.tail1234.ts.net
+  add               Register a remote HTTPS or *.ts.net Grid host
+  link              Enable built-in Tailscale if needed and link this host to a peer
+  list              Show all registered remote hosts and cache/review status
+  default           Inspect, set, or clear the CLI default host (verified host_id)
+  remove            Remove a host from hosts.yaml
+  check             Probe hosts for reachability, host_id verification, and drift
+  update-url        Change a verified host's URL after confirming the same host_id
+  replace-identity  Explicitly confirm replacing a host's verified host_id`,
+		Example: `  grid hosts add https://grid-build.tail1234.ts.net
+  grid hosts add grid-build.tail1234.ts.net --no-probe
+  grid hosts default host_y8m4k2qx7n3p
   grid hosts list
   grid hosts check
-  grid hosts remove loom2`,
+  grid hosts update-url host_y8m4k2qx7n3p https://grid-build-new.tail1234.ts.net
+  grid hosts remove host_y8m4k2qx7n3p`,
 		Args:         usageArgs(cobra.NoArgs),
 		SilenceUsage: true,
 		RunE:         func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
@@ -161,24 +166,27 @@ Subcommands:
 
 	addCmd := &cobra.Command{
 		Use:   "add <url>",
-		Short: "Register a direct or tailnet Grid host URL",
-		Long: `Normalize <url> to a bare HTTP(S) origin, probe GET <url>/api/health (5 s
-timeout) to derive its name (instanceName or short hostname) and canonicalUrl,
-refuse adding this host to itself, and save atomically to
-~/.config/grid/hosts.yaml.
+		Short: "Register a remote HTTPS or *.ts.net Grid host",
+		Long: `Normalize <url> to a canonical remote HTTPS origin (accepting a bare *.ts.net
+hostname and rejecting credentials, remote HTTP, and loopback addresses), probe
+GET <url>/api/health to verify its durable host_<12> ID and cache its display
+name and color, and save atomically to ~/.config/grid/hosts.yaml.
 
-When the peer is offline, pass --name <name> to save with a warning (or
---no-probe --name <name> to skip probing altogether). Re-adding an already
-registered URL is idempotent and updates canonicalUrl if newly discovered.`,
-		Example: `  grid hosts add https://grid-loom2.tail1234.ts.net
-  grid hosts add http://10.0.0.12:6133 --name lab --no-probe
-  grid hosts add https://grid-loom2.tail1234.ts.net --json`,
+If the host advertises a different canonical HTTPS origin, both endpoints are
+probed to verify they report the same host_id before adopting it.
+
+Pass --no-probe (or --offline) to save an unverified address while offline;
+verification occurs on a subsequent 'grid hosts check' or online add.`,
+		Example: `  grid hosts add https://grid-build.tail1234.ts.net
+  grid hosts add grid-build.tail1234.ts.net
+  grid hosts add https://grid-build.tail1234.ts.net --no-probe
+  grid hosts add https://grid-build.tail1234.ts.net --json`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE:         runHostsAdd,
 	}
-	addCmd.Flags().String("name", "", "host name (default: derived from /api/health instanceName or hostname)")
-	addCmd.Flags().Bool("no-probe", false, "skip probing /api/health (requires --name)")
+	addCmd.Flags().Bool("no-probe", false, "save the remote HTTPS URL offline without probing /api/health (unverified)")
+	addCmd.Flags().Bool("offline", false, "save unverified if /api/health is currently unreachable")
 	addCmd.Flags().Bool("json", false, "Emit the machine-readable JSON envelope")
 
 	linkCmd := &cobra.Command{
@@ -189,7 +197,7 @@ canonical HTTPS URL (enabling it and streaming any Tailscale sign-in /
 certificate progress to stderr if needed), and link this host with <peer>.
 
 <peer> accepts either a bare *.ts.net hostname (defaulting to https://) or a
-full http(s):// origin URL.
+full https:// origin URL.
 
 By default, linking is bidirectional: this host registers its canonical HTTPS
 URL on <peer> and registers <peer> in this host's hosts.yaml. Pass --one-way
@@ -200,7 +208,6 @@ Progress lines go to stderr (suppressed under --quiet); stdout prints only this
 host's canonical HTTPS URL (or the JSON envelope under --json).`,
 		Example: `  grid hosts link grid-loom2.tail1234.ts.net
   grid hosts link https://grid-loom2.tail1234.ts.net
-  grid hosts link grid-loom2.tail1234.ts.net --name buildbox
   grid hosts link grid-loom2.tail1234.ts.net --one-way
   grid hosts link grid-loom2.tail1234.ts.net --json
   url=$(grid hosts link grid-loom2.tail1234.ts.net -q)`,
@@ -218,8 +225,8 @@ host's canonical HTTPS URL (or the JSON envelope under --json).`,
 
 	listCmd := &cobra.Command{
 		Use:   "list",
-		Short: "List all registered direct and tailnet hosts",
-		Long:  `List every host from ~/.config/grid/hosts.yaml (tailnet, https, http). Read-only.`,
+		Short: "List all registered remote hosts",
+		Long:  `List every remote host from ~/.config/grid/hosts.yaml (tailnet and https). Read-only.`,
 		Example: `  grid hosts list
   grid hosts list --json`,
 		Args:         cobra.NoArgs,
@@ -229,11 +236,14 @@ host's canonical HTTPS URL (or the JSON envelope under --json).`,
 	listCmd.Flags().Bool("json", false, "Emit the machine-readable JSON envelope")
 
 	removeCmd := &cobra.Command{
-		Use:   "remove <name>",
+		Use:   "remove <host_id|url|name>",
 		Short: "Remove a host from ~/.config/grid/hosts.yaml",
-		Long:  `Remove <name> from ~/.config/grid/hosts.yaml.`,
-		Example: `  grid hosts remove loom2
-  grid hosts remove loom2 --json`,
+		Long: `Remove a registered host by host_id, exact https:// URL, or unambiguous
+verified display label. Clears default_host if removing the active default and
+prunes its display cache entry.`,
+		Example: `  grid hosts remove host_y8m4k2qx7n3p
+  grid hosts remove https://grid-build.tail1234.ts.net
+  grid hosts remove Build --json`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE:         runHostsRemove,
@@ -241,20 +251,20 @@ host's canonical HTTPS URL (or the JSON envelope under --json).`,
 	removeCmd.Flags().Bool("json", false, "Emit the machine-readable JSON envelope")
 
 	checkCmd := &cobra.Command{
-		Use:   "check [name...]",
-		Short: "Probe hosts for reachability, version, and canonicalUrl drift",
+		Use:   "check [host_id|url|name...]",
+		Short: "Probe hosts for reachability, identity verification, and canonicalUrl drift",
 		Long: `Concurrently probe registered hosts via GET <url>/api/health (5 s timeout
-per host) and report reachability, running version, and any canonicalUrl drift.
+per host) to verify durable host_id identity, refresh cached display names and
+accent colors (including cleared values), and detect canonicalUrl drift.
 
-When a reachable *.ts.net host reports a different reachable *.ts.net
-canonicalUrl (verified via GET <canonicalUrl>/api/health), hosts.yaml is updated
-in place automatically.
+Unverified offline entries are verified once reachable. Identity mismatches are
+flagged and never silently overwritten. When a verified *.ts.net host reports a
+different reachable *.ts.net canonicalUrl with the exact same host_id, hosts.yaml
+is updated in place automatically.
 
-With no arguments, checks all entries in ~/.config/grid/hosts.yaml. When one
-or more names are supplied, resolves each name against hosts.yaml. Exits 1 if
-any checked host is unreachable.`,
+Exits 1 if any checked host is unreachable or reports an identity mismatch.`,
 		Example: `  grid hosts check
-  grid hosts check loom2
+  grid hosts check host_y8m4k2qx7n3p
   grid hosts check --json`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
@@ -263,15 +273,18 @@ any checked host is unreachable.`,
 	checkCmd.Flags().Bool("json", false, "Emit the machine-readable JSON envelope")
 
 	defaultCmd := &cobra.Command{
-		Use:   "default [<name>]",
+		Use:   "default [<host_id|url|name>]",
 		Short: "Inspect, set, or clear the CLI default host",
-		Long: `Inspect, set, or clear the default_host in hosts.yaml.
+		Long: `Inspect, set, or clear default_host in hosts.yaml.
 
-With no arguments, prints the configured default host (or local targeting when
-unset). With <name>, sets default_host to that registered host. With --clear,
-clears default_host and restores local targeting.`,
+default_host stores a verified host_<12> ID. With no arguments, prints the
+configured default host (or local targeting when unset). With a selector,
+resolves it unambiguously to a verified host and records its host_id. With
+--clear, clears default_host (and any unresolved legacy v1 default) to restore
+local targeting.`,
 		Example: `  grid hosts default
-  grid hosts default vm1
+  grid hosts default host_y8m4k2qx7n3p
+  grid hosts default Build
   grid hosts default --clear
   grid hosts default --json`,
 		Args:         cobra.MaximumNArgs(1),
@@ -281,7 +294,36 @@ clears default_host and restores local targeting.`,
 	defaultCmd.Flags().Bool("clear", false, "Clear default_host and restore local targeting")
 	defaultCmd.Flags().Bool("json", false, "Emit the machine-readable JSON envelope")
 
-	cmd.AddCommand(addCmd, linkCmd, listCmd, defaultCmd, removeCmd, checkCmd)
+	updateURLCmd := &cobra.Command{
+		Use:   "update-url <host_id|url|name> <new-url>",
+		Short: "Change a verified host's URL after verifying the same host_id",
+		Long: `Explicitly change a verified host's registered HTTPS URL. Probes
+GET <new-url>/api/health first and accepts the change ONLY when the new address
+reports the exact same host_id as the existing registration.`,
+		Example: `  grid hosts update-url host_y8m4k2qx7n3p https://grid-build-2.tail1234.ts.net
+  grid hosts update-url Build https://build-2.example.com --json`,
+		Args:         cobra.ExactArgs(2),
+		SilenceUsage: true,
+		RunE:         runHostsUpdateURL,
+	}
+	updateURLCmd.Flags().Bool("json", false, "Emit the machine-readable JSON envelope")
+
+	replaceIDCmd := &cobra.Command{
+		Use:   "replace-identity <url|host_id|name>",
+		Short: "Explicitly confirm replacing a host's verified host_id",
+		Long: `Confirm replacing the verified host_id at an existing registration after an
+identity change. Probes GET <url>/api/health to verify the server currently
+advertises --confirm <new-host-id>, updates hosts.yaml atomically, and clears
+default_host if it referenced the replaced host_id.`,
+		Example: `  grid hosts replace-identity https://grid-build.tail1234.ts.net --confirm host_9p3n7xq2k4m8`,
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
+		RunE:         runHostsReplaceIdentity,
+	}
+	replaceIDCmd.Flags().String("confirm", "", "newly observed host_<12> ID to confirm")
+	replaceIDCmd.Flags().Bool("json", false, "Emit the machine-readable JSON envelope")
+
+	cmd.AddCommand(addCmd, linkCmd, listCmd, defaultCmd, removeCmd, checkCmd, updateURLCmd, replaceIDCmd)
 	for _, c := range cmd.Commands() {
 		if c.Args != nil {
 			c.Args = usageArgs(c.Args)
@@ -291,33 +333,33 @@ clears default_host and restores local targeting.`,
 }
 
 type hostsAddJSONResult struct {
-	Name         string          `json:"name"`
-	URL          string          `json:"url"`
-	CanonicalURL string          `json:"canonicalUrl,omitempty"`
-	Transport    hosts.Transport `json:"transport"`
-	Probed       bool            `json:"probed"`
-	Existing     bool            `json:"existing"`
-	Warning      string          `json:"warning,omitempty"`
+	HostID        string          `json:"hostId,omitempty"`
+	Name          string          `json:"name"`
+	InstanceColor string          `json:"instanceColor,omitempty"`
+	URL           string          `json:"url"`
+	Transport     hosts.Transport `json:"transport"`
+	Verified      bool            `json:"verified"`
+	Probed        bool            `json:"probed"`
+	Existing      bool            `json:"existing"`
+	Warning       string          `json:"warning,omitempty"`
 }
 
 func runHostsAdd(cmd *cobra.Command, args []string) error {
 	sink := newSink(cmd)
-	nameFlag, _ := cmd.Flags().GetString("name")
 	noProbe, _ := cmd.Flags().GetBool("no-probe")
+	allowOffline, _ := cmd.Flags().GetBool("offline")
 	jsonOn, _ := cmd.Flags().GetBool("json")
 
-	origin, err := hosts.NormalizeOrigin(args[0])
-	if err != nil {
-		return usageError(err)
-	}
-	explicitName := strings.TrimSpace(nameFlag)
-	if explicitName != "" {
-		if msg := hosts.ValidateName(explicitName); msg != "" {
-			return usageError(fmt.Errorf("invalid --name: %s", msg))
+	fail := func(err error) error {
+		if jsonOn {
+			return sink.Envelope(nil, err)
 		}
+		return err
 	}
-	if noProbe && explicitName == "" {
-		return usageError(errors.New("--no-probe requires --name <name>"))
+
+	origin, err := hosts.NormalizeRemoteOrigin(args[0])
+	if err != nil {
+		return fail(usageError(err))
 	}
 
 	ctx := cmd.Context()
@@ -327,98 +369,75 @@ func runHostsAdd(cmd *cobra.Command, args []string) error {
 
 	localOrigin := resolveOrigin(ctx)
 	selfOrigins := selfOriginsForOrigin(localOrigin)
-	var selfCanonical string
+	var selfCanonical, selfID string
 	if info, ok := selfHealthFn(ctx, localOrigin); ok {
 		selfCanonical = info.CanonicalURL
-	}
-
-	name := explicitName
-	var (
-		probed          bool
-		remoteCanonical string
-		warning         string
-	)
-	if !noProbe {
-		info, _, probeErr := hosts.Probe(ctx, hostsHTTPClientFn(), origin)
-		if probeErr == nil {
-			probed = true
-			remoteCanonical = info.CanonicalURL
-			if hosts.IsSelf(origin, remoteCanonical, selfCanonical, selfOrigins) {
-				return fmt.Errorf("refusing to add this host (%s) to itself", origin)
-			}
-			if name == "" {
-				derived, derr := hosts.DeriveName(info)
-				if derr != nil {
-					return derr
-				}
-				name = derived
-			}
-		} else {
-			if name == "" {
-				return fmt.Errorf("could not reach %s/api/health (%v) — pass --name <name> (or --no-probe --name <name>) to register while offline", origin, probeErr)
-			}
-			if hosts.IsSelf(origin, "", selfCanonical, selfOrigins) {
-				return fmt.Errorf("refusing to add this host (%s) to itself", origin)
-			}
-			warning = fmt.Sprintf("could not reach %s/api/health (%v); saved without probing", origin, probeErr)
-			sink.Notef("Warning: %s\n", warning)
+		if id, idErr := info.VerifiedHostID(); idErr == nil {
+			selfID = id
 		}
-	} else if hosts.IsSelf(origin, "", selfCanonical, selfOrigins) {
-		return fmt.Errorf("refusing to add this host (%s) to itself", origin)
+	}
+	if hosts.IsSelf(origin, "", selfCanonical, selfOrigins) {
+		return fail(fmt.Errorf("refusing to add this host (%s) to itself", origin))
 	}
 
 	path, err := hostsPathFn()
 	if err != nil {
-		return err
+		return fail(err)
 	}
 
 	var (
 		saved    hosts.Host
 		existing bool
+		probed   bool
+		warning  string
 	)
-	_, err = hosts.Update(path, func(f *hosts.File) (bool, error) {
-		match := f.FindByURL(origin)
-		if match == nil && remoteCanonical != "" {
-			match = f.FindByURL(remoteCanonical)
+	if noProbe {
+		saved, existing, err = hosts.AddOffline(path, origin)
+		if err != nil {
+			return fail(err)
 		}
-		if match != nil {
-			if explicitName != "" && explicitName != match.Name {
-				return false, fmt.Errorf("host %s is already registered as %q — remove it first to rename", origin, match.Name)
+	} else {
+		res, probeErr := hosts.ProbeAndVerifyCanonical(ctx, hostsHTTPClientFn(), origin)
+		if probeErr != nil {
+			if errors.Is(probeErr, hosts.ErrIdentityMismatch) || errors.Is(probeErr, hosts.ErrMissingHostID) {
+				return fail(probeErr)
 			}
-			existing = true
-			if remoteCanonical != "" && match.CanonicalURL != remoteCanonical {
-				match.CanonicalURL = remoteCanonical
-				saved = *match
-				return true, nil
+			if !allowOffline {
+				return fail(fmt.Errorf("could not reach %s/api/health (%v) — pass --offline or --no-probe to save unverified", origin, probeErr))
 			}
-			saved = *match
-			return false, nil
+			warning = fmt.Sprintf("could not reach %s/api/health (%v); saved unverified", origin, probeErr)
+			sink.Notef("Warning: %s\n", warning)
+			saved, existing, err = hosts.AddOffline(path, origin)
+			if err != nil {
+				return fail(err)
+			}
+		} else {
+			if (selfID != "" && res.HostID == selfID) || hosts.IsSelf(res.Origin, res.Health.CanonicalURL, selfCanonical, selfOrigins) {
+				return fail(fmt.Errorf("refusing to add this host (%s) to itself", res.Origin))
+			}
+			probed = true
+			saved, existing, err = hosts.UpsertVerified(path, res.Origin, res.HostID, res.Cache)
+			if err != nil {
+				return fail(err)
+			}
 		}
-		if f.FindByName(name) != nil {
-			return false, fmt.Errorf("a host named %q already exists — pick another with --name", name)
-		}
-		entry := hosts.Host{
-			Name:         name,
-			URL:          origin,
-			CanonicalURL: remoteCanonical,
-		}
-		f.Hosts = append(f.Hosts, entry)
-		saved = entry
-		return true, nil
-	})
-	if err != nil {
-		return err
 	}
+
+	hf, _ := hosts.Load(path)
+	displayName := hf.DisplayName(saved)
+	displayColor := hf.DisplayColor(saved)
 
 	if jsonOn {
 		sink.JSONResult(hostsAddJSONResult{
-			Name:         saved.Name,
-			URL:          saved.URL,
-			CanonicalURL: saved.CanonicalURL,
-			Transport:    hosts.ClassifyTransport(saved.URL),
-			Probed:       probed,
-			Existing:     existing,
-			Warning:      warning,
+			HostID:        saved.HostID,
+			Name:          displayName,
+			InstanceColor: displayColor,
+			URL:           saved.URL,
+			Transport:     hosts.ClassifyTransport(saved.URL),
+			Verified:      saved.Verified(),
+			Probed:        probed,
+			Existing:      existing,
+			Warning:       warning,
 		})
 		return nil
 	}
@@ -426,21 +445,28 @@ func runHostsAdd(cmd *cobra.Command, args []string) error {
 	if existing {
 		sink.Notef("Already registered.\n")
 	}
-	sink.Dataf("Name:      %s\n", saved.Name)
-	sink.Dataf("URL:       %s\n", saved.URL)
-	if saved.CanonicalURL != "" {
-		sink.Dataf("Canonical: %s\n", saved.CanonicalURL)
+	if saved.HostID != "" {
+		sink.Dataf("Host ID:   %s\n", saved.HostID)
+	} else {
+		sink.Dataf("Host ID:   (unverified)\n")
 	}
+	sink.Dataf("Name:      %s\n", displayName)
+	if displayColor != "" {
+		sink.Dataf("Color:     %s\n", displayColor)
+	}
+	sink.Dataf("URL:       %s\n", saved.URL)
 	sink.Dataf("Transport: %s\n", hosts.ClassifyTransport(saved.URL))
 	return nil
 }
 
 type hostsListJSONEntry struct {
-	Name         string          `json:"name"`
-	URL          string          `json:"url"`
-	CanonicalURL string          `json:"canonicalUrl,omitempty"`
-	Transport    hosts.Transport `json:"transport"`
-	Default      bool            `json:"default,omitempty"`
+	HostID        string          `json:"hostId,omitempty"`
+	Name          string          `json:"name"`
+	InstanceColor string          `json:"instanceColor,omitempty"`
+	URL           string          `json:"url"`
+	Transport     hosts.Transport `json:"transport"`
+	Verified      bool            `json:"verified"`
+	Default       bool            `json:"default,omitempty"`
 }
 
 func runHostsList(cmd *cobra.Command, _ []string) error {
@@ -459,11 +485,13 @@ func runHostsList(cmd *cobra.Command, _ []string) error {
 	entries := make([]hostsListJSONEntry, 0, len(hf.Hosts))
 	for _, h := range hf.Hosts {
 		entries = append(entries, hostsListJSONEntry{
-			Name:         h.Name,
-			URL:          h.URL,
-			CanonicalURL: h.CanonicalURL,
-			Transport:    hosts.ClassifyTransport(h.URL),
-			Default:      hf.DefaultHost != "" && h.Name == hf.DefaultHost,
+			HostID:        h.HostID,
+			Name:          hf.DisplayName(h),
+			InstanceColor: hf.DisplayColor(h),
+			URL:           h.URL,
+			Transport:     hosts.ClassifyTransport(h.URL),
+			Verified:      h.Verified(),
+			Default:       hf.DefaultHost != "" && h.HostID == hf.DefaultHost,
 		})
 	}
 
@@ -472,31 +500,48 @@ func runHostsList(cmd *cobra.Command, _ []string) error {
 		if hf.DefaultHost != "" {
 			res["defaultHost"] = hf.DefaultHost
 		}
+		if hf.LegacyDefaultName != "" {
+			res["legacyDefaultHost"] = hf.LegacyDefaultName
+		}
+		if len(hf.LegacyIssues) > 0 {
+			res["legacyIssues"] = hf.LegacyIssues
+		}
 		sink.JSONResult(res)
 		return nil
+	}
+
+	for _, iss := range hf.LegacyIssues {
+		sink.Notef("Review: %s\n", iss.Message)
 	}
 
 	if len(entries) == 0 {
 		if hf.DefaultHost != "" {
 			sink.Notef("Warning: default_host %q is set but no hosts are registered — run 'grid hosts default --clear'\n", hf.DefaultHost)
 		}
-		sink.Dataf("No hosts registered. Add one: hexokit hosts add <url>\n")
+		sink.Dataf("No hosts registered. Add one: grid hosts add <https-url>\n")
 		return nil
 	}
 
 	w := tabwriter.NewWriter(sink.data, 2, 8, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tTRANSPORT\tURL\tCANONICAL")
+	fmt.Fprintln(w, "HOST_ID\tNAME\tSTATUS\tTRANSPORT\tURL")
 	for _, e := range entries {
-		nameCol := e.Name
-		if e.Default {
-			nameCol += " *"
+		idCol := e.HostID
+		if idCol == "" {
+			idCol = "-"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", nameCol, e.Transport, e.URL, optionalColumn(e.CanonicalURL))
+		if e.Default {
+			idCol += " *"
+		}
+		status := "unverified"
+		if e.Verified {
+			status = "verified"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", idCol, e.Name, status, e.Transport, e.URL)
 	}
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	if hf.DefaultHost != "" && hf.FindByName(hf.DefaultHost) == nil {
+	if hf.DefaultHost != "" && hf.FindByID(hf.DefaultHost) == nil {
 		sink.Notef("Warning: default_host %q is not registered in hosts.yaml — run 'grid hosts default --clear'\n", hf.DefaultHost)
 	}
 	return nil
@@ -508,7 +553,7 @@ func runHostsDefault(cmd *cobra.Command, args []string) error {
 	jsonOn, _ := cmd.Flags().GetBool("json")
 
 	if clearFlag && len(args) > 0 {
-		return usageError(errors.New("cannot combine <name> with --clear"))
+		return usageError(errors.New("cannot combine <host> with --clear"))
 	}
 
 	hPath, err := hostsPathFn()
@@ -538,41 +583,40 @@ func runHostsDefault(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(args) == 1 {
-		name := strings.TrimSpace(args[0])
-		if msg := hosts.ValidateName(name); msg != "" {
-			return usageError(fmt.Errorf("invalid host name %q: %s", name, msg))
-		}
-		updated, err := hosts.SetDefaultHost(hPath, name)
+		selector := strings.TrimSpace(args[0])
+		hf, err := hosts.Load(hPath)
 		if err != nil {
-			if errors.Is(err, hosts.ErrHostNotFound) {
-				msg := fmt.Sprintf("unknown host %q — run 'grid hosts list' or 'grid hosts add <url> --name %s'", name, name)
-				if jsonOn {
-					sink.JSONError(envelopeError{
-						Code:    envelopeCodeUsage,
-						Message: msg,
-						Hint:    "grid hosts list",
-					})
-				}
-				return usageError(errors.New(msg))
-			}
 			return err
 		}
-		saved := updated.FindByName(name)
+		target, rerr := hf.ResolveVerified(selector)
+		if rerr != nil {
+			if jsonOn {
+				sink.JSONError(envelopeError{
+					Code:    envelopeCodeUsage,
+					Message: rerr.Error(),
+					Hint:    "grid hosts list",
+				})
+			}
+			return usageError(rerr)
+		}
+		updated, err := hosts.SetDefaultHost(hPath, target.HostID)
+		if err != nil {
+			return err
+		}
+		saved := updated.FindByID(target.HostID)
+		name := updated.DisplayName(*saved)
 		if jsonOn {
-			res := map[string]any{
-				"defaultHost": saved.Name,
-				"name":        saved.Name,
+			sink.JSONResult(map[string]any{
+				"defaultHost": saved.HostID,
+				"hostId":      saved.HostID,
+				"name":        name,
 				"url":         saved.URL,
 				"transport":   hosts.ClassifyTransport(saved.URL),
 				"mode":        "remote",
-			}
-			if saved.CanonicalURL != "" {
-				res["canonicalUrl"] = saved.CanonicalURL
-			}
-			sink.JSONResult(res)
+			})
 			return nil
 		}
-		sink.Dataf("Default host: %s (%s)\n", saved.Name, saved.URL)
+		sink.Dataf("Default host: %s (%s, %s)\n", saved.HostID, name, saved.URL)
 		return nil
 	}
 
@@ -580,6 +624,22 @@ func runHostsDefault(cmd *cobra.Command, args []string) error {
 	hf, err := hosts.Load(hPath)
 	if err != nil {
 		return err
+	}
+	if hf.LegacyDefaultName != "" {
+		warnMsg := fmt.Sprintf("legacy default_host %q requires verification/review — run 'grid hosts check' then 'grid hosts default <host>' or 'grid hosts default --clear'", hf.LegacyDefaultName)
+		if jsonOn {
+			sink.JSONResult(map[string]any{
+				"defaultHost":       "",
+				"legacyDefaultHost": hf.LegacyDefaultName,
+				"mode":              "review_required",
+				"dangling":          false,
+				"warning":           warnMsg,
+			})
+			return nil
+		}
+		sink.Notef("Warning: %s\n", warnMsg)
+		sink.Dataf("Default host: %s (legacy — verification required)\n", hf.LegacyDefaultName)
+		return nil
 	}
 	if hf.DefaultHost == "" {
 		if jsonOn {
@@ -594,30 +654,25 @@ func runHostsDefault(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if h := hf.FindByName(hf.DefaultHost); h != nil {
+	if h := hf.FindByID(hf.DefaultHost); h != nil {
+		name := hf.DisplayName(*h)
 		if jsonOn {
-			res := map[string]any{
-				"defaultHost": h.Name,
-				"name":        h.Name,
+			sink.JSONResult(map[string]any{
+				"defaultHost": h.HostID,
+				"hostId":      h.HostID,
+				"name":        name,
 				"url":         h.URL,
 				"transport":   hosts.ClassifyTransport(h.URL),
 				"mode":        "remote",
 				"dangling":    false,
-			}
-			if h.CanonicalURL != "" {
-				res["canonicalUrl"] = h.CanonicalURL
-			}
-			sink.JSONResult(res)
+			})
 			return nil
 		}
-		sink.Dataf("Default host: %s (%s)\n", h.Name, h.URL)
-		if h.CanonicalURL != "" {
-			sink.Dataf("Canonical:    %s\n", h.CanonicalURL)
-		}
+		sink.Dataf("Default host: %s (%s, %s)\n", h.HostID, name, h.URL)
 		return nil
 	}
 
-	warnMsg := fmt.Sprintf("default_host %q is not registered in hosts.yaml — run 'grid hosts default --clear' or 'grid hosts add <url> --name %s'", hf.DefaultHost, hf.DefaultHost)
+	warnMsg := fmt.Sprintf("default_host %q is not registered in hosts.yaml — run 'grid hosts default --clear'", hf.DefaultHost)
 	if jsonOn {
 		sink.JSONResult(map[string]any{
 			"defaultHost": hf.DefaultHost,
@@ -636,9 +691,9 @@ func runHostsRemove(cmd *cobra.Command, args []string) error {
 	sink := newSink(cmd)
 	jsonOn, _ := cmd.Flags().GetBool("json")
 
-	name := args[0]
-	if msg := hosts.ValidateName(name); msg != "" {
-		return usageError(errors.New(msg))
+	selector := strings.TrimSpace(args[0])
+	if selector == "" {
+		return usageError(errors.New("host selector is required"))
 	}
 
 	hPath, err := hostsPathFn()
@@ -647,43 +702,65 @@ func runHostsRemove(cmd *cobra.Command, args []string) error {
 	}
 
 	var removedHost hosts.Host
+	var removedName string
 	var clearedDefault bool
 	removed := false
 	_, err = hosts.Update(hPath, func(f *hosts.File) (bool, error) {
-		if existing := f.FindByName(name); existing != nil {
-			removedHost = *existing
+		target, rerr := f.ResolveForManagement(selector)
+		if rerr != nil {
+			return false, rerr
 		}
+		removedHost = *target
+		removedName = f.DisplayName(*target)
 		prevDefault := f.DefaultHost
-		next, ok := f.Remove(name)
+		var next hosts.File
+		var ok bool
+		if target.HostID != "" {
+			next, ok = f.RemoveByID(target.HostID)
+		} else {
+			next, ok = f.RemoveByURL(target.URL)
+		}
 		if !ok {
 			return false, nil
 		}
-		clearedDefault = prevDefault == name && next.DefaultHost == ""
+		clearedDefault = prevDefault != "" && next.DefaultHost == ""
 		*f = next
 		removed = true
 		return true, nil
 	})
 	if err != nil {
+		if errors.Is(err, hosts.ErrAmbiguousHost) {
+			if jsonOn {
+				sink.JSONError(envelopeError{Code: envelopeCodeUsage, Message: err.Error(), Hint: "grid hosts list"})
+			}
+			return usageError(err)
+		}
+		if errors.Is(err, hosts.ErrHostNotFound) {
+			msg := fmt.Sprintf("unknown host %q", selector)
+			hint := "grid hosts list"
+			if jsonOn {
+				sink.JSONError(envelopeError{Code: envelopeCodeOperational, Message: msg, Hint: hint})
+				return errors.New(msg)
+			}
+			return fmt.Errorf("%s\nHint: %s", msg, hint)
+		}
+		if jsonOn {
+			sink.JSONError(envelopeError{Code: envelopeCodeForErr(err), Message: err.Error()})
+		}
 		return err
 	}
-
 	if !removed {
-		msg := fmt.Sprintf("unknown host %q", name)
-		hint := "xk hosts list"
-		if jsonOn {
-			sink.JSONError(envelopeError{Code: envelopeCodeOperational, Message: msg, Hint: hint})
-			return errors.New(msg)
-		}
-		return fmt.Errorf("%s\nHint: %s", msg, hint)
+		return fmt.Errorf("unknown host %q\nHint: grid hosts list", selector)
 	}
 
 	if clearedDefault && !jsonOn {
-		sink.Notef("Cleared default_host (was %s).\n", removedHost.Name)
+		sink.Notef("Cleared default_host (was %s).\n", removedHost.HostID)
 	}
 
 	if jsonOn {
 		res := map[string]any{
-			"name":    removedHost.Name,
+			"hostId":  removedHost.HostID,
+			"name":    removedName,
 			"url":     removedHost.URL,
 			"removed": true,
 		}
@@ -693,7 +770,11 @@ func runHostsRemove(cmd *cobra.Command, args []string) error {
 		sink.JSONResult(res)
 		return nil
 	}
-	sink.Dataf("Removed host %s (%s)\n", removedHost.Name, removedHost.URL)
+	if removedHost.HostID != "" {
+		sink.Dataf("Removed host %s (%s, %s)\n", removedHost.HostID, removedName, removedHost.URL)
+	} else {
+		sink.Dataf("Removed host %s\n", removedHost.URL)
+	}
 	return nil
 }
 
@@ -715,25 +796,25 @@ func runHostsCheck(cmd *cobra.Command, args []string) error {
 		targets = make([]hosts.CheckTarget, 0, len(hf.Hosts))
 		for _, h := range hf.Hosts {
 			targets = append(targets, hosts.CheckTarget{
-				Name:         h.Name,
-				URL:          h.URL,
-				CanonicalURL: h.CanonicalURL,
-				Transport:    hosts.ClassifyTransport(h.URL),
+				HostID:    h.HostID,
+				Name:      hf.DisplayName(h),
+				URL:       h.URL,
+				Transport: hosts.ClassifyTransport(h.URL),
 			})
 		}
 	} else {
 		targets = make([]hosts.CheckTarget, 0, len(args))
-		for _, name := range args {
-			if h := hf.FindByName(name); h != nil {
-				targets = append(targets, hosts.CheckTarget{
-					Name:         h.Name,
-					URL:          h.URL,
-					CanonicalURL: h.CanonicalURL,
-					Transport:    hosts.ClassifyTransport(h.URL),
-				})
-				continue
+		for _, sel := range args {
+			h, rerr := hf.ResolveForManagement(sel)
+			if rerr != nil {
+				return usageError(rerr)
 			}
-			return usageError(fmt.Errorf("unknown host %q", name))
+			targets = append(targets, hosts.CheckTarget{
+				HostID:    h.HostID,
+				Name:      hf.DisplayName(*h),
+				URL:       h.URL,
+				Transport: hosts.ClassifyTransport(h.URL),
+			})
 		}
 	}
 
@@ -741,11 +822,15 @@ func runHostsCheck(cmd *cobra.Command, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	results := hosts.CheckAndAutoSwitch(ctx, hostsHTTPClientFn(), hPath, targets, hosts.DefaultCheckConcurrency)
+	results := hosts.CheckAndRefresh(ctx, hostsHTTPClientFn(), hPath, targets, hosts.DefaultCheckConcurrency)
 
 	reachable := 0
 	unreachable := 0
+	mismatches := 0
 	for _, res := range results {
+		if res.IdentityMismatch {
+			mismatches++
+		}
 		if res.Reachable {
 			reachable++
 		} else {
@@ -754,7 +839,12 @@ func runHostsCheck(cmd *cobra.Command, args []string) error {
 	}
 
 	var verdictErr error
-	if unreachable > 0 {
+	switch {
+	case mismatches > 0 && unreachable > 0:
+		verdictErr = fmt.Errorf("%d host(s) unreachable and %d host identity mismatch(es)", unreachable, mismatches)
+	case mismatches > 0:
+		verdictErr = fmt.Errorf("%d of %d host(s) reported an identity mismatch", mismatches, len(results))
+	case unreachable > 0:
 		verdictErr = fmt.Errorf("%d of %d host(s) unreachable", unreachable, len(results))
 	}
 
@@ -763,21 +853,30 @@ func runHostsCheck(cmd *cobra.Command, args []string) error {
 			"results":     results,
 			"reachable":   reachable,
 			"unreachable": unreachable,
+			"mismatches":  mismatches,
 		}
 		return sink.Envelope(payload, verdictErr)
 	}
 
 	if len(results) == 0 {
-		sink.Dataf("No hosts registered. Add one: hexokit hosts add <url>\n")
+		sink.Dataf("No hosts registered. Add one: grid hosts add <https-url>\n")
 		return nil
 	}
 
 	w := tabwriter.NewWriter(sink.data, 2, 8, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tTRANSPORT\tSTATUS\tVERSION\tDRIFT\tURL")
+	fmt.Fprintln(w, "HOST_ID\tNAME\tTRANSPORT\tSTATUS\tVERSION\tDRIFT\tURL")
 	for _, res := range results {
+		idCol := res.HostID
+		if idCol == "" {
+			idCol = "-"
+		}
 		status := "reachable"
 		if !res.Reachable {
 			status = "unreachable"
+		} else if res.IdentityMismatch {
+			status = "identity-mismatch"
+		} else if !res.Verified {
+			status = "unverified"
 		}
 		drift := "-"
 		if res.AutoSwitched {
@@ -785,8 +884,8 @@ func runHostsCheck(cmd *cobra.Command, args []string) error {
 		} else if res.Drift {
 			drift = "yes -> " + res.CanonicalURL
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			res.Name, res.Transport, status, optionalColumn(res.Version), drift, res.URL)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			idCol, res.Name, res.Transport, status, optionalColumn(res.Version), drift, res.URL)
 	}
 	if err := w.Flush(); err != nil {
 		return err
@@ -794,16 +893,159 @@ func runHostsCheck(cmd *cobra.Command, args []string) error {
 
 	for _, res := range results {
 		if res.AutoSwitched {
-			sink.Notef("%s: updated url -> %s (was %s)\n", res.Name, res.URL, res.PreviousURL)
+			sink.Notef("%s: updated url -> %s (was %s)\n", res.HostID, res.URL, res.PreviousURL)
 			continue
 		}
-		if res.Reachable {
-			continue
+		if res.Error != "" {
+			sink.Notef("%s (%s): %s\n", res.Name, res.URL, res.Error)
 		}
-		sink.Notef("%s: %s\n", res.Name, res.Error)
 	}
 
 	return verdictErr
+}
+
+func runHostsUpdateURL(cmd *cobra.Command, args []string) error {
+	sink := newSink(cmd)
+	jsonOn, _ := cmd.Flags().GetBool("json")
+	fail := func(err error) error {
+		if jsonOn {
+			return sink.Envelope(nil, err)
+		}
+		return err
+	}
+
+	selector := strings.TrimSpace(args[0])
+	newOrigin, err := hosts.NormalizeRemoteOrigin(args[1])
+	if err != nil {
+		return fail(usageError(err))
+	}
+
+	hPath, err := hostsPathFn()
+	if err != nil {
+		return fail(err)
+	}
+	hf, err := hosts.Load(hPath)
+	if err != nil {
+		return fail(err)
+	}
+	target, rerr := hf.ResolveForManagement(selector)
+	if rerr != nil {
+		return fail(usageError(rerr))
+	}
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	localOrigin := resolveOrigin(ctx)
+	selfOrigins := selfOriginsForOrigin(localOrigin)
+	var selfCanonical, selfID string
+	if info, ok := selfHealthFn(ctx, localOrigin); ok {
+		selfCanonical = info.CanonicalURL
+		if id, idErr := info.VerifiedHostID(); idErr == nil {
+			selfID = id
+		}
+	}
+
+	updated, cache, err := hosts.VerifyAndUpdateURL(
+		ctx,
+		hostsHTTPClientFn(),
+		hPath,
+		*target,
+		newOrigin,
+		selfID,
+		selfCanonical,
+		selfOrigins,
+	)
+	if err != nil {
+		return fail(err)
+	}
+
+	if jsonOn {
+		sink.JSONResult(map[string]any{
+			"hostId":        updated.HostID,
+			"name":          cache.Name,
+			"instanceColor": cache.InstanceColor,
+			"previousUrl":   target.URL,
+			"url":           updated.URL,
+			"transport":     hosts.ClassifyTransport(updated.URL),
+		})
+		return nil
+	}
+	sink.Dataf("Updated %s: %s -> %s\n", updated.HostID, target.URL, updated.URL)
+	return nil
+}
+
+func runHostsReplaceIdentity(cmd *cobra.Command, args []string) error {
+	sink := newSink(cmd)
+	confirmID, _ := cmd.Flags().GetString("confirm")
+	jsonOn, _ := cmd.Flags().GetBool("json")
+	fail := func(err error) error {
+		if jsonOn {
+			return sink.Envelope(nil, err)
+		}
+		return err
+	}
+
+	confirmID = strings.TrimSpace(confirmID)
+	if err := gridv2.ValidateHostID(confirmID); err != nil {
+		return fail(usageError(fmt.Errorf("--confirm requires a valid host_<12> ID: %v", err)))
+	}
+
+	hPath, err := hostsPathFn()
+	if err != nil {
+		return fail(err)
+	}
+	hf, err := hosts.Load(hPath)
+	if err != nil {
+		return fail(err)
+	}
+	target, rerr := hf.ResolveForManagement(strings.TrimSpace(args[0]))
+	if rerr != nil {
+		return fail(usageError(rerr))
+	}
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	info, _, err := hosts.Probe(ctx, hostsHTTPClientFn(), target.URL)
+	if err != nil {
+		return fail(fmt.Errorf("could not reach %s/api/health (%w)", target.URL, err))
+	}
+	actualID, err := info.VerifiedHostID()
+	if err != nil {
+		return fail(err)
+	}
+	if actualID != confirmID {
+		return fail(&hosts.IdentityMismatchError{
+			URL:            target.URL,
+			ExpectedHostID: confirmID,
+			ActualHostID:   actualID,
+		})
+	}
+
+	updated, clearedDefault, err := hosts.ReplaceIdentity(hPath, target.URL, confirmID, info.CacheEntry())
+	if err != nil {
+		return fail(err)
+	}
+
+	if clearedDefault && !jsonOn {
+		sink.Notef("Cleared default_host because the previous host identity was replaced.\n")
+	}
+	if jsonOn {
+		sink.JSONResult(map[string]any{
+			"url":            updated.URL,
+			"previousHostId": target.HostID,
+			"hostId":         updated.HostID,
+			"name":           info.DisplayName(),
+			"instanceColor":  info.DisplayColor(),
+			"clearedDefault": clearedDefault,
+		})
+		return nil
+	}
+	sink.Dataf("Replaced identity for %s: %s -> %s\n", updated.URL, optionalColumn(target.HostID), updated.HostID)
+	return nil
 }
 
 type hostsLinkJSONResult struct {
@@ -941,7 +1183,7 @@ func linkPeerAndReport(ctx context.Context, sink outputSink, localOrigin, peerOr
 
 	resp, err := tailscaleHTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("hexokit daemon unreachable at %s — start it with 'xk daemon start'", localOrigin)
+		return fmt.Errorf("grid daemon unreachable at %s — start it with 'grid daemon start'", localOrigin)
 	}
 	defer resp.Body.Close()
 
@@ -1039,7 +1281,6 @@ func formatHostsLinkNoAccessReason(code hosts.LinkFailureCode, peerURL, peerErr 
 		}
 		return fmt.Sprintf("Could not link automatically to %s — access was denied by the peer.", peerURL)
 	case hosts.LinkFailureNone:
-		// Callers only invoke formatHostsLinkNoAccessReason for non-empty failure codes.
 		return fmt.Sprintf("Could not link automatically to %s — this host does not have access to it.", peerURL)
 	}
 	return fmt.Sprintf("Could not link automatically to %s — this host does not have access to it.", peerURL)

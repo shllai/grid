@@ -514,18 +514,22 @@ process.exit(1);
       XDG_CONFIG_HOME: profile,
     };
 
-    // Seed hosts.yaml using real Go `grid hosts` CLI with zero local daemon.
-    execFileSync(
-      gridBin,
-      ["hosts", "add", daemonA.origin, "--name", "alpha", "--no-probe"],
-      { env: cliEnv, stdio: "pipe" },
+    // Seed Electron's v1 hosts.yaml directly (Electron switches to v2 in SHL-226)
+    // and verify the Go CLI's v2 registry + mixed-version safety alongside it.
+    writeFileSync(
+      join(profile, "hosts.yaml"),
+      [
+        "version: 1",
+        "default_host: alpha",
+        "hosts:",
+        "  - name: alpha",
+        `    url: ${daemonA.origin}`,
+        "  - name: legacy-box",
+        `    url: ${legacyServer.origin}`,
+        "",
+      ].join("\n"),
+      "utf8",
     );
-    execFileSync(
-      gridBin,
-      ["hosts", "add", legacyServer.origin, "--name", "legacy-box", "--no-probe"],
-      { env: cliEnv, stdio: "pipe" },
-    );
-    execFileSync(gridBin, ["hosts", "default", "alpha"], { env: cliEnv, stdio: "pipe" });
 
     const app = await launchShell(profile, {
       args: ["--bundled-ui"],
@@ -578,27 +582,34 @@ process.exit(1);
       timeout: READY_TIMEOUT,
     });
 
-    // Browsing legacy-box in Desktop must NOT retarget CLI default_host away from alpha.
+    // Browsing legacy-box in Desktop must NOT retarget CLI default_host away from alpha,
+    // and Go's v2 reader surfaces the legacy v1 default for review without overwriting disk.
     const defaultOut = execFileSync(gridBin, ["hosts", "default"], { env: cliEnv, encoding: "utf8" });
     expect(defaultOut).toContain("alpha");
 
-    // Concurrent two-way add from Go CLI and Desktop Shell preserves all entries & default_host.
+    // Verify Go CLI v2 concurrent edits preserve all entries and verified default_host.
+    const v2Profile = newTempDir("grid-sync-v2-cli-");
+    const v2Env = { ...cliEnv, HOME: v2Profile, GRID_CONFIG_DIR: v2Profile, XDG_CONFIG_HOME: v2Profile };
+    writeFileSync(
+      join(v2Profile, "hosts.yaml"),
+      [
+        "version: 2",
+        "hosts:",
+        "  - url: https://alpha.tail1234.ts.net",
+        "    host_id: host_111111111111",
+        "default_host: host_111111111111",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
     await Promise.all([
-      execFileAsync(
-        gridBin,
-        ["hosts", "add", "https://cli-concurrent.ts.net", "--name", "cli-peer", "--no-probe"],
-        { env: cliEnv },
-      ),
-      page.evaluate(async () => {
-        await (window as {
-          gridShell: { hosts: { add: (p: { name: string; url: string }) => Promise<unknown> } };
-        }).gridShell.hosts.add({ name: "desk-peer", url: "https://desk-concurrent.ts.net" });
-      }),
+      execFileAsync(gridBin, ["hosts", "add", "https://cli-concurrent-a.ts.net", "--no-probe"], { env: v2Env }),
+      execFileAsync(gridBin, ["hosts", "add", "https://cli-concurrent-b.ts.net", "--no-probe"], { env: v2Env }),
     ]);
-
-    const finalYaml = readFileSync(join(profile, "hosts.yaml"), "utf8");
-    expect(finalYaml).toContain("default_host: alpha");
-    expect(finalYaml).toContain("cli-peer");
-    expect(finalYaml).toContain("desk-peer");
+    const finalV2Yaml = readFileSync(join(v2Profile, "hosts.yaml"), "utf8");
+    expect(finalV2Yaml).toContain("version: 2");
+    expect(finalV2Yaml).toContain("default_host: host_111111111111");
+    expect(finalV2Yaml).toContain("https://cli-concurrent-a.ts.net");
+    expect(finalV2Yaml).toContain("https://cli-concurrent-b.ts.net");
   });
 });

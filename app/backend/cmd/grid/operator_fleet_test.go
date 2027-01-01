@@ -113,14 +113,33 @@ func TestOperatorFleet_HealthySleepingAndTimedOutPeers(t *testing.T) {
 	defer peerNoPlansSrv.Close()
 
 	// Save hosts.yaml including a duplicate self entry (must be deduped).
+	routeTestHTTPS(t, map[string]string{
+		"https://hk-aws-01.tail1234.ts.net": peerHealthySrv.URL,
+		"https://hk-aws-02.tail1234.ts.net": peerNoPlansSrv.URL,
+	})
+	origFleetHTTP := fleetHTTPClientFn
+	fleetHTTPClientFn = func(timeout time.Duration) *http.Client {
+		c := *hostsHTTPClientFn()
+		c.Timeout = timeout
+		return &c
+	}
+	t.Cleanup(func() { fleetHTTPClientFn = origFleetHTTP })
+
 	hf := hosts.File{
 		Version: hosts.StoreVersion,
 		Hosts: []hosts.Host{
-			{Name: "self-dup", URL: "https://hk-mac-mini.tail1234.ts.net", CanonicalURL: "https://hk-mac-mini.tail1234.ts.net"},
-			{Name: "aws-01", URL: peerHealthySrv.URL, CanonicalURL: "https://hk-aws-01.tail1234.ts.net"},
-			{Name: "aws-02", URL: peerNoPlansSrv.URL, CanonicalURL: "https://hk-aws-02.tail1234.ts.net"},
-			{Name: "laptop-sleep", URL: "https://hk-laptop.tail1234.ts.net", CanonicalURL: "https://hk-laptop.tail1234.ts.net"},
-			{Name: "slow-box", URL: "https://hk-slow.tail1234.ts.net", CanonicalURL: "https://hk-slow.tail1234.ts.net"},
+			{URL: "https://hk-mac-mini.tail1234.ts.net", HostID: "host_000000000001"},
+			{URL: "https://hk-aws-01.tail1234.ts.net", HostID: "host_000000000002"},
+			{URL: "https://hk-aws-02.tail1234.ts.net", HostID: "host_000000000003"},
+			{URL: "https://hk-laptop.tail1234.ts.net", HostID: "host_000000000004"},
+			{URL: "https://hk-slow.tail1234.ts.net", HostID: "host_000000000005"},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			"host_000000000001": {Name: "self-dup"},
+			"host_000000000002": {Name: "aws-01"},
+			"host_000000000003": {Name: "aws-02"},
+			"host_000000000004": {Name: "laptop-sleep"},
+			"host_000000000005": {Name: "slow-box"},
 		},
 	}
 	if err := hosts.Save(hostsPath, hf); err != nil {
@@ -155,7 +174,7 @@ func TestOperatorFleet_HealthySleepingAndTimedOutPeers(t *testing.T) {
 			t.Fatalf("unexpected MCP tool %q", tool)
 		}
 		switch endpoint {
-		case peerHealthySrv.URL + "/mcp":
+		case "https://hk-aws-01.tail1234.ts.net/mcp":
 			// Include both an empty URL and a loopback URL on a remote peer to
 			// verify canonical URL fallback and loopback rewriting.
 			inv := muxInventoryResult{
@@ -172,7 +191,7 @@ func TestOperatorFleet_HealthySleepingAndTimedOutPeers(t *testing.T) {
 			}
 			b, _ := json.Marshal(inv)
 			return mcpclient.Result{Text: string(b)}, nil
-		case peerNoPlansSrv.URL + "/mcp":
+		case "https://hk-aws-02.tail1234.ts.net/mcp":
 			inv := muxInventoryResult{
 				Servers: []muxInventoryServer{{Server: "dev"}},
 			}
@@ -353,10 +372,16 @@ func TestOperatorFleet_RealSlowPeerClassifiesAsTimeout(t *testing.T) {
 		slowSrv.Close()
 	})
 
+	routeTestHTTPS(t, map[string]string{
+		"https://hk-slow-real.tail1234.ts.net": slowSrv.URL,
+	})
 	hf := hosts.File{
 		Version: hosts.StoreVersion,
 		Hosts: []hosts.Host{
-			{Name: "slow-real", URL: slowSrv.URL, CanonicalURL: "https://hk-slow-real.tail1234.ts.net"},
+			{URL: "https://hk-slow-real.tail1234.ts.net", HostID: "host_000000000006"},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			"host_000000000006": {Name: "slow-real"},
 		},
 	}
 	if err := hosts.Save(hostsPath, hf); err != nil {

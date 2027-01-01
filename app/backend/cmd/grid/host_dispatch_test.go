@@ -222,7 +222,7 @@ func checkHostArgvReceipt(t *testing.T, out, argv, stdin string) {
 
 func TestHostDispatchRegisteredDirectHost(t *testing.T) {
 	hostURL, _ := serveHostDispatch(t)
-	useMCPHosts(t, hosts.Host{Name: "loom2", URL: hostURL})
+	useMCPHosts(t, testHostSeed{Name: "loom2", URL: hostURL, HostID: "host_111111111111"})
 	out, stderr, err := runHostCmd(t, "", "mux", "panes", "-L", "work", "--json", "--host", "loom2")
 	if err != nil || stderr != "" {
 		t.Fatalf("run named host: %q, %v", stderr, err)
@@ -275,7 +275,7 @@ func TestHostDispatchOutput(t *testing.T) {
 func TestHostDispatchRefusesBeforeRequest(t *testing.T) {
 	host, hits := serveHostDispatch(t)
 	pointConfigAt(t, host)
-	useMCPHosts(t, hosts.Host{Name: "build-1", URL: "https://build-1.tail1234.ts.net"})
+	useMCPHosts(t, testHostSeed{Name: "build-1", URL: "https://build-1.tail1234.ts.net", HostID: "host_111111111111"})
 	for _, tt := range []struct {
 		name, message, hint string
 		args                []string
@@ -476,12 +476,12 @@ func testBrowseHelpWithHost(t *testing.T, host string, hits *atomic.Int32) {
 func TestHostDispatch_LocalOnlyIgnoresDefaultHostAndHeadlessDeniesMCP(t *testing.T) {
 	// Set default_host to an unreachable dead URL: local-only commands must stay local.
 	dead := closedMCPHost(t)
-	useMCPHosts(t, hosts.Host{Name: "dead-default", URL: dead})
+	useMCPHosts(t, testHostSeed{Name: "dead-default", URL: dead, HostID: "host_111111111111"})
 	hPath, err := hostsPathFn()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hosts.SetDefaultHost(hPath, "dead-default"); err != nil {
+	if _, err := hosts.SetDefaultHost(hPath, "host_111111111111"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -513,10 +513,12 @@ func TestHostDispatch_LocalOnlyIgnoresDefaultHostAndHeadlessDeniesMCP(t *testing
 	}
 
 	// Headless gridd (capabilities.mcp: false) fails closed on legacy tmux MCP --host.
-	headlessSrv, _, _, _, _ := startTestGridAPIServer(t)
-	if _, _, err := runHostCmd(t, "", "hosts", "add", headlessSrv.URL, "--name", "headless-vm", "--no-probe"); err != nil {
+	headlessSrv, _, headlessSvc, _, _ := startTestGridAPIServer(t)
+	headlessID, err := headlessSvc.HostID(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	useMCPHosts(t, testHostSeed{Name: "headless-vm", URL: headlessSrv.URL, HostID: headlessID})
 	_, stderr, err := runHostCmd(t, "", "mux", "panes", "-L", "work", "--json", "--host", "headless-vm")
 	if exitCode(err) != 1 || !strings.Contains(stdoutOrErr(stderr, err), "capabilities.mcp: false") || !strings.Contains(stdoutOrErr(stderr, err), "headless-vm") {
 		t.Fatalf("expected headless mcp_disabled naming host, got exit=%d stderr=%q err=%v", exitCode(err), stderr, err)

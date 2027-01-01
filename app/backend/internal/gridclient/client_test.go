@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -18,37 +19,100 @@ import (
 func TestResolveTarget_PrecedenceAndFailClosed(t *testing.T) {
 	dir := t.TempDir()
 	hPath := filepath.Join(dir, "hosts.yaml")
+	const (
+		idA = "host_111111111111"
+		idB = "host_222222222222"
+		idC = "host_333333333333"
+	)
 	if err := hosts.Save(hPath, hosts.File{
-		DefaultHost: "vm-a",
+		DefaultHost: idA,
 		Hosts: []hosts.Host{
-			{Name: "vm-a", URL: "https://vm-a.tail1234.ts.net"},
-			{Name: "vm-b", URL: "http://10.0.0.2:6133"},
+			{URL: "https://vm-a.tail1234.ts.net", HostID: idA},
+			{URL: "https://vm-b.tail1234.ts.net", HostID: idB},
+			{URL: "https://vm-c.tail1234.ts.net", HostID: idC},
+			{URL: "https://offline.tail1234.ts.net"},
+		},
+		Cache: map[string]hosts.CacheEntry{
+			idA: {Name: "Build", InstanceColor: "blue-3"},
+			idB: {Name: "Stage", InstanceColor: "teal-2"},
+			idC: {Name: "Build", InstanceColor: "green-2"},
 		},
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	// 1. Explicit --host overrides default_host.
+	// 1. Explicit --host overrides default_host (by unambiguous label, host_id, and URL).
 	tgt, err := ResolveTarget(ResolveOptions{
-		HostFlag:        "vm-b",
+		HostFlag:        "Stage",
 		HostFlagChanged: true,
 		HostsPath:       hPath,
 		LocalOrigin:     "http://127.0.0.1:6133",
 	})
-	if err != nil || tgt.Source != TargetSourceFlag || tgt.Name != "vm-b" || tgt.Origin != "http://10.0.0.2:6133" {
+	if err != nil || tgt.Source != TargetSourceFlag || tgt.HostID != idB || tgt.Origin != "https://vm-b.tail1234.ts.net" {
 		t.Fatalf("flag override = (%+v, %v)", tgt, err)
 	}
 
-	// 2. No --host uses default_host.
+	tgt, err = ResolveTarget(ResolveOptions{
+		HostFlag:        idC,
+		HostFlagChanged: true,
+		HostsPath:       hPath,
+		LocalOrigin:     "http://127.0.0.1:6133",
+	})
+	if err != nil || tgt.Source != TargetSourceFlag || tgt.HostID != idC || tgt.Origin != "https://vm-c.tail1234.ts.net" {
+		t.Fatalf("flag by host_id = (%+v, %v)", tgt, err)
+	}
+
+	// 1b. Ambiguous duplicate label ("Build" matches idA and idC) fails closed!
+	var ce *ClientError
+	_, err = ResolveTarget(ResolveOptions{
+		HostFlag:        "Build",
+		HostFlagChanged: true,
+		HostsPath:       hPath,
+		LocalOrigin:     "http://127.0.0.1:6133",
+	})
+	if !errors.As(err, &ce) || ce.Kind != ErrKindUsage || !strings.Contains(ce.Error(), idA) || !strings.Contains(ce.Error(), idC) {
+		t.Fatalf("ambiguous label err = %v, want usage error listing both host_ids", err)
+	}
+
+	// 1c. Unverified host label fails closed.
+	_, err = ResolveTarget(ResolveOptions{
+		HostFlag:        "offline",
+		HostFlagChanged: true,
+		HostsPath:       hPath,
+		LocalOrigin:     "http://127.0.0.1:6133",
+	})
+	if !errors.As(err, &ce) || ce.Kind != ErrKindPrecondition {
+		t.Fatalf("unverified label err = %v, want ErrKindPrecondition", err)
+	}
+
+	// 1d. Remote HTTP URL on --host is rejected; loopback HTTP is allowed.
+	_, err = ResolveTarget(ResolveOptions{
+		HostFlag:        "http://10.0.0.2:6133",
+		HostFlagChanged: true,
+		HostsPath:       hPath,
+	})
+	if !errors.As(err, &ce) || ce.CLIExitCode() != 2 {
+		t.Fatalf("remote HTTP err = %v, want exit 2", err)
+	}
+	tgt, err = ResolveTarget(ResolveOptions{
+		HostFlag:        "http://127.0.0.1:6133",
+		HostFlagChanged: true,
+		HostsPath:       hPath,
+	})
+	if err != nil || tgt.Origin != "http://127.0.0.1:6133" {
+		t.Fatalf("loopback HTTP = (%+v, %v)", tgt, err)
+	}
+
+	// 2. No --host uses verified default_host.
 	tgt, err = ResolveTarget(ResolveOptions{
 		HostsPath:   hPath,
 		LocalOrigin: "http://127.0.0.1:6133",
 	})
-	if err != nil || tgt.Source != TargetSourceDefault || tgt.Name != "vm-a" || tgt.Origin != "https://vm-a.tail1234.ts.net" {
+	if err != nil || tgt.Source != TargetSourceDefault || tgt.HostID != idA || tgt.Origin != "https://vm-a.tail1234.ts.net" {
 		t.Fatalf("default_host = (%+v, %v)", tgt, err)
 	}
 
-	// 3. Clearing default_host restores local targeting.
+	// 3. Clearing default_host restores local targeting (discovering localhost separately).
 	if _, _, err := hosts.ClearDefaultHost(hPath); err != nil {
 		t.Fatal(err)
 	}
@@ -61,9 +125,10 @@ func TestResolveTarget_PrecedenceAndFailClosed(t *testing.T) {
 	}
 
 	// 4. Dangling default_host fails closed with clear remedy and never falls back to local.
+	const ghostID = "host_999999999999"
 	if err := hosts.Save(hPath, hosts.File{
-		DefaultHost: "ghost",
-		Hosts:       []hosts.Host{{Name: "vm-b", URL: "http://10.0.0.2:6133"}},
+		DefaultHost: ghostID,
+		Hosts:       []hosts.Host{{URL: "https://vm-b.tail1234.ts.net", HostID: idB}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -71,9 +136,20 @@ func TestResolveTarget_PrecedenceAndFailClosed(t *testing.T) {
 		HostsPath:   hPath,
 		LocalOrigin: "http://127.0.0.1:6133",
 	})
-	var ce *ClientError
-	if !errors.As(err, &ce) || ce.Kind != ErrKindPrecondition || !strings.Contains(ce.Error(), "ghost") || !strings.Contains(ce.Error(), "grid hosts default --clear") {
+	if !errors.As(err, &ce) || ce.Kind != ErrKindPrecondition || !strings.Contains(ce.Error(), ghostID) || !strings.Contains(ce.Error(), "grid hosts default --clear") {
 		t.Fatalf("dangling default err = %v", err)
+	}
+
+	// 4b. Unresolved legacy v1 default_host fails closed without retargeting to local!
+	if err := os.WriteFile(hPath, []byte("version: 1\ndefault_host: vm-prod\nhosts:\n  - name: vm-prod\n    url: https://vm-prod.tail1234.ts.net\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = ResolveTarget(ResolveOptions{
+		HostsPath:   hPath,
+		LocalOrigin: "http://127.0.0.1:6133",
+	})
+	if !errors.As(err, &ce) || ce.Kind != ErrKindPrecondition || !strings.Contains(ce.Error(), "vm-prod") {
+		t.Fatalf("legacy default err = %v, want ErrKindPrecondition without fallback to local", err)
 	}
 
 	// 5. Credential-bearing URL on --host fails usage before request and redacts credentials.
@@ -91,6 +167,41 @@ func TestResolveTarget_PrecedenceAndFailClosed(t *testing.T) {
 	}
 	if !strings.Contains(ce.Error(), "REDACTED@vm-b.tail1234.ts.net") {
 		t.Fatalf("expected redacted origin in error: %q", ce.Error())
+	}
+}
+
+func TestClient_IdentityMismatchFailsClosedBeforeMutation(t *testing.T) {
+	var mutateHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == gridv2.PathHealth {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":   "ok",
+				"host_id":  "host_222222222222",
+				"hostname": "imposter",
+				"api":      gridv2.CurrentAPIVersionInfo(),
+			})
+			return
+		}
+		mutateHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c := New(Options{
+		Target: Target{
+			Source: TargetSourceDefault,
+			HostID: "host_111111111111",
+			Name:   "Build",
+			Origin: srv.URL,
+		},
+	})
+	_, err := c.GetWorkspace(t.Context())
+	var ce *ClientError
+	if !errors.As(err, &ce) || ce.Kind != ErrKindIdentityMismatch || mutateHits.Load() != 0 {
+		t.Fatalf("GetWorkspace(identity mismatch) = err=%v hits=%d, want ErrKindIdentityMismatch with 0 hits", err, mutateHits.Load())
+	}
+	if !strings.Contains(ce.Error(), "host_111111111111") || !strings.Contains(ce.Error(), "host_222222222222") {
+		t.Errorf("error missing expected/actual host_ids: %s", ce.Error())
 	}
 }
 

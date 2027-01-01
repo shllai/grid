@@ -87,10 +87,12 @@ func TestResolvePeerName_Ladder(t *testing.T) {
 			Version: hosts.StoreVersion,
 			Hosts: []hosts.Host{
 				{
-					Name:         "work-mbp",
-					URL:          "http://100.87.11.84:6123",
-					CanonicalURL: "https://macbook-pro.bat-ordinal.ts.net",
+					URL:    "https://macbook-pro.bat-ordinal.ts.net",
+					HostID: "host_111111111111",
 				},
+			},
+			Cache: map[string]hosts.CacheEntry{
+				"host_111111111111": {Name: "work-mbp"},
 			},
 		}); err != nil {
 			t.Fatalf("hosts.Save: %v", err)

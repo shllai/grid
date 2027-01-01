@@ -1,0 +1,7 @@
+version: 1
+default_host: dup-box
+hosts:
+  - name: dup-box
+    url: https://dup-a.tail1234.ts.net
+  - name: dup-box
+    url: https://dup-b.tail1234.ts.net

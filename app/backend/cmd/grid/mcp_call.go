@@ -44,7 +44,7 @@ func runMCPCall(cmd *cobra.Command, args []string, rawInput string) error {
 	if err != nil {
 		return writeMCPError(sink, true, mcpHostError(host, err))
 	}
-	client := mcpclient.Client{Endpoint: host.endpoint, Version: displayVersion()}
+	client := mcpclient.Client{Endpoint: host.endpoint, Version: displayVersion(), HTTPClient: hostsHTTPClientFn()}
 	reply, err := client.CallTool(cmd.Context(), args[0], input)
 	if err != nil {
 		return writeMCPError(sink, true, mcpClientError(host, rawHost, err))

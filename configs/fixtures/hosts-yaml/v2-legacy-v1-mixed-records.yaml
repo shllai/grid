@@ -1,0 +1,10 @@
+version: 1
+hosts:
+  - name: vm-alpha
+    url: https://vm-alpha.tail1234.ts.net
+  - name: lan-http
+    url: http://10.0.0.12:6133
+  - name: ssh-tunnel
+    url: http://127.0.0.1:41234
+  - name: localhost-https
+    url: https://localhost:8443

@@ -1,0 +1,663 @@
+{
+  "version": 2,
+  "parse_valid": [
+    {
+      "name": "v2-verified-with-default",
+      "file": "v2-verified-with-default.yaml",
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://grid-build.tail1234.ts.net",
+            "host_id": "host_y8m4k2qx7n3p"
+          }
+        ],
+        "default_host": "host_y8m4k2qx7n3p",
+        "cache": {
+          "host_y8m4k2qx7n3p": {
+            "name": "Build",
+            "instance_color": "blue-3"
+          }
+        }
+      }
+    },
+    {
+      "name": "v2-offline-unverified",
+      "file": "v2-offline-unverified.yaml",
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://grid-offline.tail1234.ts.net"
+          }
+        ],
+        "default_host": ""
+      }
+    },
+    {
+      "name": "v2-duplicate-labels",
+      "file": "v2-duplicate-labels.yaml",
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://build-east.tail1234.ts.net",
+            "host_id": "host_111111111111"
+          },
+          {
+            "url": "https://build-west.tail1234.ts.net",
+            "host_id": "host_222222222222"
+          }
+        ],
+        "default_host": "host_111111111111",
+        "cache": {
+          "host_111111111111": {
+            "name": "Build",
+            "instance_color": "blue-3"
+          },
+          "host_222222222222": {
+            "name": "Build",
+            "instance_color": "green-2"
+          }
+        }
+      }
+    },
+    {
+      "name": "v2-cache-loss",
+      "file": "v2-cache-loss.yaml",
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://grid-build.tail1234.ts.net",
+            "host_id": "host_y8m4k2qx7n3p"
+          },
+          {
+            "url": "https://grid-stage.example.com:8443",
+            "host_id": "host_9p3n7xq2k4m8"
+          }
+        ],
+        "default_host": "host_y8m4k2qx7n3p"
+      }
+    },
+    {
+      "name": "v2-dangling-default",
+      "file": "v2-dangling-default.yaml",
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://grid-build.tail1234.ts.net",
+            "host_id": "host_y8m4k2qx7n3p"
+          }
+        ],
+        "default_host": "host_9p3n7xq2k4m8"
+      }
+    },
+    {
+      "name": "v2-go-4space-empty",
+      "yaml": "version: 2\nhosts: []\n",
+      "expected": {
+        "version": 2,
+        "hosts": [],
+        "default_host": ""
+      }
+    },
+    {
+      "name": "v2-go-4space-with-cache",
+      "yaml": "version: 2\nhosts:\n    - url: https://vm-one.tail1234.ts.net\n      host_id: host_y8m4k2qx7n3p\ndefault_host: host_y8m4k2qx7n3p\ncache:\n    host_y8m4k2qx7n3p:\n        name: \"VM One\"\n        instance_color: teal-2\n",
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://vm-one.tail1234.ts.net",
+            "host_id": "host_y8m4k2qx7n3p"
+          }
+        ],
+        "default_host": "host_y8m4k2qx7n3p",
+        "cache": {
+          "host_y8m4k2qx7n3p": {
+            "name": "VM One",
+            "instance_color": "teal-2"
+          }
+        }
+      }
+    }
+  ],
+  "parse_invalid": [
+    {
+      "name": "url-userinfo",
+      "yaml": "version: 2\nhosts:\n  - url: https://user:pass@vm1.tail1234.ts.net\n"
+    },
+    {
+      "name": "url-user-only",
+      "yaml": "version: 2\nhosts:\n  - url: https://token@vm1.tail1234.ts.net\n"
+    },
+    {
+      "name": "remote-http-ip",
+      "yaml": "version: 2\nhosts:\n  - url: http://10.0.0.12:6133\n"
+    },
+    {
+      "name": "remote-http-tsnet",
+      "yaml": "version: 2\nhosts:\n  - url: http://vm1.tail1234.ts.net\n"
+    },
+    {
+      "name": "loopback-http",
+      "yaml": "version: 2\nhosts:\n  - url: http://127.0.0.1:6133\n"
+    },
+    {
+      "name": "loopback-https-localhost",
+      "yaml": "version: 2\nhosts:\n  - url: https://localhost:6133\n"
+    },
+    {
+      "name": "loopback-https-ipv6",
+      "yaml": "version: 2\nhosts:\n  - url: https://[::1]:8443\n"
+    },
+    {
+      "name": "entry-token-field",
+      "yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net\n    token: secret-value\n"
+    },
+    {
+      "name": "entry-password-field",
+      "yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net\n    password: hunter2\n"
+    },
+    {
+      "name": "entry-api-key-field",
+      "yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net\n    api_key: k123\n"
+    },
+    {
+      "name": "entry-authorization-field",
+      "yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net\n    authorization: Bearer abc\n"
+    },
+    {
+      "name": "cache-secret-field",
+      "yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\ncache:\n  host_y8m4k2qx7n3p:\n    name: Build\n    secret: leaked\n"
+    },
+    {
+      "name": "top-level-secret-field",
+      "yaml": "version: 2\nsecret: xyz\nhosts: []\n"
+    },
+    {
+      "name": "invalid-host-id-format",
+      "yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net\n    host_id: not-a-host-id\n"
+    },
+    {
+      "name": "invalid-host-id-crockford-forbidden-chars",
+      "yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net\n    host_id: host_ilou12345678\n"
+    },
+    {
+      "name": "default-host-not-a-host-id",
+      "yaml": "version: 2\ndefault_host: vm-prod\nhosts:\n  - url: https://vm1.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\n"
+    },
+    {
+      "name": "cache-key-not-a-host-id",
+      "yaml": "version: 2\nhosts: []\ncache:\n  vm-prod:\n    name: Prod\n"
+    },
+    {
+      "name": "duplicate-urls",
+      "yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net\n    host_id: host_111111111111\n  - url: https://vm1.tail1234.ts.net\n    host_id: host_222222222222\n"
+    },
+    {
+      "name": "duplicate-host-ids",
+      "yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\n  - url: https://vm2.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\n"
+    },
+    {
+      "name": "non-canonical-url-path",
+      "yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net/api\n"
+    },
+    {
+      "name": "non-canonical-url-default-port",
+      "yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net:443\n"
+    },
+    {
+      "name": "non-canonical-url-uppercase",
+      "yaml": "version: 2\nhosts:\n  - url: https://VM1.tail1234.ts.net\n"
+    },
+    {
+      "name": "unknown-v2-host-name-field",
+      "yaml": "version: 2\nhosts:\n  - name: legacy-field\n    url: https://vm1.tail1234.ts.net\n"
+    },
+    {
+      "name": "unknown-v2-host-canonical-url-field",
+      "yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net\n    canonical_url: https://vm1.tail1234.ts.net\n"
+    },
+    {
+      "name": "unsupported-version-3",
+      "file": "v2-unsupported-v3.yaml"
+    },
+    {
+      "name": "unsupported-version-0",
+      "yaml": "version: 0\nhosts: []\n"
+    },
+    {
+      "name": "missing-version",
+      "yaml": "hosts: []\n"
+    },
+    {
+      "name": "tab-indentation",
+      "yaml": "version: 2\nhosts:\n\t- url: https://vm1.tail1234.ts.net\n"
+    }
+  ],
+  "legacy_import": [
+    {
+      "name": "direct-https-no-default",
+      "file": "v2-legacy-v1-direct-https.yaml",
+      "expect_ok": true,
+      "expected_hosts": [
+        { "url": "https://vm-alpha.tail1234.ts.net" },
+        { "url": "https://corp.example.com:8443" }
+      ],
+      "expected_default_host": "",
+      "expected_legacy_default": "",
+      "expected_issue_kinds": []
+    },
+    {
+      "name": "mixed-http-and-loopback-dropped-safely",
+      "file": "v2-legacy-v1-mixed-records.yaml",
+      "expect_ok": true,
+      "expected_hosts": [
+        { "url": "https://vm-alpha.tail1234.ts.net" }
+      ],
+      "expected_default_host": "",
+      "expected_legacy_default": "",
+      "expected_issue_kinds": ["dropped_http", "dropped_loopback", "dropped_loopback"]
+    },
+    {
+      "name": "unresolved-default-kept-for-review",
+      "file": "v2-legacy-v1-unresolved-default.yaml",
+      "expect_ok": true,
+      "expected_hosts": [
+        { "url": "https://vm-prod.tail1234.ts.net" }
+      ],
+      "expected_default_host": "",
+      "expected_legacy_default": "vm-prod",
+      "expected_issue_kinds": ["dropped_http", "unresolved_default"]
+    },
+    {
+      "name": "ambiguous-default-kept-for-review",
+      "file": "v2-legacy-v1-ambiguous-default.yaml",
+      "expect_ok": true,
+      "expected_hosts": [
+        { "url": "https://dup-a.tail1234.ts.net" },
+        { "url": "https://dup-b.tail1234.ts.net" }
+      ],
+      "expected_default_host": "",
+      "expected_legacy_default": "dup-box",
+      "expected_issue_kinds": ["ambiguous_default"]
+    },
+    {
+      "name": "v1-dangling-default-kept-for-review",
+      "file": "v1-dangling-default.yaml",
+      "expect_ok": true,
+      "expected_hosts": [
+        { "url": "https://vm-prod.tail1234.ts.net" }
+      ],
+      "expected_default_host": "",
+      "expected_legacy_default": "ghost-vm",
+      "expected_issue_kinds": ["unresolved_default"]
+    },
+    {
+      "name": "v1-with-credentials-rejected",
+      "yaml": "version: 1\nhosts:\n  - name: leaked\n    url: https://alice:secret@vm1.tail1234.ts.net\n",
+      "expect_ok": false
+    }
+  ],
+  "lookups": [
+    {
+      "name": "duplicate-label-rejected-as-ambiguous",
+      "file": "v2-duplicate-labels.yaml",
+      "selector": "Build",
+      "expect_error": "ambiguous"
+    },
+    {
+      "name": "duplicate-label-disambiguated-by-host-id",
+      "file": "v2-duplicate-labels.yaml",
+      "selector": "host_222222222222",
+      "expected_url": "https://build-west.tail1234.ts.net",
+      "expected_host_id": "host_222222222222"
+    },
+    {
+      "name": "duplicate-label-disambiguated-by-url",
+      "file": "v2-duplicate-labels.yaml",
+      "selector": "https://build-east.tail1234.ts.net",
+      "expected_url": "https://build-east.tail1234.ts.net",
+      "expected_host_id": "host_111111111111"
+    },
+    {
+      "name": "duplicate-label-disambiguated-by-bare-tsnet",
+      "file": "v2-duplicate-labels.yaml",
+      "selector": "build-west.tail1234.ts.net",
+      "expected_url": "https://build-west.tail1234.ts.net",
+      "expected_host_id": "host_222222222222"
+    },
+    {
+      "name": "cache-loss-lookup-by-id-succeeds",
+      "file": "v2-cache-loss.yaml",
+      "selector": "host_y8m4k2qx7n3p",
+      "expected_url": "https://grid-build.tail1234.ts.net",
+      "expected_host_id": "host_y8m4k2qx7n3p"
+    },
+    {
+      "name": "cache-loss-lookup-by-url-hostname-succeeds",
+      "file": "v2-cache-loss.yaml",
+      "selector": "grid-stage",
+      "expected_url": "https://grid-stage.example.com:8443",
+      "expected_host_id": "host_9p3n7xq2k4m8"
+    },
+    {
+      "name": "unverified-offline-label-rejected",
+      "file": "v2-offline-unverified.yaml",
+      "selector": "grid-offline",
+      "expect_error": "unverified"
+    },
+    {
+      "name": "unverified-offline-url-rejected-for-verified-routing",
+      "file": "v2-offline-unverified.yaml",
+      "selector": "https://grid-offline.tail1234.ts.net",
+      "expect_error": "unverified"
+    },
+    {
+      "name": "dangling-default-fails-closed",
+      "file": "v2-dangling-default.yaml",
+      "default_lookup": true,
+      "expect_error": "dangling_default"
+    },
+    {
+      "name": "legacy-unresolved-default-fails-closed-without-retargeting",
+      "file": "v2-legacy-v1-unresolved-default.yaml",
+      "default_lookup": true,
+      "expect_error": "legacy_default_review"
+    },
+    {
+      "name": "cache-loss-default-succeeds",
+      "file": "v2-cache-loss.yaml",
+      "default_lookup": true,
+      "expected_url": "https://grid-build.tail1234.ts.net",
+      "expected_host_id": "host_y8m4k2qx7n3p"
+    }
+  ],
+  "mutations": [
+    {
+      "name": "add-offline-preserves-default",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-build.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\ndefault_host: host_y8m4k2qx7n3p\ncache:\n  host_y8m4k2qx7n3p:\n    name: Build\n    instance_color: blue-3\n",
+      "op": "add_offline",
+      "args": {
+        "url": "grid-offline.tail1234.ts.net"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://grid-build.tail1234.ts.net",
+            "host_id": "host_y8m4k2qx7n3p"
+          },
+          {
+            "url": "https://grid-offline.tail1234.ts.net"
+          }
+        ],
+        "default_host": "host_y8m4k2qx7n3p",
+        "cache": {
+          "host_y8m4k2qx7n3p": {
+            "name": "Build",
+            "instance_color": "blue-3"
+          }
+        }
+      }
+    },
+    {
+      "name": "verify-offline-entry",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-offline.tail1234.ts.net\n",
+      "op": "upsert_verified",
+      "args": {
+        "url": "https://grid-offline.tail1234.ts.net",
+        "host_id": "host_9p3n7xq2k4m8",
+        "name": "Offline Box",
+        "instance_color": "teal-2"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://grid-offline.tail1234.ts.net",
+            "host_id": "host_9p3n7xq2k4m8"
+          }
+        ],
+        "default_host": "",
+        "cache": {
+          "host_9p3n7xq2k4m8": {
+            "name": "Offline Box",
+            "instance_color": "teal-2"
+          }
+        }
+      }
+    },
+    {
+      "name": "identity-mismatch-rejected-leaves-disk-untouched",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-build.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\ndefault_host: host_y8m4k2qx7n3p\n",
+      "op": "upsert_verified",
+      "args": {
+        "url": "https://grid-build.tail1234.ts.net",
+        "host_id": "host_9p3n7xq2k4m8",
+        "name": "Imposter"
+      },
+      "expect_ok": false
+    },
+    {
+      "name": "identity-replacement-confirmed-clears-default",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-build.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\ndefault_host: host_y8m4k2qx7n3p\ncache:\n  host_y8m4k2qx7n3p:\n    name: Old Build\n    instance_color: blue-3\n",
+      "op": "replace_identity",
+      "args": {
+        "url": "https://grid-build.tail1234.ts.net",
+        "host_id": "host_9p3n7xq2k4m8",
+        "name": "New Build",
+        "instance_color": "amber-2"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://grid-build.tail1234.ts.net",
+            "host_id": "host_9p3n7xq2k4m8"
+          }
+        ],
+        "default_host": "",
+        "cache": {
+          "host_9p3n7xq2k4m8": {
+            "name": "New Build",
+            "instance_color": "amber-2"
+          }
+        }
+      }
+    },
+    {
+      "name": "url-change-same-host-preserves-default-and-order",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-build.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\n  - url: https://grid-stage.tail1234.ts.net\n    host_id: host_9p3n7xq2k4m8\ndefault_host: host_y8m4k2qx7n3p\ncache:\n  host_y8m4k2qx7n3p:\n    name: Build\n    instance_color: blue-3\n",
+      "op": "update_url_by_id",
+      "args": {
+        "host_id": "host_y8m4k2qx7n3p",
+        "url": "https://grid-build-new.tail1234.ts.net",
+        "name": "Build",
+        "instance_color": "blue-3"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://grid-build-new.tail1234.ts.net",
+            "host_id": "host_y8m4k2qx7n3p"
+          },
+          {
+            "url": "https://grid-stage.tail1234.ts.net",
+            "host_id": "host_9p3n7xq2k4m8"
+          }
+        ],
+        "default_host": "host_y8m4k2qx7n3p",
+        "cache": {
+          "host_y8m4k2qx7n3p": {
+            "name": "Build",
+            "instance_color": "blue-3"
+          }
+        }
+      }
+    },
+    {
+      "name": "url-change-collision-rejected-leaves-disk-untouched",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-build.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\n  - url: https://grid-stage.tail1234.ts.net\n    host_id: host_9p3n7xq2k4m8\n",
+      "op": "update_url_by_id",
+      "args": {
+        "host_id": "host_9p3n7xq2k4m8",
+        "url": "https://grid-build.tail1234.ts.net"
+      },
+      "expect_ok": false
+    },
+    {
+      "name": "url-change-remote-http-rejected-leaves-disk-untouched",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-build.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\n",
+      "op": "update_url_by_id",
+      "args": {
+        "host_id": "host_y8m4k2qx7n3p",
+        "url": "http://10.0.0.12:6133"
+      },
+      "expect_ok": false
+    },
+    {
+      "name": "host-id-collision-rejected-leaves-disk-untouched",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-build.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\n",
+      "op": "upsert_verified",
+      "args": {
+        "url": "https://grid-other.tail1234.ts.net",
+        "host_id": "host_y8m4k2qx7n3p",
+        "name": "Duplicate ID"
+      },
+      "expect_ok": false
+    },
+    {
+      "name": "cache-refresh-clears-removed-values",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-build.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\ndefault_host: host_y8m4k2qx7n3p\ncache:\n  host_y8m4k2qx7n3p:\n    name: Build\n    instance_color: blue-3\n",
+      "op": "refresh_cache",
+      "args": {
+        "host_id": "host_y8m4k2qx7n3p",
+        "name": "grid-build",
+        "instance_color": ""
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://grid-build.tail1234.ts.net",
+            "host_id": "host_y8m4k2qx7n3p"
+          }
+        ],
+        "default_host": "host_y8m4k2qx7n3p",
+        "cache": {
+          "host_y8m4k2qx7n3p": {
+            "name": "grid-build"
+          }
+        }
+      }
+    },
+    {
+      "name": "remove-default-clears-default-and-cache",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-build.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\n  - url: https://grid-stage.tail1234.ts.net\n    host_id: host_9p3n7xq2k4m8\ndefault_host: host_y8m4k2qx7n3p\ncache:\n  host_y8m4k2qx7n3p:\n    name: Build\n    instance_color: blue-3\n  host_9p3n7xq2k4m8:\n    name: Stage\n",
+      "op": "remove_by_id",
+      "args": {
+        "host_id": "host_y8m4k2qx7n3p"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://grid-stage.tail1234.ts.net",
+            "host_id": "host_9p3n7xq2k4m8"
+          }
+        ],
+        "default_host": "",
+        "cache": {
+          "host_9p3n7xq2k4m8": {
+            "name": "Stage"
+          }
+        }
+      }
+    },
+    {
+      "name": "remove-non-default-preserves-default",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-build.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\n  - url: https://grid-stage.tail1234.ts.net\n    host_id: host_9p3n7xq2k4m8\ndefault_host: host_y8m4k2qx7n3p\n",
+      "op": "remove_by_id",
+      "args": {
+        "host_id": "host_9p3n7xq2k4m8"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://grid-build.tail1234.ts.net",
+            "host_id": "host_y8m4k2qx7n3p"
+          }
+        ],
+        "default_host": "host_y8m4k2qx7n3p"
+      }
+    },
+    {
+      "name": "set-default-verified-succeeds",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-build.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\n",
+      "op": "set_default",
+      "args": {
+        "host_id": "host_y8m4k2qx7n3p"
+      },
+      "expect_ok": true,
+      "expected": {
+        "version": 2,
+        "hosts": [
+          {
+            "url": "https://grid-build.tail1234.ts.net",
+            "host_id": "host_y8m4k2qx7n3p"
+          }
+        ],
+        "default_host": "host_y8m4k2qx7n3p"
+      }
+    },
+    {
+      "name": "set-default-unregistered-id-rejected",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://grid-build.tail1234.ts.net\n",
+      "op": "set_default",
+      "args": {
+        "host_id": "host_y8m4k2qx7n3p"
+      },
+      "expect_ok": false
+    },
+    {
+      "name": "mixed-version-v3-never-overwritten",
+      "initial_yaml": "version: 3\nhosts:\n  - url: https://future.tail1234.ts.net\n    host_id: host_y8m4k2qx7n3p\n    future_field: keep-untouched\n",
+      "op": "add_offline",
+      "args": {
+        "url": "https://new-peer.tail1234.ts.net"
+      },
+      "expect_ok": false
+    },
+    {
+      "name": "corrupt-credential-file-never-overwritten",
+      "initial_yaml": "version: 2\nhosts:\n  - url: https://vm1.tail1234.ts.net\n    token: leaked\n",
+      "op": "add_offline",
+      "args": {
+        "url": "https://new-peer.tail1234.ts.net"
+      },
+      "expect_ok": false
+    },
+    {
+      "name": "legacy-unresolved-default-blocks-silent-upgrade-on-add",
+      "initial_yaml": "version: 1\ndefault_host: vm-prod\nhosts:\n  - name: vm-prod\n    url: https://vm-prod.tail1234.ts.net\n",
+      "op": "add_offline",
+      "args": {
+        "url": "https://new-peer.tail1234.ts.net"
+      },
+      "expect_ok": false
+    }
+  ]
+}

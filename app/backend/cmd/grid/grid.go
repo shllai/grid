@@ -224,25 +224,9 @@ func resolveTabTargetAndClient(cmd *cobra.Command, raw string) (string, *gridcli
 			if nerr == nil && normTarget == parsedOrigin {
 				return parsedTabID, client, nil
 			}
-			var matchedHostHasCanonical bool
-			if hasHostsFile {
-				for _, h := range hostsFile.Hosts {
-					normURL, _ := hosts.NormalizeOrigin(h.URL)
-					normCanon, _ := hosts.NormalizeOrigin(h.CanonicalURL)
-					if normURL == normTarget {
-						if normCanon == parsedOrigin {
-							return parsedTabID, client, nil
-						}
-						if normCanon != "" {
-							matchedHostHasCanonical = true
-						}
-					}
-				}
-			}
-			// Loopback --host URLs (e.g. local daemon or test server) without a
-			// conflicting registered canonical_url may own a registered HTTPS
-			// CanonicalOrigin; verify explicitly on the workspace.
-			if !matchedHostHasCanonical && isLoopbackHTTPOrigin(client.Target().Origin) {
+			// Loopback --host URLs (e.g. local daemon or test server) may own a
+			// registered HTTPS CanonicalOrigin; verify explicitly on the workspace.
+			if isLoopbackHTTPOrigin(client.Target().Origin) {
 				if ws, werr := client.GetWorkspace(cmdContext(cmd)); werr == nil && ws.Workspace != nil && ws.Workspace.CanonicalOrigin == parsedOrigin {
 					return parsedTabID, client, nil
 				}
@@ -250,26 +234,26 @@ func resolveTabTargetAndClient(cmd *cobra.Command, raw string) (string, *gridcli
 			return "", nil, usageError(fmt.Errorf("canonical URL origin %q does not match --host %q", parsedOrigin, client.Target().Origin))
 		}
 
-		// Match strictly against registered hosts in hosts.yaml by normalized url or canonical_url.
+		// Match strictly against registered hosts in hosts.yaml by normalized url.
 		if hasHostsFile {
-			for _, h := range hostsFile.Hosts {
-				normURL, _ := hosts.NormalizeOrigin(h.URL)
-				normCanon, _ := hosts.NormalizeOrigin(h.CanonicalURL)
-				if normURL == parsedOrigin || normCanon == parsedOrigin {
-					return parsedTabID, gridclient.New(gridclient.Options{
-						Target: gridclient.Target{
-							Source: gridclient.TargetSourceFlag,
-							Name:   h.Name,
-							Origin: h.URL,
-						},
-					}), nil
-				}
+			if h := hostsFile.FindByURL(parsedOrigin); h != nil {
+				return parsedTabID, gridclient.New(gridclient.Options{
+					Target: gridclient.Target{
+						Source: gridclient.TargetSourceFlag,
+						HostID: h.HostID,
+						Name:   hostsFile.DisplayName(*h),
+						Origin: h.URL,
+					},
+					HTTPClient:     gridHTTPClientFn(),
+					RequestTimeout: gridClientTimeoutFn(),
+				}), nil
 			}
 		}
 
-		// Only when no default_host redirects away from the local daemon, check
-		// whether the local daemon itself owns this canonical origin.
-		if !hasHostsFile || strings.TrimSpace(hostsFile.DefaultHost) == "" {
+		// Only when no default_host (or unresolved legacy default) redirects away
+		// from the local daemon, check whether the local daemon itself owns this
+		// canonical origin (discovering localhost separately).
+		if !hasHostsFile || (strings.TrimSpace(hostsFile.DefaultHost) == "" && strings.TrimSpace(hostsFile.LegacyDefaultName) == "") {
 			localOrigin := resolveOrigin(cmdContext(cmd))
 			localClient := gridclient.New(gridclient.Options{
 				Target: gridclient.Target{
@@ -277,6 +261,8 @@ func resolveTabTargetAndClient(cmd *cobra.Command, raw string) (string, *gridcli
 					Name:   "local",
 					Origin: localOrigin,
 				},
+				HTTPClient:     gridHTTPClientFn(),
+				RequestTimeout: gridClientTimeoutFn(),
 			})
 			if ws, werr := localClient.GetWorkspace(cmdContext(cmd)); werr == nil && ws.Workspace != nil && ws.Workspace.CanonicalOrigin == parsedOrigin {
 				return parsedTabID, localClient, nil

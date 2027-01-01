@@ -90,7 +90,7 @@ func dispatchHost(cmd *cobra.Command, args []string) (dispatchErr error) {
 	if err != nil {
 		return writeMCPError(sink, jsonOutput, hostInvocationError(row, rawHost, err))
 	}
-	client := mcpclient.Client{Endpoint: host.endpoint, Version: displayVersion()}
+	client := mcpclient.Client{Endpoint: host.endpoint, Version: displayVersion(), HTTPClient: hostsHTTPClientFn()}
 	reply, err := client.CallTool(cmd.Context(), row.Tool, input)
 	if err != nil {
 		if headlessDoc, ok := headlessMCPDeniedError(cmd.Context(), host, rawHost); ok {

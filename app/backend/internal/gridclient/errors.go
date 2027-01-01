@@ -18,6 +18,7 @@ const (
 	ErrKindAmbiguousTimeout ErrorKind = "ambiguous_timeout"
 	ErrKindUnauthorized     ErrorKind = "unauthorized"
 	ErrKindIncompatible     ErrorKind = "incompatible"
+	ErrKindIdentityMismatch ErrorKind = "identity_mismatch"
 	ErrKindStaleTarget      ErrorKind = "stale_target"
 	ErrKindNotFound         ErrorKind = "not_found"
 	ErrKindConflict         ErrorKind = "conflict"
@@ -46,6 +47,8 @@ func (k ErrorKind) String() string {
 		return "unauthorized"
 	case ErrKindIncompatible:
 		return "incompatible"
+	case ErrKindIdentityMismatch:
+		return "identity_mismatch"
 	case ErrKindStaleTarget:
 		return "stale_target"
 	case ErrKindNotFound:
@@ -79,6 +82,8 @@ func ParseErrorKind(raw string) (ErrorKind, error) {
 		return ErrKindUnauthorized, nil
 	case ErrKindIncompatible:
 		return ErrKindIncompatible, nil
+	case ErrKindIdentityMismatch:
+		return ErrKindIdentityMismatch, nil
 	case ErrKindStaleTarget:
 		return ErrKindStaleTarget, nil
 	case ErrKindNotFound:
@@ -134,6 +139,7 @@ func (e *ClientError) CLIExitCode() int {
 		ErrKindAmbiguousTimeout,
 		ErrKindUnauthorized,
 		ErrKindIncompatible,
+		ErrKindIdentityMismatch,
 		ErrKindStaleTarget,
 		ErrKindNotFound,
 		ErrKindConflict,
