@@ -151,8 +151,9 @@ test.describe("Grid Pages v2 Pane Shell — Desktop (1280x800)", () => {
     // Switch to MacBook (no registered origin)
     await page.getByTestId(`grid-v2-host-btn-${V2_HOST_B_ID}`).click();
     await expect(page.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeDisabled();
-    await expect(page.getByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toBeVisible();
+    await expect(page.getByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toHaveCount(0);
     await page.getByTestId("grid-v2-overflow-tab_7kf3m9x2qp4d").click();
+    await expect(page.getByTestId("grid-v2-menu-copy-link-tab_7kf3m9x2qp4d")).toBeDisabled();
     await expect(
       page.getByTestId("grid-v2-menu-link-unavailable-tab_7kf3m9x2qp4d"),
     ).toContainText("Copy Link requires a registered HTTPS FQDN origin");
@@ -472,6 +473,136 @@ test.describe("Grid Pages v2 Pane Shell — Desktop (1280x800)", () => {
     await page.getByTestId("grid-v2-close-confirm-terminate").click();
     await expect(page.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toHaveCount(0);
   });
+
+  /**
+   * Proves: every bar (Pane Tab Bar, Terminal/Plan/Solo Tab Toolbars, and
+   * Compose Strip in compact and card states) enforces one uniform 28 px
+   * desktop control height with 28×28 square icon buttons via shared `Control`,
+   * and omits any inline `No HTTPS origin` badge when a host has no registered
+   * HTTPS origin (SHL-211).
+   * Steps:
+   * 1. Load `/__grid-v2` on desktop (fine pointer) and measure Pane Tab Bar pills + `+`, Terminal & Plan Tab Toolbar controls, and Compose Strip compact + card controls.
+   * 2. Assert every top-level control in each bar measures 28 px tall (with segmented inner controls 26 px inside 28 px bordered groups) and icon buttons are 28×28 squares.
+   * 3. Switch to MacBook (no HTTPS origin), assert no `No HTTPS origin` badge renders, confirm solo toolbar `OP ▾` and icon buttons all measure 28 px tall, and verify Copy Link stays disabled with the `⋯` menu explanation while Copy Tab ID stays enabled.
+   */
+  test("measures uniform 28px bar height and square icon buttons on desktop across pane bars and compose strip", async ({
+    page,
+  }) => {
+    await installGridV2RouteMock(page);
+    await page.goto("/__grid-v2");
+    await expect(page.getByTestId("grid-v2-pane-tab-bar-tab_7kf3m9x2qp4d")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+
+    // 1. Pane Tab Bar: pills and square + button share 28px height
+    for (const id of [
+      "grid-v2-pane-pill-tab_7kf3m9x2qp4d",
+      "grid-v2-pane-pill-tab_4vn8p2w6ry9z",
+      "grid-v2-pane-add-tab_7kf3m9x2qp4d",
+    ]) {
+      const box = await page.getByTestId(id).boundingBox();
+      expect(box, id).not.toBeNull();
+      expect(Math.round(box!.height)).toBe(28);
+    }
+    const addBox = await page.getByTestId("grid-v2-pane-add-tab_7kf3m9x2qp4d").boundingBox();
+    expect(Math.round(addBox!.width)).toBe(28);
+
+    // 2. Terminal Tab Toolbar: OP badge + square icon buttons share 28px height
+    const termOpBox = await page
+      .getByTestId("grid-v2-toolbar-operator-tab_7kf3m9x2qp4d")
+      .boundingBox();
+    expect(Math.round(termOpBox!.height)).toBe(28);
+    for (const id of [
+      "grid-v2-find-tab_7kf3m9x2qp4d",
+      "grid-v2-export-tab_7kf3m9x2qp4d",
+      "grid-v2-copy-link-tab_7kf3m9x2qp4d",
+      "grid-v2-split-h-tab_7kf3m9x2qp4d",
+      "grid-v2-split-v-tab_7kf3m9x2qp4d",
+      "grid-v2-maximize-tab_7kf3m9x2qp4d",
+      "grid-v2-overflow-tab_7kf3m9x2qp4d",
+      "grid-v2-close-tab-tab_7kf3m9x2qp4d",
+    ]) {
+      const box = await page.getByTestId(id).boundingBox();
+      expect(box, id).not.toBeNull();
+      expect(Math.round(box!.height)).toBe(28);
+      expect(Math.round(box!.width)).toBe(28);
+    }
+
+    // 3. Plan Tab Toolbar: segmented groups, badges, filter, and right icons share 28px height
+    const planToolbar = page.getByTestId("grid-v2-tab-toolbar-tab_8cj5t3b7hm2e");
+    for (const group of await planToolbar.locator('[role="group"]').all()) {
+      const box = await group.boundingBox();
+      expect(box).not.toBeNull();
+      expect(Math.round(box!.height)).toBe(28);
+    }
+    for (const id of [
+      "grid-v2-plan-progress-tab_8cj5t3b7hm2e",
+      "grid-v2-plan-filter-btn-tab_8cj5t3b7hm2e",
+      "grid-v2-split-h-tab_8cj5t3b7hm2e",
+      "grid-v2-maximize-tab_8cj5t3b7hm2e",
+      "grid-v2-overflow-tab_8cj5t3b7hm2e",
+      "grid-v2-close-tab-tab_8cj5t3b7hm2e",
+    ]) {
+      const box = await page.getByTestId(id).boundingBox();
+      expect(box, id).not.toBeNull();
+      expect(Math.round(box!.height)).toBe(28);
+    }
+
+    // 4. Compose Strip (compact & card): target picker, textarea, square icons, Insert, and Send share 28px height
+    for (const locator of [
+      page.getByTestId("grid-v2-compose-target-picker"),
+      page.getByTestId("compose-strip-input"),
+      page.getByRole("button", { name: "Upload file" }),
+      page.getByTestId("compose-strip-insert-tab"),
+      page.getByTestId("compose-strip-a-close"),
+      page.getByTestId("compose-strip-send"),
+    ]) {
+      const box = await locator.boundingBox();
+      expect(box).not.toBeNull();
+      expect(Math.round(box!.height)).toBe(28);
+    }
+    for (const iconLocator of [
+      page.getByRole("button", { name: "Upload file" }),
+      page.getByTestId("compose-strip-insert-tab"),
+      page.getByTestId("compose-strip-a-close"),
+    ]) {
+      const box = await iconLocator.boundingBox();
+      expect(Math.round(box!.width)).toBe(28);
+    }
+
+    // Expand to card form and confirm all card action buttons remain 28px tall
+    await page.getByTestId("compose-strip-input").fill("check card heights");
+    await expect(page.getByTestId("compose-strip-card")).toBeVisible();
+    for (const locator of [
+      page.getByTestId("grid-v2-compose-target-picker"),
+      page.getByRole("button", { name: "Upload file" }),
+      page.getByTestId("compose-strip-insert-tab"),
+      page.getByTestId("compose-strip-a-close"),
+      page.getByTestId("compose-strip-insert"),
+      page.getByTestId("compose-strip-send"),
+    ]) {
+      const box = await locator.boundingBox();
+      expect(box).not.toBeNull();
+      expect(Math.round(box!.height)).toBe(28);
+    }
+
+    // 5. No-origin host (MacBook): OP button + icons all 28px, no inline badge, menu explains why
+    await page.getByTestId(`grid-v2-host-btn-${V2_HOST_B_ID}`).click();
+    await expect(page.getByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toHaveCount(0);
+    await expect(page.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeDisabled();
+    const opBtnBox = await page
+      .getByTestId("grid-v2-toolbar-operator-btn-tab_7kf3m9x2qp4d")
+      .boundingBox();
+    expect(Math.round(opBtnBox!.height)).toBe(28);
+    const copyLinkBox = await page.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d").boundingBox();
+    expect(Math.round(copyLinkBox!.height)).toBe(28);
+    expect(Math.round(copyLinkBox!.width)).toBe(28);
+    await page.getByTestId("grid-v2-overflow-tab_7kf3m9x2qp4d").click();
+    await expect(page.getByTestId("grid-v2-menu-copy-link-tab_7kf3m9x2qp4d")).toBeDisabled();
+    await expect(page.getByTestId("grid-v2-menu-link-unavailable-tab_7kf3m9x2qp4d")).toContainText(
+      "Copy Link requires a registered HTTPS FQDN origin",
+    );
+    await expect(page.getByTestId("grid-v2-menu-copy-id-tab_7kf3m9x2qp4d")).toBeEnabled();
+  });
 });
 
 test.describe("Grid Pages v2 Pane Shell — Mobile (375x812)", () => {
@@ -522,5 +653,35 @@ test.describe("Grid Pages v2 Pane Shell — Mobile (375x812)", () => {
     expect(termBox).not.toBeNull();
     expect(termBox!.x + termBox!.width).toBeLessThanOrEqual(375);
     await cancelBtn.click();
+
+    // Verify coarse-pointer 40px touch sizes across Pane Tab Bar, Tab Toolbar, and Compose Strip
+    for (const id of [
+      "grid-v2-pane-pill-tab_7kf3m9x2qp4d",
+      "grid-v2-pane-add-tab_7kf3m9x2qp4d",
+      "grid-v2-toolbar-operator-tab_7kf3m9x2qp4d",
+      "grid-v2-split-h-tab_7kf3m9x2qp4d",
+      "grid-v2-maximize-tab_7kf3m9x2qp4d",
+      "grid-v2-overflow-tab_7kf3m9x2qp4d",
+      "grid-v2-close-tab-tab_7kf3m9x2qp4d",
+      "grid-v2-compose-target-picker",
+      "compose-strip-input",
+      "compose-strip-insert-tab",
+      "compose-strip-send",
+    ]) {
+      const box = await page.getByTestId(id).boundingBox();
+      expect(box, id).not.toBeNull();
+      expect(Math.round(box!.height)).toBe(40);
+    }
+    for (const iconId of [
+      "grid-v2-pane-add-tab_7kf3m9x2qp4d",
+      "grid-v2-split-h-tab_7kf3m9x2qp4d",
+      "grid-v2-maximize-tab_7kf3m9x2qp4d",
+      "grid-v2-overflow-tab_7kf3m9x2qp4d",
+      "grid-v2-close-tab-tab_7kf3m9x2qp4d",
+      "compose-strip-insert-tab",
+    ]) {
+      const box = await page.getByTestId(iconId).boundingBox();
+      expect(Math.round(box!.width)).toBe(40);
+    }
   });
 });

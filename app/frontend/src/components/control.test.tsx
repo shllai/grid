@@ -11,6 +11,8 @@ afterEach(cleanup);
 // that imports the constants it verifies would ratify its own drift.
 const ICON_BASE =
   "w-[28px] h-[28px] coarse:w-[40px] coarse:h-[40px] rounded border transition-colors flex items-center justify-center shrink-0";
+const PILL_BASE =
+  "h-[28px] coarse:h-[40px] rounded border transition-colors inline-flex items-center justify-center shrink-0";
 const ICON_REST = "border-border text-text-secondary hover:border-text-secondary";
 const ICON_CLASS = `rk-glint ${ICON_BASE} ${ICON_REST}`;
 const BAR_AXIS_H = "h-[28px] coarse:h-[40px]";
@@ -92,6 +94,27 @@ describe("controlClass — icon variant", () => {
     expect(controlClass({ variant: "icon", box: "height", glint: false, disabled: true })).toBe(
       `${BAR_AXIS_H} ${OFF_BORDERED}`,
     );
+  });
+  it("box:auto emits the shared bar height with content-driven width and full rest/latch/disabled composition", () => {
+    expect(controlClass({ variant: "icon", box: "auto" })).toBe(
+      `rk-glint ${PILL_BASE} ${ICON_REST}`,
+    );
+    expect(controlClass({ variant: "icon", box: "auto", pressed: true })).toBe(
+      `rk-glint ${PILL_BASE} ${WELL_BORDERED}`,
+    );
+    expect(controlClass({ variant: "icon", box: "auto", open: true })).toBe(
+      `rk-glint ${PILL_BASE} ${WELL_BORDERED}`,
+    );
+    expect(controlClass({ variant: "icon", box: "auto", glint: false, disabled: true })).toBe(
+      `${PILL_BASE} ${ICON_REST} ${OFF_BORDERED}`,
+    );
+    expect(
+      controlClass({
+        variant: "icon",
+        box: "auto",
+        rest: "border-accent text-accent hover:border-accent",
+      }),
+    ).toBe(`rk-glint ${PILL_BASE} border-accent text-accent hover:border-accent`);
   });
   it("rest override replaces the default rest arm", () => {
     expect(

@@ -272,7 +272,8 @@ describe("GridV2 Pane Tab Bar & Tab Toolbar", () => {
     );
 
     expect(screen.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeDisabled();
-    expect(screen.getByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toBeInTheDocument();
+    expect(screen.queryByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toBeNull();
+    expect(screen.queryByText("No HTTPS origin")).toBeNull();
 
     fireEvent.click(screen.getByTestId("grid-v2-overflow-tab_7kf3m9x2qp4d"));
     expect(

@@ -35,7 +35,12 @@ test("grid pages v2 isolated host switching, live split, top-left creation, and 
   // Switch to MacBook (no registered origin -> bare Tab ID fallback) & demonstrate cross-host refusal
   await page.getByTestId(`grid-v2-host-btn-${V2_HOST_B_ID}`).click();
   await expect(page.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeDisabled();
-  await expect(page.getByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toBeVisible();
+  await expect(page.getByTestId("grid-v2-link-unavailable-tab_7kf3m9x2qp4d")).toHaveCount(0);
+  await page.getByTestId("grid-v2-overflow-tab_7kf3m9x2qp4d").click();
+  await expect(
+    page.getByTestId("grid-v2-menu-link-unavailable-tab_7kf3m9x2qp4d"),
+  ).toContainText("Copy Link requires a registered HTTPS FQDN origin");
+  await page.keyboard.press("Escape");
   await beat(page, 500);
   await page.getByTestId("grid-v2-stage").evaluate((el) => {
     const dt = new DataTransfer();
