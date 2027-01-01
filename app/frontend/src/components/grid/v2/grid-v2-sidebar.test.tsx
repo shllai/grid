@@ -817,4 +817,140 @@ describe("GridV2Sidebar", () => {
     expect(openSettings).toHaveBeenCalledWith(SETTINGS_PLACES.addHost);
     expect(onDestinationSelected).toHaveBeenCalledTimes(2);
   });
+
+  it("supports double-click inline rename on sidebar Tab rows and Page headers while ignoring nested interactive controls", async () => {
+    renderSidebar();
+
+    const hostASection = await screen.findByTestId(`grid-v2-host-section-${HOST_A_ID}`);
+    await waitFor(() =>
+      expect(within(hostASection).getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
+    );
+
+    const countUpdateRequests = () =>
+      mockServer.requestLog.filter((r) => r.path.endsWith("/update")).length;
+
+    // 1. Double-clicking nested interactive controls never enters rename mode
+    fireEvent.doubleClick(within(hostASection).getByTestId("grid-v2-page-fold-pg_3mx8k4qp9w2d"));
+    expect(within(hostASection).queryByTestId("grid-v2-rename-page-input-pg_3mx8k4qp9w2d")).toBeNull();
+
+    fireEvent.doubleClick(within(hostASection).getByTestId("grid-v2-page-add-top-left-pg_3mx8k4qp9w2d"));
+    expect(within(hostASection).queryByTestId("grid-v2-rename-page-input-pg_3mx8k4qp9w2d")).toBeNull();
+
+    fireEvent.doubleClick(within(hostASection).getByTestId("grid-v2-page-actions-btn-pg_3mx8k4qp9w2d"));
+    expect(within(hostASection).queryByTestId("grid-v2-rename-page-input-pg_3mx8k4qp9w2d")).toBeNull();
+    // Dismiss menu if opened by clicks
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    fireEvent.doubleClick(within(hostASection).getByTestId("grid-v2-pr-chip-tab_4vn8p2w6ry9z"));
+    expect(within(hostASection).queryByTestId("grid-v2-rename-input-tab_4vn8p2w6ry9z")).toBeNull();
+
+    fireEvent.doubleClick(within(hostASection).getByTestId("grid-v2-row-actions-btn-tab_7kf3m9x2qp4d"));
+    expect(within(hostASection).queryByTestId("grid-v2-rename-input-tab_7kf3m9x2qp4d")).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // 2. Double-click Tab row -> focuses, selects text, disables drag, commits on Enter
+    fireEvent.doubleClick(within(hostASection).getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d"));
+    const tabInput = within(hostASection).getByTestId(
+      "grid-v2-rename-input-tab_7kf3m9x2qp4d",
+    ) as HTMLInputElement;
+    expect(tabInput).toHaveFocus();
+    expect(tabInput.value).toBe("Operator");
+    expect(tabInput.selectionStart).toBe(0);
+    expect(tabInput.selectionEnd).toBe("Operator".length);
+    expect(within(hostASection).getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d")).toHaveAttribute(
+      "draggable",
+      "false",
+    );
+
+    fireEvent.change(tabInput, { target: { value: "Primary Op" } });
+    fireEvent.keyDown(tabInput, { key: "Enter" });
+    await waitFor(() =>
+      expect(within(hostASection).getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d")).toHaveTextContent(
+        "Primary Op",
+      ),
+    );
+    expect(within(hostASection).getByTestId("grid-v2-tab-row-tab_7kf3m9x2qp4d")).toHaveAttribute(
+      "draggable",
+      "true",
+    );
+
+    // 3. Escape and whitespace-only cancel without mutating
+    const updatesBeforeCancel = countUpdateRequests();
+    fireEvent.doubleClick(within(hostASection).getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d"));
+    const cancelInput = within(hostASection).getByTestId("grid-v2-rename-input-tab_7kf3m9x2qp4d");
+    fireEvent.change(cancelInput, { target: { value: "Should Not Save" } });
+    fireEvent.keyDown(cancelInput, { key: "Escape" });
+    expect(within(hostASection).queryByTestId("grid-v2-rename-input-tab_7kf3m9x2qp4d")).toBeNull();
+    expect(within(hostASection).getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d")).toHaveTextContent(
+      "Primary Op",
+    );
+
+    fireEvent.doubleClick(within(hostASection).getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d"));
+    const emptyInput = within(hostASection).getByTestId("grid-v2-rename-input-tab_7kf3m9x2qp4d");
+    fireEvent.change(emptyInput, { target: { value: "   " } });
+    fireEvent.blur(emptyInput);
+    expect(countUpdateRequests()).toBe(updatesBeforeCancel);
+    expect(within(hostASection).getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d")).toHaveTextContent(
+      "Primary Op",
+    );
+
+    // 4. Blur commits when changed (tested on solo Page row)
+    fireEvent.doubleClick(within(hostASection).getByTestId("grid-v2-select-page-pg_6rv2t8yn4h5c"));
+    const soloInput = within(hostASection).getByTestId(
+      "grid-v2-rename-input-tab_9fx2r6m3vw7b",
+    ) as HTMLInputElement;
+    expect(soloInput).toHaveFocus();
+    expect(within(hostASection).getByTestId("grid-v2-page-row-pg_6rv2t8yn4h5c")).toHaveAttribute(
+      "draggable",
+      "false",
+    );
+    fireEvent.change(soloInput, { target: { value: "Sandbox" } });
+    fireEvent.blur(soloInput);
+    await waitFor(() =>
+      expect(within(hostASection).getByTestId("grid-v2-select-page-pg_6rv2t8yn4h5c")).toHaveTextContent(
+        "Sandbox",
+      ),
+    );
+
+    // 5. Double-click multi-Tab Page header -> focuses, selects text, Enter commits, Escape cancels
+    fireEvent.doubleClick(within(hostASection).getByTestId("grid-v2-select-page-pg_3mx8k4qp9w2d"));
+    const pageInput = within(hostASection).getByTestId(
+      "grid-v2-rename-page-input-pg_3mx8k4qp9w2d",
+    ) as HTMLInputElement;
+    expect(pageInput).toHaveFocus();
+    expect(pageInput.value).toBe("Release");
+    expect(pageInput.selectionStart).toBe(0);
+    expect(pageInput.selectionEnd).toBe("Release".length);
+
+    fireEvent.change(pageInput, { target: { value: "Shipments" } });
+    fireEvent.keyDown(pageInput, { key: "Enter" });
+    await waitFor(() =>
+      expect(within(hostASection).getByTestId("grid-v2-select-page-pg_3mx8k4qp9w2d")).toHaveTextContent(
+        "Shipments",
+      ),
+    );
+
+    const updatesBeforePageEsc = countUpdateRequests();
+    fireEvent.doubleClick(within(hostASection).getByTestId("grid-v2-select-page-pg_3mx8k4qp9w2d"));
+    const pageEscInput = within(hostASection).getByTestId("grid-v2-rename-page-input-pg_3mx8k4qp9w2d");
+    fireEvent.change(pageEscInput, { target: { value: "Discarded Page" } });
+    fireEvent.keyDown(pageEscInput, { key: "Escape" });
+    expect(countUpdateRequests()).toBe(updatesBeforePageEsc);
+    expect(within(hostASection).getByTestId("grid-v2-select-page-pg_3mx8k4qp9w2d")).toHaveTextContent(
+      "Shipments",
+    );
+  });
+
+  it("ignores double-click rename when sidebar is rendered read-only outside GridV2WorkspaceProvider", () => {
+    const standaloneData = JSON.parse(
+      JSON.stringify(workspaceFixture.with_origin),
+    ) as ReconciledWorkspaceV2;
+    render(<GridV2Sidebar workspaceData={standaloneData} onSelectPage={vi.fn()} />);
+
+    fireEvent.doubleClick(screen.getByTestId("grid-v2-select-tab-tab_7kf3m9x2qp4d"));
+    expect(screen.queryByTestId("grid-v2-rename-input-tab_7kf3m9x2qp4d")).toBeNull();
+
+    fireEvent.doubleClick(screen.getByTestId("grid-v2-select-page-pg_3mx8k4qp9w2d"));
+    expect(screen.queryByTestId("grid-v2-rename-page-input-pg_3mx8k4qp9w2d")).toBeNull();
+  });
 });

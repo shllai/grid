@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   FloatingPortal,
   autoUpdate,
@@ -35,6 +35,7 @@ import { FolderGlyph } from "@/components/tty-header-telemetry";
 import { useOccludes } from "@/hooks/use-occludes";
 import { pinDragImage } from "@/lib/drag-image";
 import {
+  hasCustomTabTitle,
   resolvePageDisplayTitle,
   resolveTabDisplayTitle,
 } from "@/lib/grid-v2-display-name";
@@ -199,6 +200,52 @@ export function GridV2TabToolbar({
   const tabDisplayTitle = resolveTabDisplayTitle(tab, reconciled ?? reconciledTabs?.[tab.id]);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState(tabDisplayTitle);
+  const [inlineRenaming, setInlineRenaming] = useState(false);
+  const [inlineDraft, setInlineDraft] = useState(tabDisplayTitle);
+  const inlineInputRef = useRef<HTMLInputElement>(null);
+  const inlineEditDoneRef = useRef(false);
+
+  useEffect(() => {
+    setInlineRenaming(false);
+  }, [tab.id, isSolo]);
+
+  useEffect(() => {
+    if (!inlineRenaming) {
+      setInlineDraft(tabDisplayTitle);
+    }
+  }, [inlineRenaming, tabDisplayTitle]);
+
+  useEffect(() => {
+    if (!inlineRenaming) return;
+    inlineEditDoneRef.current = false;
+    inlineInputRef.current?.focus();
+    inlineInputRef.current?.select();
+  }, [inlineRenaming]);
+
+  const commitInlineRename = useCallback(
+    (source: "enter" | "blur") => {
+      if (inlineEditDoneRef.current) return;
+      inlineEditDoneRef.current = true;
+      const trimmed = inlineDraft.trim();
+      setInlineRenaming(false);
+      if (
+        !trimmed ||
+        (source === "blur" && trimmed === tabDisplayTitle) ||
+        (hasCustomTabTitle(tab) && trimmed === tabDisplayTitle)
+      ) {
+        setInlineDraft(tabDisplayTitle);
+        return;
+      }
+      onRenameTab(tab.id, trimmed);
+    },
+    [inlineDraft, onRenameTab, tab, tabDisplayTitle],
+  );
+
+  const cancelInlineRename = useCallback(() => {
+    inlineEditDoneRef.current = true;
+    setInlineDraft(tabDisplayTitle);
+    setInlineRenaming(false);
+  }, [tabDisplayTitle]);
 
   useEffect(() => {
     if (!overflowOpen) setMoveMenuExpanded(false);
@@ -337,8 +384,12 @@ export function GridV2TabToolbar({
             <div
               data-testid={`grid-v2-solo-drag-${tab.id}`}
               data-drag-source="solo-grip"
-              draggable
+              draggable={!inlineRenaming}
               onDragStart={(e) => {
+                if (inlineRenaming) {
+                  e.preventDefault();
+                  return;
+                }
                 pinDragImage(e);
                 writeGridV2TabDragData(
                   e.dataTransfer,
@@ -354,23 +405,68 @@ export function GridV2TabToolbar({
                 clearActiveGridTabDrag();
                 onDragEndTab?.();
               }}
-              title={`Drag ${tabDisplayTitle} to another Page`}
-              className={`inline-flex items-center gap-1.5 min-w-0 max-w-[260px] rounded px-1.5 cursor-grab active:cursor-grabbing hover:bg-bg-hover ${controlClass({
+              title={inlineRenaming ? undefined : `Drag ${tabDisplayTitle} to another Page`}
+              className={`inline-flex items-center gap-1.5 min-w-0 max-w-[260px] rounded px-1.5 ${
+                inlineRenaming
+                  ? ""
+                  : "cursor-grab active:cursor-grabbing hover:bg-bg-hover"
+              } ${controlClass({
                 variant: "icon",
                 box: "height",
                 glint: false,
               })}`}
             >
-              <GripDotsGlyph />
+              <span
+                data-testid={`grid-v2-solo-grip-${tab.id}`}
+                data-solo-grip="true"
+                className="inline-flex items-center shrink-0"
+              >
+                <GripDotsGlyph />
+              </span>
               <span aria-hidden="true" className="text-text-muted shrink-0">
                 {kindMeta.glyph}
               </span>
-              <span
-                data-testid={`grid-v2-toolbar-title-${tab.id}`}
-                className="font-medium truncate text-text-primary"
-              >
-                {tabDisplayTitle}
-              </span>
+              {inlineRenaming ? (
+                <input
+                  ref={inlineInputRef}
+                  type="text"
+                  aria-label={`Rename ${tabDisplayTitle}`}
+                  data-testid={`grid-v2-toolbar-rename-input-${tab.id}`}
+                  value={inlineDraft}
+                  maxLength={60}
+                  onChange={(e) => setInlineDraft(e.target.value)}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitInlineRename("enter");
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      cancelInlineRename();
+                    }
+                  }}
+                  onBlur={() => commitInlineRename("blur")}
+                  className="min-w-[80px] w-36 max-w-[200px] rounded border border-accent bg-bg-inset px-1.5 py-0.5 text-xs font-mono font-medium text-text-primary outline-none"
+                />
+              ) : (
+                <span
+                  data-testid={`grid-v2-toolbar-title-${tab.id}`}
+                  onDoubleClick={(e) => {
+                    if (readOnly) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    inlineEditDoneRef.current = false;
+                    setInlineDraft(tabDisplayTitle);
+                    setInlineRenaming(true);
+                  }}
+                  className="font-medium truncate text-text-primary"
+                >
+                  {tabDisplayTitle}
+                </span>
+              )}
             </div>
           ) : (
             <>
