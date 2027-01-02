@@ -6,18 +6,19 @@ import { READY_TIMEOUT } from "./_ready";
 
 /**
  * Grid Pages v2 behavioral contract for creating a Page at a folder from `/`:
- * typing a `~/path` into the unified `+ Workspace` launcher (`WorkspaceLauncherOverlay`)
- * spawns a solo Page whose initial terminal Tab records `terminal.spawn.cwd`
- * and navigates directly to `/workspace/$host_id/$tab_id`, while clicking `+`
- * on the host row creates a blank-cwd Page in place.
+ * launching a cloned `hop` repo via `+ New Page` inside the ephemeral
+ * `<host> · Host` client tab spawns a solo Page whose initial terminal Tab
+ * records `terminal.spawn.cwd`, while clicking `+` on the host row creates a
+ * default-cwd Page in place.
  *
  * Shared setup: creates a disposable folder under `~/.cache/rk-e2e-qm52/` in
- * `beforeAll`, cleans Grid pages before each test, and removes the folder in `afterAll`.
+ * `beforeAll`, stubs `GET /api/hop/repos*` for the folder-launch test so CI
+ * runners without `hop` installed run deterministically, cleans Grid pages
+ * before each test, and removes the folder in `afterAll`.
  */
 
 const FOLDER_BASENAME = `qm52-grid-${process.pid}`;
 const FOLDER_ABS = join(homedir(), ".cache", "rk-e2e-qm52", FOLDER_BASENAME);
-const FOLDER_TILDE = `~/.cache/rk-e2e-qm52/${FOLDER_BASENAME}`;
 
 async function cleanGridPages(request: APIRequestContext): Promise<void> {
   const wsRes = await request.get("/api/grid/workspace");
@@ -53,47 +54,67 @@ test.describe("Create Grid Page at a folder", () => {
   });
 
   /**
-   * Proves: creating a Page at a folder via the unified `+ Workspace` launcher
-   * on `/` spawns the Page's initial terminal Tab with `terminal.spawn.cwd` set
-   * to the chosen folder and navigates to `/workspace/$host_id/$tab_id`.
+   * Proves: launching a cloned repo via `+ New Page` inside `<host> · Host` on
+   * `/` spawns a real solo Page against the live backend whose initial
+   * terminal Tab persists `terminal.spawn.cwd === FOLDER_ABS`.
    *
    * Steps:
-   * 1. Navigate to `/` at 1024×768, wait for `grid-v2-shell`, and open the
-   *    launcher via `Workspaces & repos`.
-   * 2. Fill `Filter workspaces and hop repos` with `FOLDER_TILDE` and submit
-   *    the smart path-launch action.
-   * 3. Assert navigation to `/workspace/host_.../tab_...` and verify
-   *    `GET /api/grid/workspace` records `terminal.spawn.cwd === FOLDER_TILDE`.
+   * 1. Stub `GET /api/hop/repos*` to return a cloned repo pointing at
+   *    `FOLDER_ABS` and navigate to `/` at 1024×768.
+   * 2. Open `<host> · Host` via `grid-v2-nav-host-overview` and click
+   *    `+ New Page` on that repo (`host-hop-launch-${FOLDER_BASENAME}`).
+   * 3. Poll `GET /api/grid/workspace` and verify a terminal Tab was persisted
+   *    with `terminal.spawn.cwd === FOLDER_ABS`.
    */
   test("creates a Grid Page rooted at the chosen folder", async ({ page, request }) => {
     test.setTimeout(45_000);
     await page.setViewportSize({ width: 1024, height: 768 });
+    await page.route("**/api/hop/repos*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          status: "ready",
+          configPath: "/tmp/hop.yaml",
+          repos: [
+            {
+              name: FOLDER_BASENAME,
+              group: "e2e",
+              path: FOLDER_ABS,
+              url: "",
+              cloned: true,
+            },
+          ],
+        }),
+      }),
+    );
+
     await page.goto("/");
     await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: READY_TIMEOUT });
+    await page.getByTestId("grid-v2-nav-host-overview").click();
+    const launchBtn = page.getByTestId(`host-hop-launch-${FOLDER_BASENAME}`);
+    await expect(launchBtn).toBeVisible({ timeout: READY_TIMEOUT });
+    await launchBtn.click();
 
-    await page.getByRole("button", { name: "Workspaces & repos" }).click();
-    const filterInput = page.getByRole("textbox", {
-      name: "Filter workspaces and hop repos",
-    });
-    await expect(filterInput).toBeVisible({ timeout: READY_TIMEOUT });
-    await filterInput.fill(FOLDER_TILDE);
-    await filterInput.press("Enter");
-
-    await expect(page).toHaveURL(/\/workspace\/host_[0-9a-z]{12}\/tab_[0-9a-z]{12}$/, {
-      timeout: READY_TIMEOUT,
-    });
-
-    const wsRes = await request.get("/api/grid/workspace");
-    const wsBody = (await wsRes.json()) as {
-      workspace: {
-        pages: Record<string, { id: string; title: string }>;
-        tabs: Record<string, { page_id: string; terminal?: { spawn?: { cwd?: string } } }>;
-      };
-    };
-    const tab = Object.values(wsBody.workspace.tabs).find(
-      (t) => t.terminal?.spawn?.cwd === FOLDER_TILDE,
-    );
-    expect(tab).toBeTruthy();
+    await expect
+      .poll(
+        async () => {
+          const wsRes = await request.get("/api/grid/workspace");
+          const wsBody = (await wsRes.json()) as {
+            workspace?: {
+              tabs?: Record<
+                string,
+                { page_id: string; terminal?: { spawn?: { cwd?: string } } }
+              >;
+            };
+          };
+          return Object.values(wsBody.workspace?.tabs ?? {}).some(
+            (t) => t.terminal?.spawn?.cwd === FOLDER_ABS,
+          );
+        },
+        { timeout: READY_TIMEOUT },
+      )
+      .toBe(true);
   });
 
   /**

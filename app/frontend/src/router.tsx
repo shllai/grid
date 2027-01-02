@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 import { lazy } from "react";
 import { RootWrapper, AppLayout } from "@/app";
+import { GridV2ShellEntry } from "@/components/grid/v2/grid-v2-entry";
 import { NotFoundPage } from "@/components/not-found-page";
 import { isCanonicalTabPath, isValidTabId } from "@/types/grid-v2";
 
@@ -14,11 +15,9 @@ const PlanPage = lazy(() =>
   import("@/components/plan/plan-page").then((m) => ({ default: m.PlanPage })),
 );
 
-const GridWorkspacePage = lazy(() =>
-  import("@/components/grid/v2/grid-v2-entry").then((m) => ({
-    default: m.GridV2ShellEntry,
-  })),
-);
+// Eagerly imported because `/` is the unified home view — avoids a Suspense
+// blank frame (and missing footer / sidebar handler) on cold boot.
+const GridWorkspacePage = GridV2ShellEntry;
 
 // The control gallery is a DEV-harness route, never a product page: the lazy
 // import and the route below exist only under import.meta.env.DEV, so the prod
