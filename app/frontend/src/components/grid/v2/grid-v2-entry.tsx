@@ -8,7 +8,7 @@
  * and `GridV2Footer`.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import type { PaletteAction } from "@/components/command-palette";
 import type { GridTerminalExportHandle } from "@/components/grid-terminal/grid-terminal";
@@ -24,6 +24,7 @@ import {
   ClientTabsProvider,
   useClientTabs,
   useOptionalClientTabs,
+  useRegisterClientTabStageHost,
 } from "@/contexts/client-tabs-context";
 import {
   GridV2WorkspaceProvider,
@@ -33,6 +34,8 @@ import {
 } from "@/contexts/grid-v2-workspace-context";
 import { useRegisterOptionalPaletteActions } from "@/contexts/palette-actions-context";
 import { usePlanQueue } from "@/contexts/plan-context";
+import { SettingsDialogContext } from "@/contexts/settings-dialog-context";
+import { parseSettingsAddress } from "@/lib/settings-address";
 import { useOptionalRegisterTopBarSlot } from "@/contexts/top-bar-slot-context";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
@@ -73,7 +76,6 @@ import { isModalOpen } from "@/lib/overlay-presence";
 import { buildPlanActiveControlsActions } from "@/lib/palette/plan";
 import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
 import {
-  allTabIds,
   type NewTabSpec,
   type PlanTabViewport,
   type SplitDir,
@@ -141,18 +143,12 @@ function buildPlanTabSpec(projectRef: string, title?: string): NewTabSpec {
   };
 }
 
-function defaultSpecForKind(kind: Exclude<TabKind, "plan">): NewTabSpec {
+function defaultSpecForKind(kind: Exclude<TabKind, "plan" | "settings">): NewTabSpec {
   switch (kind) {
     case "terminal":
       return { kind: "terminal" };
     case "webview":
       return { kind: "webview", title: "Preview", webview: { url: "" } };
-    case "settings":
-      return {
-        kind: "settings",
-        title: "Settings",
-        settings: { section: "general" },
-      };
   }
 }
 
@@ -221,6 +217,8 @@ function GridV2InnerShell({
     resolveAndFocusTabUrl,
   } = ctx;
 
+  useRegisterClientTabStageHost();
+  const settingsDialogCtx = useContext(SettingsDialogContext);
   const isMobile = useIsMobile();
   const toast = useOptionalToast();
   const planQueue = usePlanQueue();
@@ -284,6 +282,10 @@ function GridV2InnerShell({
   );
 
   const { openClientTab, closeClientTabsWhere } = clientTabs;
+  const activeClientTabIdRef = useRef<string | null>(clientTabs.activeClientTabId);
+  activeClientTabIdRef.current = clientTabs.activeClientTabId;
+  const settingsOpenRef = useRef<boolean>(Boolean(settingsDialogCtx?.isOpen));
+  settingsOpenRef.current = Boolean(settingsDialogCtx?.isOpen);
 
   // Auto-open ephemeral Welcome client tab on zero-host mount (ref-guarded so
   // explicitly closing Welcome never forces a reopen loop, and auto-closing
@@ -293,7 +295,11 @@ function GridV2InnerShell({
     if (hosts.length === 0) {
       if (!autoOpenedZeroHostsRef.current) {
         autoOpenedZeroHostsRef.current = true;
-        openClientTab({ kind: "welcome", meta: { autoBundled: true } });
+        openClientTab({
+          kind: "welcome",
+          focus: !activeClientTabIdRef.current && !settingsOpenRef.current,
+          meta: { autoBundled: true },
+        });
       }
     } else {
       autoOpenedZeroHostsRef.current = false;
@@ -311,15 +317,25 @@ function GridV2InnerShell({
       closeClientTabsWhere((t) => t.meta?.autoBundled === true);
       return;
     }
+    const shouldFocusAuto =
+      !settingsOpenRef.current &&
+      (!activeClientTabIdRef.current ||
+        activeClientTabIdRef.current === "client:welcome" ||
+        activeClientTabIdRef.current.startsWith("client:host-recovery"));
     const isZeroHostOffline =
       hostConn.status === "offline" && !hostConn.hostId && !hostConn.origin;
     const opened = isZeroHostOffline
-      ? openClientTab({ kind: "welcome", meta: { autoBundled: true } })
+      ? openClientTab({
+          kind: "welcome",
+          focus: shouldFocusAuto,
+          meta: { autoBundled: true },
+        })
       : openClientTab({
           kind: "host-recovery",
           hostKey: hostConn.hostId ?? hostConn.origin ?? "bundled",
           hostId: hostConn.durableHostId ?? hostConn.hostId,
           hostName: hostConn.name ?? hostConn.hostId ?? "Host",
+          focus: shouldFocusAuto,
           meta: { autoBundled: true },
         });
     closeClientTabsWhere((t) => t.meta?.autoBundled === true && t.id !== opened.id);
@@ -387,7 +403,11 @@ function GridV2InnerShell({
     if (isConnectedZeroPages) {
       if (autoOpenedZeroPagesHostRef.current !== hostKey) {
         autoOpenedZeroPagesHostRef.current = hostKey;
-        openClientTab({ kind: "welcome", meta: { autoZeroPages: true } });
+        openClientTab({
+          kind: "welcome",
+          focus: !activeClientTabIdRef.current && !settingsOpenRef.current,
+          meta: { autoZeroPages: true },
+        });
       }
       return;
     }
@@ -620,11 +640,17 @@ function GridV2InnerShell({
     clientTabs.openClientTab({ kind: "welcome", meta: { autoBundled: false } });
   }, [clientTabs]);
 
-  const handleOpenClientSettingsTab = useCallback(
+  const handleOpenSettingsTab = useCallback(
     (section: string = "general") => {
+      // Settings is always a single ephemeral client-local tab (Constitution IV)
+      // — never persisted to `state.db` via `POST /api/grid/tabs`.
+      if (settingsDialogCtx) {
+        settingsDialogCtx.openSettings(parseSettingsAddress(section));
+        return;
+      }
       clientTabs.openClientTab({ kind: "settings", settingsSection: section });
     },
-    [clientTabs],
+    [clientTabs, settingsDialogCtx],
   );
 
   const handleOpenClientHostOverviewTab = useCallback(
@@ -642,42 +668,12 @@ function GridV2InnerShell({
     [activeHostEntry?.hostId, activeHostEntry?.hostKey, activeHostEntry?.name, clientTabs],
   );
 
-  const handleOpenSettingsTab = useCallback(
-    (section: string = "general") => {
-      // With 0 hosts or an offline/unavailable host, always open the ephemeral
-      // client-local Settings tab with zero backend writes.
-      if (hosts.length === 0 || !workspace || activeHostEntry?.available === false) {
-        clientTabs.openClientTab({ kind: "settings", settingsSection: section });
-        return;
-      }
-      if (selectedPage) {
-        const existingId = allTabIds(selectedPage.layout).find(
-          (tid) => workspace.tabs[tid]?.kind === "settings",
-        );
-        if (existingId) {
-          if (!clientTabs.splitBeside) clientTabs.focusClientTab(null);
-          void ctx.selectTab(existingId);
-          return;
-        }
-        if (!clientTabs.splitBeside) clientTabs.focusClientTab(null);
-        void ctx.createFocusedTab(
-          selectedPage.id,
-          { kind: "settings", title: "Settings", settings: { section } },
-          { focus: true },
-        );
-        return;
-      }
-      if (!clientTabs.splitBeside) clientTabs.focusClientTab(null);
-      void ctx.createSoloPage(
-        { kind: "settings", title: "Settings", settings: { section } },
-        { select: true },
-      );
-    },
-    [activeHostEntry?.available, clientTabs, ctx, hosts.length, selectedPage, workspace],
-  );
-
   const handleCreateTabInFocusedOrTopLeft = useCallback(
     (kind: TabKind = "terminal") => {
+      if (kind === "settings") {
+        handleOpenSettingsTab("general");
+        return;
+      }
       if (kind === "plan") {
         setPlanPickerTarget({ open: true, anchorTabId: null });
         return;
@@ -692,11 +688,15 @@ function GridV2InnerShell({
         void ctx.createSoloPage(spec, { select: true });
       }
     },
-    [clientTabs, ctx, selectedPage],
+    [clientTabs, ctx, handleOpenSettingsTab, selectedPage],
   );
 
   const handleCreateTabInPane = useCallback(
     (anchorTabId: string, kind: TabKind) => {
+      if (kind === "settings") {
+        handleOpenSettingsTab("general");
+        return;
+      }
       if (kind === "plan") {
         setPlanPickerTarget({ open: true, anchorTabId });
         return;
@@ -708,7 +708,7 @@ function GridV2InnerShell({
         handleCreateTabInFocusedOrTopLeft(kind);
       }
     },
-    [ctx, handleCreateTabInFocusedOrTopLeft, workspace?.tabs],
+    [ctx, handleCreateTabInFocusedOrTopLeft, handleOpenSettingsTab, workspace?.tabs],
   );
 
   const handleExportTab = useCallback(
@@ -1106,7 +1106,7 @@ function GridV2InnerShell({
         label: "Open Settings Tab",
         description: "Open ephemeral client-local Settings tab",
         shortcut: chordHintFor("settings-open", bindings, keybindingHost.platform),
-        onSelect: () => handleOpenClientSettingsTab("general"),
+        onSelect: () => handleOpenSettingsTab("general"),
       },
       {
         id: "client-tab-open-host-overview",
@@ -1412,7 +1412,7 @@ function GridV2InnerShell({
     handleCreateTabInFocusedOrTopLeft,
     handleExportTab,
     handleOpenClientHostOverviewTab,
-    handleOpenClientSettingsTab,
+    handleOpenSettingsTab,
     handleOpenWelcomeTab,
     hasVisibleHostPage,
     keybindingHost.platform,
@@ -1598,6 +1598,7 @@ function GridV2InnerShell({
                   onRenameTab={handleRenameTab}
                   onMoveTab={handleMoveTab}
                   onCreateTabInPane={handleCreateTabInPane}
+                  onOpenSettings={() => handleOpenSettingsTab("general")}
                   onCommitSplitWeights={handleCommitSplitWeights}
                   onRespawnTab={handleRespawnTab}
                   onUpdateWebviewUrl={handleUpdateWebviewUrl}
@@ -1654,7 +1655,7 @@ function GridV2InnerShell({
                     <button
                       type="button"
                       data-testid="grid-v2-zero-hosts-open-settings"
-                      onClick={() => handleOpenClientSettingsTab("general")}
+                      onClick={() => handleOpenSettingsTab("general")}
                       className="rounded border border-border px-3 py-1 text-xs text-text-primary hover:bg-bg-hover"
                     >
                       Open Settings
@@ -1934,15 +1935,19 @@ export const DEFAULT_HARNESS_HOSTS: HostConnection[] = [
  * Chromium independently of the live v1 server.
  */
 export function GridV2HarnessPage() {
-  const hostsMode =
+  const [hostsMode] = useState<string | null>(() =>
     typeof window !== "undefined"
       ? new URLSearchParams(window.location.search).get("hosts")
-      : null;
-  const harnessHosts =
-    hostsMode === "0"
-      ? []
-      : hostsMode === "offline"
-        ? [DEFAULT_HARNESS_HOSTS[2]]
-        : DEFAULT_HARNESS_HOSTS;
+      : null,
+  );
+  const harnessHosts = useMemo(
+    () =>
+      hostsMode === "0"
+        ? []
+        : hostsMode === "offline"
+          ? [DEFAULT_HARNESS_HOSTS[2]]
+          : DEFAULT_HARNESS_HOSTS,
+    [hostsMode],
+  );
   return <GridV2ShellEntry hosts={harnessHosts} />;
 }

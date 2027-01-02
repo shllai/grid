@@ -3,7 +3,7 @@ import type { OpLookupRespV2 } from "@/types/grid-v2";
 import { lookupGridV2Op, newGridV2OpId } from "@/api/grid-v2-client";
 import { narrowTailscaleSignal, type TailscaleSignal } from "@/lib/tailscale-signal";
 import {
-  getActiveHostConnection,
+  getEffectiveHostConnection,
   hostFetch,
   resolveHostHttpUrl,
   type HostConnection,
@@ -26,7 +26,7 @@ export async function deduplicatedFetch(
   init?: RequestInit,
   connOverride?: HostConnection,
 ): Promise<Response> {
-  const conn = connOverride ?? getActiveHostConnection();
+  const conn = connOverride ?? getEffectiveHostConnection();
   const method = init?.method?.toUpperCase() ?? "GET";
   if (method !== "GET") return hostFetch(url, init, conn);
 

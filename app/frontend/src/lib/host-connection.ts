@@ -273,6 +273,7 @@ function defaultViewerConnection(): HostConnection {
 }
 
 let activeConnection: HostConnection = defaultViewerConnection();
+let scopedHostConnection: HostConnection | null = null;
 const listeners = new Set<() => void>();
 
 function emitConnectionChange(): void {
@@ -285,12 +286,39 @@ export function getActiveHostConnection(): HostConnection {
   return activeConnection;
 }
 
+/**
+ * Returns the synchronously scoped host connection override (when inside
+ * `runWithHostConnection`) or the active host connection.
+ */
+export function getEffectiveHostConnection(): HostConnection {
+  return scopedHostConnection ?? activeConnection;
+}
+
+/**
+ * Synchronously scopes `hostFetch` and `deduplicatedFetch` calls initiated
+ * within `fn` to `conn` without mutating the global active host connection.
+ */
+export function runWithHostConnection<T>(
+  conn: HostConnection | null | undefined,
+  fn: () => T,
+): T {
+  if (!conn) return fn();
+  const prev = scopedHostConnection;
+  scopedHostConnection = conn;
+  try {
+    return fn();
+  } finally {
+    scopedHostConnection = prev;
+  }
+}
+
 export function setActiveHostConnection(next: HostConnection): void {
   activeConnection = next;
   emitConnectionChange();
 }
 
 export function resetActiveHostConnectionForTest(): void {
+  scopedHostConnection = null;
   activeConnection = defaultViewerConnection();
   emitConnectionChange();
 }
@@ -580,7 +608,7 @@ export function reportHostHttp401(
 export async function hostFetch(
   pathOrUrl: string,
   init?: RequestInit,
-  conn: HostConnection = activeConnection,
+  conn: HostConnection = getEffectiveHostConnection(),
 ): Promise<Response> {
   if (conn.mode === "bundled") {
     if (

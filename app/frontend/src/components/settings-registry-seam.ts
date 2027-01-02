@@ -7,7 +7,9 @@ import {
 import { commitTelemetryPreference, onTelemetryPreferenceCommit, TELEMETRY_ENABLED_KEY } from "@/lib/palette/telemetry";
 import { useOptionalInstanceAccent } from "@/contexts/instance-accent-context";
 import { useOptionalInstanceName } from "@/contexts/instance-name-context";
+import { useSettingsHostScope } from "@/contexts/settings-host-scope-context";
 import { useOptionalToast } from "@/components/toast";
+import { runWithHostConnection, type HostConnection } from "@/lib/host-connection";
 
 /**
  * The settings dialog's ONE registry seam (the drift-guard rule): the
@@ -42,7 +44,17 @@ export function useSettingsRegistry(options?: {
    *  it instead of posting directly; a cancel resolves without posting, so
    *  the toggle's read path never moved and it snaps back to on. */
   requestGuiOff?: () => Promise<boolean>;
+  /** Optional explicit host connection override (defaults to `useSettingsHostScope()`). */
+  hostConnection?: HostConnection | null;
+  /** Optional host online override (defaults to `useSettingsHostScope().hostOnline`). */
+  hostOnline?: boolean;
 }) {
+  const hostScope = useSettingsHostScope();
+  const targetConn = options?.hostConnection !== undefined ? options.hostConnection : hostScope.hostConnection;
+  const hostOnline = options?.hostOnline !== undefined ? options.hostOnline : hostScope.hostOnline;
+  const isNonDefaultHost = hostScope.isNonDefaultHost;
+  const hostScopeKey = hostScope.hostScopeKey;
+
   const accent = useOptionalInstanceAccent();
   const instanceNameCtx = useOptionalInstanceName();
   const instanceName = instanceNameCtx?.instanceName ?? null;
@@ -61,8 +73,13 @@ export function useSettingsRegistry(options?: {
   // fetched list instead of clobbering them.
   const committedRef = useRef(new Map<string, unknown>());
   useEffect(() => {
+    committedRef.current.clear();
+    if (!hostOnline) {
+      setEntries([]);
+      return;
+    }
     let alive = true;
-    getSettingsEntries()
+    runWithHostConnection(targetConn, () => getSettingsEntries())
       .then((list) => {
         if (!alive || !Array.isArray(list)) return;
         const committed = committedRef.current;
@@ -79,7 +96,7 @@ export function useSettingsRegistry(options?: {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [hostOnline, hostScopeKey, targetConn]);
 
   const updateEntryValue = useCallback((key: string, value: unknown) => {
     committedRef.current.set(key, value);
@@ -91,6 +108,9 @@ export function useSettingsRegistry(options?: {
   }), [updateEntryValue]);
 
   const entriesWithMirrors = useMemo(() => {
+    if (isNonDefaultHost) {
+      return entries;
+    }
     // The effective registry = the fetched list with live context values
     // overlaid. A key appears here ONLY when its context is the authoritative
     // read for that key — the overlay is derived, not a per-key write mirror.
@@ -99,7 +119,7 @@ export function useSettingsRegistry(options?: {
     // while its fetch pends — only an explicit setting is authoritative.
     if (accent?.isExplicit) mirrors.set("instance_color", accent.color);
     return entries.map((e) => (mirrors.has(e.key) ? { ...e, value: mirrors.get(e.key) } : e));
-  }, [entries, instanceName, accent?.isExplicit, accent?.color]);
+  }, [entries, instanceName, accent?.isExplicit, accent?.color, isNonDefaultHost]);
 
   const settingValue = useCallback(
     (key: string): unknown =>
@@ -109,15 +129,18 @@ export function useSettingsRegistry(options?: {
 
   const commitSetting = useCallback(
     async (key: string, value: string | number | boolean | null): Promise<void> => {
+      if (!hostOnline) {
+        throw new Error("Host is offline");
+      }
       switch (key) {
         case "instance_color": {
           // setColor returns void (optimistic, failure toasts) — resolve
           // immediately so the control never shows a stale error.
           const color = value === null || value === "" ? null : String(value);
-          if (accent) {
+          if (accent && !isNonDefaultHost) {
             accent.setColor(color);
           } else {
-            await postSettings({ instance_color: color });
+            await runWithHostConnection(targetConn, () => postSettings({ instance_color: color }));
           }
           // A clear flips isExplicit false and drops the overlay — write
           // through to the fetched list (the instance_name shape) so the
@@ -128,10 +151,10 @@ export function useSettingsRegistry(options?: {
         }
         case "instance_name": {
           const name = value === null || value === "" ? null : String(value);
-          if (setInstanceName) {
+          if (setInstanceName && !isNonDefaultHost) {
             setInstanceName(name);
           } else {
-            await postSettings({ instance_name: name });
+            await runWithHostConnection(targetConn, () => postSettings({ instance_name: name }));
           }
           // The context setter is fire-and-forget (failure toasts globally);
           // mirror the write into the list so table rows and the modified dot
@@ -141,7 +164,7 @@ export function useSettingsRegistry(options?: {
         }
         case "ssh_host": {
           const host = value === null || value === "" ? null : String(value);
-          await postSettings({ ssh_host: host });
+          await runWithHostConnection(targetConn, () => postSettings({ ssh_host: host }));
           updateEntryValue("ssh_host", host);
           return;
         }
@@ -155,13 +178,20 @@ export function useSettingsRegistry(options?: {
             const confirmed = await options.requestGuiOff();
             if (!confirmed) return;
           }
-          await postSettings({ "gui.enabled": value });
+          await runWithHostConnection(targetConn, () => postSettings({ "gui.enabled": value }));
           updateEntryValue("gui.enabled", value);
           return;
         }
         case TELEMETRY_ENABLED_KEY: {
           try {
-            await commitTelemetryPreference(value !== false);
+            if (isNonDefaultHost) {
+              await runWithHostConnection(targetConn, () =>
+                postSettings({ [TELEMETRY_ENABLED_KEY]: value !== false }),
+              );
+              updateEntryValue(TELEMETRY_ENABLED_KEY, value !== false);
+            } else {
+              await commitTelemetryPreference(value !== false);
+            }
           } catch (err: unknown) {
             addToast(err instanceof Error ? err.message : "Failed to change telemetry", "error");
             throw err;
@@ -183,7 +213,7 @@ export function useSettingsRegistry(options?: {
             return cur.map((e) => (e.key === key ? { ...e, value: optimistic } : e));
           });
           try {
-            await postSettings({ [key]: value });
+            await runWithHostConnection(targetConn, () => postSettings({ [key]: value }));
           } catch (err: unknown) {
             updateEntryValue(key, prev);
             addToast(err instanceof Error && err.message ? err.message : "Failed to save", "error");
@@ -192,7 +222,17 @@ export function useSettingsRegistry(options?: {
         }
       }
     },
-    [accent, setInstanceName, addToast, updateEntryValue, settingValue, options?.requestGuiOff],
+    [
+      accent,
+      setInstanceName,
+      addToast,
+      updateEntryValue,
+      settingValue,
+      options?.requestGuiOff,
+      hostOnline,
+      isNonDefaultHost,
+      targetConn,
+    ],
   );
 
   return { entries: entriesWithMirrors, settingValue, commitSetting, syncEntryValue: updateEntryValue };

@@ -71,6 +71,7 @@ export interface GridV2StageProps {
   onCloseTab: (tabId: string) => void;
   onToggleMaximize: (tabId: string) => void;
   onCreateTabInPane: (anchorTabId: string, kind: TabKind) => void;
+  onOpenSettings?: () => void;
   onRenameTab: (tabId: string, title: string) => void;
   onMoveTab: (tabId: string, target: TabMoveTarget) => void;
   onInvalidDrop?: (resolution: Extract<GridV2TabDragMoveResolution, { ok: false }>) => void;
@@ -269,6 +270,7 @@ export function GridV2Stage({
   onCloseTab,
   onToggleMaximize,
   onCreateTabInPane,
+  onOpenSettings,
   onRenameTab,
   onMoveTab,
   onInvalidDrop,
@@ -629,6 +631,7 @@ export function GridV2Stage({
             onSelectTab={handleSelectHostTabFromPane}
             onCloseTab={onCloseTab}
             onCreateTabInPane={onCreateTabInPane}
+            onOpenSettings={onOpenSettings}
             onRenameTab={onRenameTab}
             onFocusClientTab={(cid) => clientTabs?.focusClientTab(cid)}
             onCloseClientTab={(cid) => clientTabs?.closeClientTab(cid)}
@@ -642,21 +645,19 @@ export function GridV2Stage({
         )}
 
         {activeDockedClientTab ? (
-          <>
+          <div
+            data-testid="grid-v2-client-pane"
+            data-client-tab-id={activeDockedClientTab.id}
+            data-client-tab-kind={activeDockedClientTab.kind}
+            data-client-split-beside="false"
+            className="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden"
+          >
             <GridV2ClientTabToolbar
               tab={activeDockedClientTab}
               canSplitBeside={!isMobile}
               splitBeside={false}
               splitDir={clientTabs?.splitDir ?? "h"}
               onToggleSplitBeside={() => clientTabs?.setSplitBeside(true)}
-              onUpdateSettingsSection={
-                activeDockedClientTab.kind === "settings"
-                  ? (sec) =>
-                      clientTabs?.updateClientTab(activeDockedClientTab.id, {
-                        settingsSection: sec,
-                      })
-                  : undefined
-              }
               onClose={() => clientTabs?.closeClientTab(activeDockedClientTab.id)}
             />
             <div className="flex-1 min-h-0 min-w-0">
@@ -665,7 +666,7 @@ export function GridV2Stage({
                 onOpenPlanPicker={onOpenPlanPicker}
               />
             </div>
-          </>
+          </div>
         ) : (
           <>
             {activeTab && (

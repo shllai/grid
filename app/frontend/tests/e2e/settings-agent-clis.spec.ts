@@ -26,7 +26,7 @@ async function openAgentClisViaPalette(page: Page) {
   const palette = await openPalette(page);
   await palette.fill("Settings: Agent CLIs");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("grid-v2-client-pane")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("agent-clis-section")).toBeVisible();
 }

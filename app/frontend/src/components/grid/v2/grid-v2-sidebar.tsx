@@ -18,6 +18,7 @@
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -36,7 +37,7 @@ import {
   type GridV2HostEntry,
 } from "@/contexts/grid-v2-workspace-context";
 import { usePlanQueue } from "@/contexts/plan-context";
-import { useSettingsDialog } from "@/contexts/settings-dialog-context";
+import { SettingsDialogContext, useSettingsDialog } from "@/contexts/settings-dialog-context";
 import {
   hostKeyForConnection,
   toWsOrigin,
@@ -266,6 +267,7 @@ export function GridV2Sidebar({
   const planQueue = usePlanQueue();
   const toast = useOptionalToast();
   const { openSettings } = useSettingsDialog();
+  const hasSettingsDialogProvider = useContext(SettingsDialogContext) !== null;
 
   // Build fallback host entries when rendered outside GridV2WorkspaceProvider
   // (e.g. HostOverviewPage / PlanPage). In bundled desktop mode, surface ALL
@@ -1363,7 +1365,9 @@ export function GridV2Sidebar({
           onClick={() => {
             if (onOpenSettings) {
               onOpenSettings();
-            } else if (clientTabs && (!hosts.length || !hosts.some((h) => h.available))) {
+            } else if (hasSettingsDialogProvider) {
+              openSettings(SETTINGS_PLACES.general);
+            } else if (clientTabs) {
               clientTabs.openClientTab({ kind: "settings", settingsSection: "general" });
             } else {
               openSettings(SETTINGS_PLACES.general);

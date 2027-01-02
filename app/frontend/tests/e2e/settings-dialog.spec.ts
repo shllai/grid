@@ -5,51 +5,40 @@ import { SETTINGS_PATH } from "./_settings";
 import { serializeSettingsAddress, SETTINGS_PLACES, SETTINGS_SEARCH_KEY } from "../../src/lib/settings-address";
 
 /**
- * Settings dialog — the VS Code-style tabbed preference pane (General /
- * Appearance / Shortcuts, one `role="tablist"`: a left rail ≥480px, a
- * horizontal strip under the title below; riding a stage-filling absolute
- * overlay), mounted once at AppLayout so it opens on every route
- * (server routes, Host Overview `/`, and fallback Not Found routes), triggered
- * from the command palette and the top-bar gear, with a visible
- * scope strip and per-row storage marks inside Settings, and
- * host-scoped edits persisting through `/api/settings`. These tests prove the
- * intake-level behaviors:
- *   1. palette-open on a server route — General by default (name/SSH/
- *      notifications), Appearance carrying theme/accent/font,
- *   2. palette-open on Host Overview `/` and Not Found routes (verifying the
- *      AppLayout mount outside AppShell),
- *   3. top-bar gear open (the gear lives in the top-bar right cluster),
- *   4. a host-scoped edit (instance name) persists through the API.
- *   5. 375px: the horizontal tab strip fits, and the tall Shortcuts panel
- *      scrolls INSIDE the stage overlay.
- *   6. General shows the daemon autostart toggle backed by GET/POST
- *      `/api/daemon/autostart` (route stubbed, never touching the host's
- *      service manager), plus inline remediation when enabling fails.
+ * Ephemeral client-local Settings tab — the VS Code-style tabbed preference
+ * surface (General / Appearance / Agents / Hosts / Shortcuts / All settings,
+ * one `role="tablist"`: a left rail ≥480px, a horizontal strip below), mounted
+ * inline as a client-local shell tab (zero `role="dialog"`, zero focus traps,
+ * zero modal occlusion, zero `POST /api/grid/tabs`), reachable on every route
+ * (Workspace routes, Host Overview `/`, Plan routes, and fallback Not Found
+ * routes), triggered from the command palette, the top-bar gear, `⌘,`, sidebar
+ * `Settings`, and `?settings=` URL deep links, with a Host scope picker,
+ * visible scope strip, per-row storage marks, and host-scoped edits persisting
+ * through `/api/settings`. These tests prove:
+ *   1. palette-open on Host Overview `/` — General by default, Appearance
+ *      carrying viewer-only controls, Hosts carrying Host color, and layered
+ *      Escape closing only the theme popover (never closing the inline tab),
+ *   2. inline tab-mode layout (`data-settings-mode="tab"`, zero `role="dialog"`),
+ *      Host scope picker, roving-tabindex tablist, preference-row grid, and
+ *      Notifications row,
+ *   3. top-bar gear open & toggle close,
+ *   4. host-scoped edits (instance name, `auto_name`, `plan.max_workers`,
+ *      daemon autostart / autorestore) persisting through the API,
+ *   5. 375px mobile viewport: horizontal tab strip fits with zero overflow and
+ *      tall Shortcuts tabpanel scrolls internally,
+ *   6. `?settings=` URL deep links, browser Back close, and Not Found URL
+ *      preservation.
  *
  * Shared setup: SETTINGS_PATH (from ./_settings) derives from GRID_CONFIG_DIR
  * when set — under `just test-e2e` the harness points backend and specs at
  * a per-run temp config root, so the instance-name/auto_name writes through
  * the live API never touch the developer's real file. The `beforeAll`
  * snapshot / `afterAll` verbatim-restore (or delete-if-absent) pattern is
- * KEPT as the fallback for the interactive `just pw` lane, which runs
- * against a `just dev` rig with no GRID_CONFIG_DIR — there SETTINGS_PATH is
- * the REAL ~/.config/hexokit/config.yaml and the snapshot still protects
- * it; under the harness the same snapshot/restore is a harmless no-op on
- * the temp file. `beforeAll` also
- * creates an `e2e-settings-<timestamp>` tmux session on `grid-test-e2e` with
- * one named window (`win-a`); `afterAll` kills it. A unique
- * instance name is generated per run so reruns
- * don't collide. `openPaletteSettings` opens the palette through the shared
- * `openPalette` helper, which gates on the palette and retries — a chord
- * reaching a focused xterm is consumed, not merely delayed, so a single long
- * wait on the palette input could never recover. Control-level behavior
- * (input commit/cancel semantics, inline errors, theme selects, font stepper,
- * accent popover, roving-tabindex arrow nav) is exercised by unit tests
- * (`settings-dialog.test.tsx`, `settings-dialog-context.test.tsx`,
- * `instance-name-context.test.tsx`); these e2e tests focus on the mount-point,
- * trigger, layout, and persistence contracts that unit tests can't cover.
- * The current-host link test injects a shell bridge with a host list and
- * writable strip preferences. It uses the regular Chromium viewport.
+ * kept as the fallback for the interactive `just pw` lane. A unique instance
+ * name is generated per run so reruns don't collide. `openPaletteSettings`
+ * opens the palette through the shared `openPalette` helper. The current-host
+ * link test injects a shell bridge with a host list and writable strip
+ * preferences. It uses the regular Chromium viewport.
  */
 
 let settingsSnapshot: Buffer | undefined;
@@ -69,10 +58,15 @@ async function selectPaletteEntry(page: Page, label: string) {
   await page.getByRole("option", { name: label, exact: true }).click();
 }
 
-function expectDialogOpen(page: Page) {
-  return expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible({
+function settingsPane(page: Page) {
+  return page.getByTestId("grid-v2-client-pane");
+}
+
+async function expectSettingsOpen(page: Page) {
+  await expect(page.getByTestId("grid-v2-client-view-settings")).toBeVisible({
     timeout: 10_000,
   });
+  await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
 }
 
 // Read one stored setting from the registry-driven GET /api/settings (null
@@ -90,7 +84,7 @@ async function pollInstanceName(page: Page): Promise<string | null> {
   return typeof value === "string" ? value : null;
 }
 
-test.describe("Settings dialog", () => {
+test.describe("Client-local Settings tab", () => {
   test.beforeAll(() => {
     // Snapshot the settings file at SETTINGS_PATH before the suite mutates it
     // via POST /api/settings (instance_name key); restored verbatim after.
@@ -124,125 +118,98 @@ test.describe("Settings dialog", () => {
   });
 
   /**
-   * Proves: the "Settings: Open" palette action opens the single
-   * AppLayout-mounted dialog on a server route ON THE GENERAL TAB (the
-   * default), the General tab shows its topic-grouped controls (Behaviour,
-   * Notifications) without Identity, clicking the Appearance tab reveals
-   * viewer-only controls (the inline theme picker — a trigger naming the
-   * active theme that opens a search-field popover listing themes with both
-   * preferred slots checked — status badge style, and terminal font) with zero
-   * host-scoped settings, Host color lives on the Hosts tab, and Escape is
-   * layered: with the theme popover open it closes only the popover; a second
-   * Escape closes the dialog (keyboard-first contract).
+   * Proves: the "Settings: Open" palette action opens the single ephemeral
+   * client-local Settings tab on General by default (with zero modal dialog),
+   * General shows Behaviour and Notifications without Identity, Hosts carries
+   * Host color, Appearance carries only viewer-scoped controls (theme picker
+   * popover with both preferred slots checked, status badge, terminal font),
+   * Escape closes only the theme popover without closing Settings, and toolbar
+   * close dismisses the client-local Settings tab.
    *
    * Steps:
-   * 1. Navigate to `/grid-test-e2e` and wait for the Connected indicator.
+   * 1. Navigate to `/` and wait for the Host heading.
    * 2. `openPalette` → type `Settings: Open` → Enter.
-   * 3. Assert the `Settings` dialog is visible with the General tab
-   *    `aria-selected`.
-   * 4. Assert the browser scope strip, Behaviour switch, and Notifications topic render,
-   *    while Identity (`Instance name` / `SSH host`) is absent from General.
-   * 5. Click the Hosts tab; assert the `Host color` swatch radiogroup is
-   *    visible there.
-   * 6. Click the Appearance tab; assert zero host-scoped settings and zero
-   *    `Host color` radiogroup render there; assert the theme trigger renders
-   *    while the Themes listbox stays hidden (collapsed at rest); click the
-   *    trigger and assert the search combobox and listbox open with exactly
-   *    two `Current theme` checks (the dark and light preferred slots);
-   *    assert the `Increase terminal font` button renders.
-   * 7. Press Escape; assert the theme popover closed while the dialog stayed
-   *    open; press Escape again and assert the dialog is gone.
+   * 3. Assert the client-local Settings tab is visible with zero `role="dialog"` and General `aria-selected`.
+   * 4. Assert the browser scope strip, Behaviour switch, and Notifications topic render, while Identity is absent from General.
+   * 5. Click Hosts; assert `Host color` radiogroup is visible.
+   * 6. Click Appearance; assert zero host-scoped settings and zero `Host color` render; open the theme picker popover and assert two `Current theme` checks and `Increase terminal font`.
+   * 7. Press Escape to close only the theme popover (Settings tab stays open), then click `Close Settings` and assert the tab closes.
    */
-  test("palette opens the dialog on the General tab; the Appearance tab carries the rest (260818-bncw)", async ({ page }) => {
+  test("palette opens the client-local Settings tab on General; Appearance carries viewer controls", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     await openPaletteSettings(page);
-    await expectDialogOpen(page);
+    await expectSettingsOpen(page);
 
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(dialog.getByRole("tab", { name: "General" })).toHaveAttribute(
+    const settings = settingsPane(page);
+    await expect(settings.getByRole("tab", { name: "General" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    const scopes = dialog.getByRole("group", { name: "Where settings are stored" });
+    const scopes = settings.getByRole("group", { name: "Where settings are stored" });
     await expect(scopes.getByRole("button")).toHaveCount(2);
     await expect(scopes.getByRole("button", { name: "This browser" })).toBeVisible();
-    await expect(dialog.getByRole("region", { name: "Identity" })).toHaveCount(0);
-    await expect(dialog.getByLabel("Instance name")).toHaveCount(0);
-    await expect(dialog.getByLabel("SSH host")).toHaveCount(0);
-    await expect(dialog.getByRole("switch", { name: "Auto-name tabs" })).toBeVisible();
-    await expect(dialog.getByRole("region", { name: "Notifications" })).toBeVisible();
+    await expect(settings.getByRole("region", { name: "Identity" })).toHaveCount(0);
+    await expect(settings.getByLabel("Instance name")).toHaveCount(0);
+    await expect(settings.getByLabel("SSH host")).toHaveCount(0);
+    await expect(settings.getByRole("switch", { name: "Auto-name tabs" })).toBeVisible();
+    await expect(settings.getByRole("region", { name: "Notifications" })).toBeVisible();
 
-    await dialog.getByRole("tab", { name: "Hosts" }).click();
-    await expect(dialog.getByRole("radiogroup", { name: "Host color" })).toBeVisible();
+    await settings.getByRole("tab", { name: "Hosts" }).click();
+    await expect(settings.getByRole("radiogroup", { name: "Host color" })).toBeVisible();
 
-    // The Appearance tab is 100% viewer-scoped (zero host-scoped controls).
-    // The theme control is the shared searchable picker (260819-qkow): at rest
-    // a trigger names the ACTIVE theme; clicking it opens the search field
-    // with the list in a popover, where both preferred slots (dark + light)
-    // carry a check.
-    await dialog.getByRole("tab", { name: "Appearance" }).click();
-    await expect(dialog.getByRole("radiogroup", { name: "Host color" })).toHaveCount(0);
-    await expect(dialog.getByRole("tabpanel").locator('[data-setting-scope="host"]')).toHaveCount(0);
-    const themeTrigger = dialog.getByTestId("theme-picker-trigger");
+    await settings.getByRole("tab", { name: "Appearance" }).click();
+    await expect(settings.getByRole("radiogroup", { name: "Host color" })).toHaveCount(0);
+    await expect(settings.getByRole("tabpanel").locator('[data-setting-scope="host"]')).toHaveCount(0);
+    const themeTrigger = settings.getByTestId("theme-picker-trigger");
     await expect(themeTrigger).toBeVisible();
-    await expect(dialog.getByRole("listbox", { name: "Themes" })).not.toBeVisible();
+    await expect(settings.getByRole("listbox", { name: "Themes" })).not.toBeVisible();
     await themeTrigger.click();
-    await expect(dialog.getByRole("combobox", { name: "Search themes" })).toBeVisible();
-    await expect(dialog.getByRole("listbox", { name: "Themes" })).toBeVisible();
-    await expect(dialog.getByLabel("Current theme")).toHaveCount(2);
-    await expect(dialog.getByRole("button", { name: "Increase terminal font" })).toBeVisible();
+    await expect(settings.getByRole("combobox", { name: "Search themes" })).toBeVisible();
+    await expect(settings.getByRole("listbox", { name: "Themes" })).toBeVisible();
+    await expect(settings.getByLabel("Current theme")).toHaveCount(2);
+    await expect(settings.getByRole("button", { name: "Increase terminal font" })).toBeVisible();
 
-    // Escape is layered: with the theme popover open it closes the POPOVER
-    // and the dialog stays; a second Escape closes the dialog (keyboard-first
-    // contract).
+    // Escape closes the transient theme popover without closing the inline Settings tab.
     await page.keyboard.press("Escape");
-    await expect(dialog.getByRole("listbox", { name: "Themes" })).not.toBeVisible();
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Settings" })).not.toBeVisible();
+    await expect(settings.getByRole("listbox", { name: "Themes" })).not.toBeVisible();
+    await expect(page.getByTestId("grid-v2-client-view-settings")).toBeVisible();
+
+    // Close Settings cleanly via toolbar close button.
+    await settings.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
+    await expect(page.getByTestId("grid-v2-client-view-settings")).toHaveCount(0);
   });
 
   /**
-   * Proves: Settings is an absolute stage overlay rather than a centered
-   * `max-w-sm` dialog; the ONE tablist markup renders
-   * with roving tabindex (the active tab is the list's only Tab stop); each
-   * setting is a preference row — a `min-[480px]:grid-cols-[190px_1fr]` grid
-   * (label column left, control column right); and the Notifications row
-   * renders with a browser scope mark on the
-   * General tab with its test-send button and setup-guide link. Status text
-   * varies by browser permission state, so only state-independent contents
-   * are asserted here (state-by-state behavior is unit-tested).
+   * Proves: Settings renders inline inside the client-local tab pane
+   * (`data-settings-mode="tab"`, zero `role="dialog"`) with the Host scope
+   * picker, roving-tabindex tablist, `min-[480px]:grid-cols-[190px_1fr]`
+   * preference-row grid, and Notifications row on General.
    *
    * Steps:
-   * 1. Navigate to `/grid-test-e2e` and wait for the Connected indicator.
-   * 2. Open the dialog via the palette (`Settings: Open`).
-   * 3. Assert the dialog carries `absolute inset-0 z-30` and not `max-w-sm`.
-   * 4. Assert the tablist (`Settings sections`) renders and the General tab
-   *    has `tabindex="0"` while Appearance has `tabindex="-1"`.
-   * 5. Resolve a representative preference row's closest `.grid` ancestor (`#settings-auto-name`)
-   *    and assert its class contains `min-[480px]:grid-cols-[190px_1fr]`.
-   * 6. Assert the `Notifications` label, the `Send test notification` button,
-   *    and the `Setup & troubleshooting guide` link (notifications doc, new
-   *    tab) are visible.
-   * 7. Press Escape; assert the dialog is gone.
+   * 1. Navigate to `/` and open Settings via palette (`Settings: Open`).
+   * 2. Assert `settings-surface` carries `data-settings-mode="tab"`, zero `role="dialog"`, and `settings-host-scope-picker` is visible and enabled.
+   * 3. Assert `Settings sections` tablist has roving tabindex (`General` `0`, `Appearance` `-1`).
+   * 4. Assert `#settings-auto-name`'s `.grid` ancestor carries `min-[480px]:grid-cols-[190px_1fr]`.
+   * 5. Assert the Notifications region, `Send test notification` button, and setup guide link are visible.
+   * 6. Close Settings via toolbar `×` and assert it unmounts.
    */
-  test("stage-overlay preference-pane layout with the Notifications row", async ({ page }) => {
+  test("inline tab preference-pane layout with Host scope picker and Notifications row", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     await openPaletteSettings(page);
-    await expectDialogOpen(page);
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await expectSettingsOpen(page);
+    const settings = settingsPane(page);
 
-    // The overlay fills the stage rather than sharing Dialog's centered card.
-    await expect(dialog).toHaveClass(/absolute inset-0 z-30/);
-    await expect(dialog).not.toHaveClass(/max-w-sm/);
+    await expect(settings.getByTestId("settings-surface")).toHaveAttribute(
+      "data-settings-mode",
+      "tab",
+    );
+    await expect(settings.getByTestId("settings-host-scope-picker")).toBeEnabled();
 
-    // One tablist markup — the desktop left rail (a vertical tablist at this
-    // viewport) with roving tabindex (the active tab is the one Tab stop).
-    const tablist = dialog.getByRole("tablist", { name: "Settings sections" });
+    const tablist = settings.getByRole("tablist", { name: "Settings sections" });
     await expect(tablist).toBeVisible();
     await expect(tablist.getByRole("tab", { name: "General" })).toHaveAttribute("tabindex", "0");
     await expect(tablist.getByRole("tab", { name: "Appearance" })).toHaveAttribute(
@@ -250,99 +217,67 @@ test.describe("Settings dialog", () => {
       "-1",
     );
 
-    // Preference-row grid: each setting is a `190px 1fr` two-column grid at
-    // desktop width (label column left, control column right — one vertical
-    // rule). Checked on a representative row (Auto-name tabs).
-    const rowClass = await dialog
+    const rowClass = await settings
       .locator("#settings-auto-name")
       .evaluate((el) => el.closest(".grid")?.className ?? "");
     expect(rowClass).toContain("min-[480px]:grid-cols-[190px_1fr]");
 
-    // Notifications row (moved from the retired top-bar bell) lives under the
-    // This-device scope on the General tab: label, subscribed-gated test
-    // button, and the setup guide link. Status text varies by browser
-    // permission state, so only the state-independent contents are asserted.
-    await expect(dialog.getByRole("region", { name: "Notifications" })).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Send test notification" })).toBeVisible();
-    const guide = dialog.getByRole("link", { name: /Setup & troubleshooting guide/ });
+    await expect(settings.getByRole("region", { name: "Notifications" })).toBeVisible();
+    await expect(settings.getByRole("button", { name: "Send test notification" })).toBeVisible();
+    const guide = settings.getByRole("link", { name: /Setup & troubleshooting guide/ });
     await expect(guide).toBeVisible();
     await expect(guide).toHaveAttribute("href", /docs\/site\/notifications\.md/);
     await expect(guide).toHaveAttribute("target", "_blank");
 
-    await page.keyboard.press("Escape");
-    await expect(dialog).not.toBeVisible();
+    await settings.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
+    await expect(page.getByTestId("grid-v2-client-view-settings")).toHaveCount(0);
   });
 
   /**
-   * Proves: on a short mobile viewport the stage overlay does not clip: the
-   * panel's border box fits entirely inside the viewport; the SAME
-   * tablist markup renders as the horizontal strip under the title with all
-   * three tabs reachable; the page gains no horizontal overflow; and the tall
-   * Shortcuts tab's PANEL (not the dialog) is the scroll container
-   * (`scrollHeight > clientHeight` on the tabpanel), with its last element
-   * (the reset-all footer) reachable by scrolling within it. The `Connected`
-   * readiness gate is deliberately not used — at a mobile viewport the
-   * sidebar (which hosts the dot) is an unmounted drawer, so the top-bar
-   * chevron is the readiness signal.
+   * Proves: on a short mobile viewport (375×667) the client-local Settings tab
+   * fits inside the viewport with zero horizontal overflow, the horizontal tab
+   * strip reaches General/Appearance/Shortcuts, and the tall Shortcuts tabpanel
+   * scrolls internally so `reset all` is reachable.
    *
    * Steps:
-   * 1. Set the viewport to 375×667 and navigate to `/grid-test-e2e`; wait for
-   *    the top-bar `More controls` chevron.
-   * 2. Open the dialog via the palette (`Settings: Open`).
-   * 3. Assert the dialog `boundingBox()` lies fully within
-   *    `[0,0]–[375,667]`.
-   * 4. Assert all three tabs (General / Appearance / Shortcuts) are visible
-   *    in the strip, and `document.documentElement` has no horizontal
-   *    overflow.
-   * 5. Click the Shortcuts tab; assert `settings-shortcuts-panel` is visible
-   *    and the tabpanel's `scrollHeight > clientHeight`.
-   * 6. `scrollIntoViewIfNeeded()` the `reset all` button; assert it is
-   *    visible and its box sits inside the viewport.
+   * 1. Set viewport to 375×667, navigate to `/`, wait for `More controls`.
+   * 2. Open Settings via palette (`Settings: Open`).
+   * 3. Assert `grid-v2-client-pane` fits within `[0,0]–[375,667]` and `scrollWidth <= clientWidth`.
+   * 4. Assert General / Appearance / Shortcuts tabs are visible in the strip.
+   * 5. Click Shortcuts, assert `settings-shortcuts-panel` overflows internally, and scroll `reset all` into view.
    */
   test("short viewport (375x667): the tab strip fits and the tall Shortcuts panel scrolls internally", async ({ page }) => {
-    // Each tab panel owns its own scroll, so a tall tab scrolls inside the
-    // stage overlay instead of clipping off-screen with no scroll path.
     await page.setViewportSize({ width: 375, height: 667 });
     await page.goto("/");
-    // No [aria-label='Connected'] gate here: the dot lives in the sidebar
-    // footer, and at a mobile viewport the drawer (and dot) is unmounted.
-    // The top-bar chevron is the readiness signal instead.
     await expect(page.getByRole("button", { name: "More controls" })).toBeVisible({
       timeout: 10_000,
     });
 
     await openPaletteSettings(page);
-    await expectDialogOpen(page);
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await expectSettingsOpen(page);
+    const settings = settingsPane(page);
 
-    // Geometry: the panel's border box fits entirely inside the viewport.
-    const box = await dialog.boundingBox();
+    const box = await settings.boundingBox();
     expect(box).toBeTruthy();
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.y).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(375);
     expect(box!.y + box!.height).toBeLessThanOrEqual(667);
 
-    // The same tablist markup is the horizontal strip under the title at
-    // <480px — all three tabs reachable.
     for (const label of ["General", "Appearance", "Shortcuts"]) {
-      await expect(dialog.getByRole("tab", { name: label })).toBeVisible();
+      await expect(settings.getByRole("tab", { name: label })).toBeVisible();
     }
-    // … and the page itself never gains horizontal overflow.
     const pageOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
     );
     expect(pageOverflow).toBe(false);
 
-    // The Shortcuts tab is the tall panel: its TAB PANEL (not the dialog)
-    // overflows and scrolls, and its last element (the reset-all footer) is
-    // reachable by scrolling within it.
-    await dialog.getByRole("tab", { name: "Shortcuts" }).click();
+    await settings.getByRole("tab", { name: "Shortcuts" }).click();
     await expect(page.getByTestId("settings-shortcuts-panel")).toBeVisible();
-    const tabpanel = dialog.getByRole("tabpanel");
+    const tabpanel = settings.getByRole("tabpanel");
     const overflows = await tabpanel.evaluate((el) => el.scrollHeight > el.clientHeight);
     expect(overflows).toBe(true);
-    const resetAll = dialog.getByRole("button", { name: "reset all" });
+    const resetAll = settings.getByRole("button", { name: "reset all" });
     await resetAll.scrollIntoViewIfNeeded();
     await expect(resetAll).toBeVisible();
     const resetBox = await resetAll.boundingBox();
@@ -357,7 +292,7 @@ test.describe("Settings dialog", () => {
    * dims rows without disabling them, even on the stacked layout.
    *
    * Steps:
-   * 1. Set a narrow viewport and reduced motion, and open Settings on General.
+   * 1. Set a narrow viewport and reduced motion, and open Settings on General via `?settings=general`.
    * 2. Check that the scope buttons share a horizontal row and retain their descriptions.
    * 3. Tab to the local scope and press Space. Check the host row is dimmed with a gutter and remains editable.
    * 4. Switch to Appearance and confirm local rows stay un-dimmed; switch to Hosts and confirm host rows dim. Press Enter to clear the spotlight.
@@ -366,8 +301,9 @@ test.describe("Settings dialog", () => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(`/?settings=general`);
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    const strip = dialog.getByRole("group", { name: "Where settings are stored" });
+    await expectSettingsOpen(page);
+    const settings = settingsPane(page);
+    const strip = settings.getByRole("group", { name: "Where settings are stored" });
     const host = strip.getByRole("button", { name: /this host/ });
     const local = strip.getByRole("button", { name: "This browser" });
     await expect(local).toHaveAccessibleDescription(/saved in this browser for .+ · not shared/);
@@ -381,61 +317,56 @@ test.describe("Settings dialog", () => {
     await expect(local).toBeFocused();
     await page.keyboard.press("Space");
     await expect(local).toHaveAttribute("aria-pressed", "true");
-    const switchControl = dialog.getByRole("switch", { name: "Auto-name tabs" });
-    const row = dialog.getByRole("region", { name: "Behaviour" }).locator("[data-setting-scope]").first();
+    const switchControl = settings.getByRole("switch", { name: "Auto-name tabs" });
+    const row = settings.getByRole("region", { name: "Behaviour" }).locator("[data-setting-scope]").first();
     await expect(row).toHaveCSS("opacity", "0.28");
     await expect(row).toHaveCSS("padding-left", "22px");
     await expect(row).toHaveCSS("transition-property", "none");
     await expect(switchControl).toBeEnabled();
 
-    await dialog.getByRole("tab", { name: "Appearance" }).click();
-    await expect(dialog.locator("[data-setting-scope=local]").first()).toHaveCSS("opacity", "1");
-    await dialog.getByRole("tab", { name: "Hosts" }).click();
-    await expect(dialog.locator("[data-setting-scope=host]").first()).toHaveCSS("opacity", "0.28");
+    await settings.getByRole("tab", { name: "Appearance" }).click();
+    await expect(settings.locator("[data-setting-scope=local]").first()).toHaveCSS("opacity", "1");
+    await settings.getByRole("tab", { name: "Hosts" }).click();
+    await expect(settings.locator("[data-setting-scope=host]").first()).toHaveCSS("opacity", "0.28");
     await local.focus();
     await page.keyboard.press("Enter");
     await expect(local).toHaveAttribute("aria-pressed", "false");
-    await expect(dialog.locator("[data-setting-scope=host]").first()).toHaveCSS("opacity", "1");
+    await expect(settings.locator("[data-setting-scope=host]").first()).toHaveCSS("opacity", "1");
   });
 
   /**
-   * Proves: the top-bar right-cluster gear is a working trigger on server
-   * routes, named by `aria-label` + the tier-1 `Tip` system — it carries NO
+   * Proves: the top-bar right-cluster gear opens the ephemeral client-local
+   * Settings tab, named by `aria-label` + the tier-1 `Tip` system with no
    * native `title=` attribute.
    *
    * Steps:
-   * 1. Navigate to `/grid-test-e2e` and wait for the Connected indicator.
-   * 2. Locate the `Open settings` button (the in-bar top-bar gear); assert it
-   *    is visible and has no `title` attribute.
-   * 3. Click it; assert the `Settings` dialog is visible.
+   * 1. Navigate to `/` and wait for the Host heading.
+   * 2. Locate `Open settings`; assert it is visible and has no `title` attribute.
+   * 3. Click it; assert the client-local Settings tab is visible with zero modal dialog.
    */
-  test("top-bar gear opens the dialog (Tip-named, no native title)", async ({ page }) => {
+  test("top-bar gear opens the client-local Settings tab (Tip-named, no native title)", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
 
-    // The gear is a top-bar right-cluster chip since 260812-d1at (in-bar at
-    // the default desktop viewport; the aria-hidden fit probe copy is excluded
-    // from role queries, so this resolves the in-bar chip).
     const gear = page.getByRole("button", { name: "Open settings" });
     await expect(gear).toBeVisible({ timeout: 10_000 });
-    // Tip system: no native title attribute on the gear.
     await expect(gear).not.toHaveAttribute("title");
 
     await gear.click();
-    await expectDialogOpen(page);
+    await expectSettingsOpen(page);
   });
 
   /**
-   * Proves: clicking the top-bar gear button (`Open settings`) opens Settings
-   * with `aria-pressed="true"` and `?settings=general`, and clicking the gear
-   * again closes Settings, clears `?settings`, sets `aria-pressed="false"`,
-   * and returns focus to the gear.
+   * Proves: clicking the top-bar gear button (`Open settings`) opens the
+   * client-local Settings tab with `aria-pressed="true"` and `?settings=general`,
+   * and clicking the gear again closes it, clears `?settings`, sets
+   * `aria-pressed="false"`, and returns focus to the gear.
    *
    * Steps:
    * 1. Load `/` and collapse the sidebar via `Toggle navigation` so the top-bar
-   *    gear renders in `<header>`; click `Open settings` and assert the dialog
-   *    opens, the gear is pressed, and the URL carries `settings=general`.
-   * 2. Click the gear again; assert the overlay is gone, the gear is no longer
+   *    gear renders in `<header>`; click `Open settings` and assert the Settings
+   *    tab opens, the gear is pressed, and the URL carries `settings=general`.
+   * 2. Click the gear again; assert the Settings tab is gone, the gear is no longer
    *    pressed, the URL has no `settings` key, and the gear holds focus.
    */
   test("clicking the top-bar gear again closes Settings", async ({ page }) => {
@@ -447,12 +378,12 @@ test.describe("Settings dialog", () => {
     await expect(gear).toBeVisible({ timeout: 10_000 });
 
     await gear.click();
-    await expectDialogOpen(page);
+    await expectSettingsOpen(page);
     await expect(gear).toHaveAttribute("aria-pressed", "true");
     expect(new URL(page.url()).searchParams.get("settings")).toBe("general");
 
     await gear.click();
-    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+    await expect(page.getByTestId("grid-v2-client-view-settings")).toHaveCount(0);
     await expect(gear).toHaveAttribute("aria-pressed", "false");
     expect(new URL(page.url()).searchParams.has("settings")).toBe(false);
     await expect(gear).toBeFocused();
@@ -475,7 +406,7 @@ test.describe("Settings dialog", () => {
    */
   test("editing the instance name persists a host-scoped value (and clears)", async ({ page }) => {
     await page.goto("/?settings=hosts");
-    await expectDialogOpen(page);
+    await expectSettingsOpen(page);
 
     const thisComputer = page.getByRole("region", { name: /^This computer/ });
     await thisComputer.getByRole("button", { name: "Rename" }).click();
@@ -552,9 +483,9 @@ test.describe("Settings dialog", () => {
     const paletteInput = await openPalette(page);
     await paletteInput.fill("Settings: All");
     await page.keyboard.press("Enter");
-    await expectDialogOpen(page);
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(dialog.getByRole("tab", { name: "All settings" })).toHaveAttribute(
+    await expectSettingsOpen(page);
+    const settings = settingsPane(page);
+    await expect(settings.getByRole("tab", { name: "All settings" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -646,14 +577,14 @@ test.describe("Settings dialog", () => {
     await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     await page.getByRole("button", { name: "Open settings" }).click();
-    await expectDialogOpen(page);
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(dialog.getByRole("tab", { name: "General" })).toHaveAttribute(
+    await expectSettingsOpen(page);
+    const settings = settingsPane(page);
+    await expect(settings.getByRole("tab", { name: "General" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
 
-    const toggle = dialog.locator("#settings-easter-eggs");
+    const toggle = settings.locator("#settings-easter-eggs");
     await expect(toggle.locator("xpath=ancestor::*[@data-setting-scope][1]")).toHaveAttribute(
       "data-setting-scope",
       "local",
@@ -668,8 +599,8 @@ test.describe("Settings dialog", () => {
         .toBe("false");
 
       await page.reload();
-      await expectDialogOpen(page);
-      await expect(page.getByRole("dialog", { name: "Settings" }).locator("#settings-easter-eggs")).toHaveAttribute(
+      await expectSettingsOpen(page);
+      await expect(settingsPane(page).locator("#settings-easter-eggs")).toHaveAttribute(
         "aria-checked",
         "false",
       );
@@ -734,23 +665,23 @@ test.describe("Settings dialog", () => {
     await page.goto("/");
     await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
     await page.getByRole("button", { name: "Open settings" }).click();
-    await expectDialogOpen(page);
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(dialog.getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
+    await expectSettingsOpen(page);
+    const settings = settingsPane(page);
+    await expect(settings.getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
 
-    const row = dialog.getByTestId("settings-daemon-autostart");
+    const row = settings.getByTestId("settings-daemon-autostart");
     const toggle = row.getByRole("switch", { name: "Daemon autostart" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await expect(dialog.getByTestId("settings-daemon-autostart-state")).toHaveText("off");
-    await expect(dialog.getByText(/enables lingering for your user/)).toBeVisible();
+    await expect(settings.getByTestId("settings-daemon-autostart-state")).toHaveText("off");
+    await expect(settings.getByText(/enables lingering for your user/)).toBeVisible();
 
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "true");
-    await expect(dialog.getByTestId("settings-daemon-autostart-state")).toHaveText("on (boot)");
+    await expect(settings.getByTestId("settings-daemon-autostart-state")).toHaveText("on (boot)");
 
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await expect(dialog.getByTestId("settings-daemon-autostart-state")).toHaveText("off");
+    await expect(settings.getByTestId("settings-daemon-autostart-state")).toHaveText("off");
 
     failNextEnable = true;
     await toggle.click();
@@ -808,12 +739,12 @@ test.describe("Settings dialog", () => {
     await page.goto("/");
     await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
     await page.getByRole("button", { name: "Open settings" }).click();
-    await expectDialogOpen(page);
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await expectSettingsOpen(page);
+    const settings = settingsPane(page);
 
-    const autostartToggle = dialog.getByTestId("settings-daemon-autostart").getByRole("switch", { name: "Daemon autostart" });
-    const autorestoreRow = dialog.getByTestId("settings-daemon-autorestore");
-    const autorestoreToggle = dialog.getByTestId("settings-daemon-autorestore-toggle");
+    const autostartToggle = settings.getByTestId("settings-daemon-autostart").getByRole("switch", { name: "Daemon autostart" });
+    const autorestoreRow = settings.getByTestId("settings-daemon-autorestore");
+    const autorestoreToggle = settings.getByTestId("settings-daemon-autorestore-toggle");
 
     const initialStored = (await pollSetting(page, "daemon.autorestore")) === true;
 
@@ -870,42 +801,43 @@ test.describe("Settings dialog", () => {
     await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
     const gear = page.getByRole("button", { name: "Open settings" });
     await gear.click();
-    await expectDialogOpen(page);
+    await expectSettingsOpen(page);
     await expect(gear).toHaveAttribute("aria-pressed", "true");
 
     await page.goBack();
-    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+    await expect(page.getByTestId("grid-v2-client-view-settings")).toHaveCount(0);
     expect(page.url()).not.toContain("settings=");
 
     await page.goto(`/?settings=appearance/host-color`);
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(dialog).toBeVisible({ timeout: 10_000 });
-    await expect(dialog.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
-    const grid = dialog.getByRole("radiogroup", { name: "Host color" });
+    await expectSettingsOpen(page);
+    const settings = settingsPane(page);
+    await expect(settings.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
+    const grid = settings.getByRole("radiogroup", { name: "Host color" });
     await expect(grid).toBeVisible();
     await expect.poll(() => grid.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 
     await page.reload();
-    await expect(dialog.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
-    await expect(dialog.getByRole("radiogroup", { name: "Host color" })).toBeVisible();
+    await expectSettingsOpen(page);
+    await expect(settings.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
+    await expect(settings.getByRole("radiogroup", { name: "Host color" })).toBeVisible();
     expect(new URL(page.url()).searchParams.get("settings")).toBe("appearance/host-color");
   });
 
   /**
    * Proves: an unknown settings tab normalizes to General rather than
-   * producing a route error or leaving the overlay closed.
+   * producing a route error or leaving Settings closed.
    *
    * Steps:
-   * 1. Navigate to each invalid settings value on the workspace.
-   * 2. Assert Settings opens with General selected and its host controls.
+   * 1. Navigate to each invalid settings value on Host Overview.
+   * 2. Assert the client-local Settings tab opens with General selected and its host controls.
    */
   test("invalid literal settings values open General", async ({ page }) => {
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPane(page);
     for (const value of ["not-a-tab", "123", "false"]) {
       await page.goto(`/?settings=${value}`);
-      await expect(dialog).toBeVisible({ timeout: 10_000 });
-      await expect(dialog.getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
-      await expect(dialog.getByRole("switch", { name: "Auto-name tabs" })).toBeVisible();
+      await expectSettingsOpen(page);
+      await expect(settings.getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
+      await expect(settings.getByRole("switch", { name: "Auto-name tabs" })).toBeVisible();
     }
   });
 
@@ -920,9 +852,9 @@ test.describe("Settings dialog", () => {
    */
   test("a shortcuts deep address focuses its binding row", async ({ page }) => {
     await page.goto(`/?settings=shortcuts/command-palette`);
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(dialog).toBeVisible({ timeout: 10_000 });
-    const row = dialog.locator('[data-actionid="command-palette"]');
+    await expectSettingsOpen(page);
+    const settings = settingsPane(page);
+    const row = settings.locator('[data-actionid="command-palette"]');
     await expect(row).toBeVisible();
     await expect(row.getByRole("button", { name: "Change binding for Command palette" })).toBeFocused();
   });
@@ -979,18 +911,20 @@ test.describe("Settings dialog", () => {
    */
   test("Zoom settings closes More controls and matches the palette destination", async ({ page }) => {
     await page.goto("/workspace");
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const settingsView = page.getByTestId("grid-v2-client-view-settings");
     const menu = page.getByRole("menu", { name: "More controls" });
     const address = serializeSettingsAddress(SETTINGS_PLACES.zoom);
 
     await page.getByRole("button", { name: "More controls" }).click();
     await menu.getByRole("button", { name: "Zoom settings" }).click();
     await expect(menu).toHaveCount(0);
+    await expect(settingsView).toBeVisible();
     await expect.poll(() => new URL(page.url()).searchParams.get(SETTINGS_SEARCH_KEY)).toBe(address);
 
-    await dialog.getByRole("button", { name: "Close settings" }).click();
-    await expect(dialog).toHaveCount(0);
+    await page.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
+    await expect(settingsView).toHaveCount(0);
     await selectPaletteEntry(page, "Settings: Zoom");
+    await expect(settingsView).toBeVisible();
     await expect.poll(() => new URL(page.url()).searchParams.get(SETTINGS_SEARCH_KEY)).toBe(address);
   });
 
@@ -1040,24 +974,24 @@ test.describe("Settings dialog", () => {
     await expect(page.getByRole("group", { name: "Current host actions" })).toHaveCount(0);
     await expect(page.getByRole("group", { name: "Host color picker" })).toHaveCount(0);
 
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPane(page);
     await page.getByTestId("shell-host-add").click();
     const hostMenu = page.getByRole("menu", { name: "Switch host" });
     await expect(hostMenu).toBeVisible();
     await hostMenu.getByRole("menuitem", { name: "Add Host…" }).click();
     await expect(hostMenu).toHaveCount(0);
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
-    await expect(dialog.getByTestId("add-host-form")).toBeVisible();
-    await dialog.getByRole("button", { name: "Close settings" }).click();
-    await expect(dialog).toHaveCount(0);
+    await expectSettingsOpen(page);
+    await expect(settings.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
+    await expect(settings.getByTestId("add-host-form")).toBeVisible();
+    await settings.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
+    await expect(page.getByTestId("grid-v2-client-view-settings")).toHaveCount(0);
 
     await selectPaletteEntry(page, "Settings: Hosts");
-    await expect(dialog).toBeVisible();
-    const thisComputer = dialog.getByRole("region", { name: /^This computer/ });
+    await expectSettingsOpen(page);
+    const thisComputer = settings.getByRole("region", { name: /^This computer/ });
     await expect(thisComputer.getByRole("radiogroup", { name: "Host color" })).toBeVisible();
-    await dialog.getByRole("button", { name: "Close settings" }).click();
-    await expect(dialog).toHaveCount(0);
+    await settings.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
+    await expect(page.getByTestId("grid-v2-client-view-settings")).toHaveCount(0);
 
     for (const { palette, place } of [
       { palette: "Settings: Strip appearance", place: SETTINGS_PLACES.strip },
@@ -1069,30 +1003,31 @@ test.describe("Settings dialog", () => {
       const address = serializeSettingsAddress(place);
       await selectPaletteEntry(page, palette);
       await expect.poll(() => new URL(page.url()).searchParams.get(SETTINGS_SEARCH_KEY)).toBe(address);
-      await dialog.getByRole("button", { name: "Close settings" }).click();
-      await expect(dialog).toHaveCount(0);
+      await settings.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
+      await expect(page.getByTestId("grid-v2-client-view-settings")).toHaveCount(0);
     }
   });
 
-
   /**
    * Proves: on the unified `/` shell with the desktop workspace footer mounted,
-   * Settings stops at the footer and the footer keeps its own hit target.
+   * the client-local Settings tab sits inside `<Shell>`'s content region above
+   * the footer and the footer keeps its own hit target.
    *
    * Steps:
    * 1. Load `/` with a deep link (`/?settings=general`) that opens Settings.
-   * 2. Check the overlay's bottom edge meets the workspace footer's top edge.
+   * 2. Check the Settings pane's bottom edge sits at or above the workspace footer's top edge.
    * 3. Check the point at the footer's centre hits the footer, not Settings.
    */
   test("desktop Settings stops at the workspace footer on /", async ({ page }) => {
     await page.goto("/?settings=general");
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await expectSettingsOpen(page);
+    const settings = settingsPane(page);
     const footer = page.getByRole("region", { name: "Workspace footer" });
-    await expect(dialog).toBeVisible();
+    await expect(settings).toBeVisible();
     await expect(footer).toBeVisible();
-    const overlay = await dialog.boundingBox();
+    const paneBox = await settings.boundingBox();
     const bar = await footer.boundingBox();
-    expect(overlay && bar && Math.abs(overlay.y + overlay.height - bar.y)).toBeLessThan(1);
+    expect(paneBox && bar && paneBox.y + paneBox.height).toBeLessThanOrEqual(bar!.y + 1);
     expect(await footer.evaluate((element) => {
       const rect = element.getBoundingClientRect();
       return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
@@ -1101,11 +1036,11 @@ test.describe("Settings dialog", () => {
 
   /**
    * Proves: Settings open, tab switching and close preserve the Not Found
-   * route's full pathname and fragment.
+   * route's full pathname and fragment while rendering inline without a modal.
    *
    * Steps:
    * 1. Load an unmatched board URL with a fragment and check the fallback.
-   * 2. Open Settings, switch to Appearance, and close it.
+   * 2. Open Settings via the top-bar gear, switch to Appearance, and close it.
    * 3. Check the pathname, fragment and independent search key after each change.
    */
   test("Settings stays on the same Not Found URL", async ({ page }) => {
@@ -1121,10 +1056,11 @@ test.describe("Settings dialog", () => {
     await expect(notFound).toBeVisible();
     await page.getByRole("button", { name: "Open settings" }).click();
     await checkUrl("general");
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await dialog.getByRole("tab", { name: "Appearance" }).click();
+    await expectSettingsOpen(page);
+    const settings = settingsPane(page);
+    await settings.getByRole("tab", { name: "Appearance" }).click();
     await checkUrl("appearance");
-    await dialog.getByRole("button", { name: "Close settings" }).click();
+    await settings.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
     await checkUrl(null);
     await expect(notFound).toBeVisible();
   });

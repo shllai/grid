@@ -62,11 +62,11 @@ test.describe("Mobile layout", () => {
       await chevron.click();
       await menu.getByRole("menuitem", { name: "Settings" }).click();
     }
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole("tab", { name: "Appearance" }).click();
-    await expect(dialog.getByTestId("theme-picker-trigger")).toBeVisible();
-    await page.keyboard.press("Escape");
+    const settings = page.getByTestId("grid-v2-client-pane");
+    await expect(settings).toBeVisible();
+    await settings.getByRole("tab", { name: "Appearance" }).click();
+    await expect(settings.getByTestId("theme-picker-trigger")).toBeVisible();
+    await settings.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
 
     await page.getByRole("button", { name: "Toggle navigation" }).click();
     await expect(
