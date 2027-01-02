@@ -53,7 +53,7 @@ A Tab ID is unique within its host. A bare ID requires an unambiguous [host sele
 
 ### Opening a link
 
-1. **Inside Grid.app**, resolve the canonical URL directly. An arbitrary website with a matching path gets no Grid privileges.
+1. **Inside Grid.app**, resolve the canonical URL directly. An arbitrary website with a matching path gets no Grid privileges. Users can also paste a canonical link via **Open link in Grid** in **Command Palette (`Cmd+K`)** or the desktop **Hosts → Open Link in Grid…** menu (never promoted as a startup hero button on Welcome).
 2. **In a browser** with a route to the host, `gridd` serves a small HTML page with **Open in Grid** and **Download Grid**. Keep both actions available if automatic launch is blocked or declined. A headless host needs no desktop bundle. When only Grid has a [tailnet connection](../hosts.md#local-access-and-tailscale), paste the same HTTPS URL into Grid.app to open it.
 3. **At app launch**, the button passes the percent-encoded HTTPS link to the existing Electron handler. For the example above, the handoff is `grid://open?url=https%3A%2F%2Fgrid.example.org%2Ftab_7kf3m9x2qp4d`. Build it from the trusted origin and validated Tab ID. Reject arbitrary redirect targets. Grid.app revalidates the URL, resolves the registered host and applies normal authentication and authorization.
 
@@ -68,9 +68,18 @@ Only the HTTPS URL is shared. The `grid://` scheme launches the app. The private
 | `terminal` | Exactly one terminal. To see two terminals side by side, split two Tabs. | Terminate that session, including its shell or agent. For active work name the target and offer **Cancel** or **Terminate**. Keep siblings and the engine alive. |
 | `webview` | One URL. Stack multiple URLs using the Pane Tab Bar, eliminating a second nested strip. | Remove that view. |
 | `plan` | One view of `project_ref`. Multiple Tabs can show the same project with independent pan, zoom and filters. | Remove only this view. Even the last close leaves the binding, scheduler and Plan Operator intact. |
-| `settings` | Grid's existing registry-driven settings in a normal Tab. | Close the view. Keep one settings implementation. |
+| `settings` | Legacy persisted settings Tab (no new `kind: settings` rows are written to `state.db`; Settings now opens as an ephemeral client-local shell tab). | Close the view cleanly. Keep one settings implementation (`SettingsSurface`). |
 
-A per-host overview Tab remains an onboarding option ([SHL-159](https://linear.app/shllai/issue/SHL-159)). Its placement is open.
+## Ephemeral client-local shell tabs
+
+Shell-owned onboarding, settings, host inspection/restore, and per-host connection recovery live inside the unified workspace stage as **ephemeral client-local shell tabs** (`client:` IDs, strictly in viewer memory — never written to `state.db` or `localStorage`, never assigned `tab_<12>`, and never issuing `POST /api/grid/*` mutations). The separate `/` `HostOverviewPage` route (closing [SHL-159](https://linear.app/shllai/issue/SHL-159)), the full-window offline blocker (`BundledHostStatus`), and the modal `SettingsDialog` overlay are retired; `/` routes directly into the unified workspace shell.
+
+| Client tab (`client:`) | Purpose | Close / yield behavior |
+|---|---|---|
+| `Welcome` (`client:welcome`) | Startup & onboarding inside the live shell: State A (non-blocking local `gridd` auto-start progress & retry), State B (0 hosts: copyable `shll install gridd` + Add/Link remote host, with zero daemon jargon and no `Open link in Grid` hero CTA), State C (connected 0-Page Get Started cards & shortcuts). | Close anytime; State C auto-yields when a persisted Tab is created. |
+| `Settings` (`client:settings`) | Single registry-driven `SettingsSurface` inline (`mode="tab"`, zero `role="dialog"` / focus trap / modal occlusion) with a header **Host** scope picker for host-scoped sections (`General`, `Agents`, `All`), bidirectional `?settings=` deep-link sync, and full offline functionality for app-scoped sections (`Hosts`, `Appearance`, `Shortcuts`, including `localDaemon.autoStart`). | Close anytime; supports client-only split beside a live Terminal with zero `state.db` writes. |
+| `<host> · Host` (`client:host-overview:<hostKey>`) | Per-host overview & bulk post-reboot Restore: Post-Reboot Restore card (grouped by Page, checkboxes, `cwd`, `Resume <agent>` / `Fresh shell` badge, agent-resume toggle, `POST /api/grid/tabs/respawn-batch` with inline partial-failure reporting), Host Health (`SystemCard` + `HostMetrics`), Listening Services (1-click `/proxy/:port/` Webview Tab), and `hop` Repos (filter, Scan preview, Clone & new, `+ New Page`). Drops redundant Pages/Plans grids. | Close anytime; opening issues zero `POST /api/grid/*` mutations. |
+| Per-host Recovery (`client:host-recovery:<hostKey>`) | Non-blocking per-host diagnostics strictly inside the stage (`auth_required`, `id_conflict`, `cert_error`, `version_incompatible`, `disconnected`, local server controls) while the sidebar keeps all healthy alternate hosts interactive. | Auto-closes when the host recovers or closes manually. |
 
 **Example.** Assign Review as Plan Operator, copy its link and drag it from Release onto Notes. Only layout changes. The link, `operator_tab_id`, engine terminal and running child stay the same. Switch to MacBook, quit Grid.app or restart `gridd` and the terminal survives. Explicitly terminate Review and the server must reconcile the interrupted claims and role. Logs keeps running. A closed terminal has no detached twin and its disappearance proves nothing about task success.
 

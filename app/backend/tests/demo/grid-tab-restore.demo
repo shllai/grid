@@ -1,22 +1,24 @@
-# Bulk lost-terminal Restore API (POST /api/grid/tabs/respawn-batch), reconcile metadata (lost_terminal_count, restorable, last_cwd), and `grid tab restore` CLI.
-mkdir -p "$HOME/repo-a" "$HOME/repo-b"; GRID_MUX_SPAWN_MODE=direct GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 gridd >/dev/null 2>&1 & echo $! > "$HOME/gridd.pid"; for i in $(seq 1 50); do curl -sf "http://127.0.0.1:$DEMO_LINEAR_PORT/api/health" >/dev/null 2>&1 && break; sleep 0.1; done
+# Bulk lost-terminal Restore API (POST /api/grid/tabs/respawn-batch), reconcile metadata (lost_terminal_count, restorable, last_cwd), Operator preservation, and `grid tab restore` CLI.
+mkdir -p "$HOME/repo-a" "$HOME/repo-b" "$HOME/repo-c"; GRID_MUX_SPAWN_MODE=direct GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 gridd >/dev/null 2>&1 & echo $! > "$HOME/gridd.pid"; for i in $(seq 1 50); do curl -sf "http://127.0.0.1:$DEMO_LINEAR_PORT/api/health" >/dev/null 2>&1 && break; sleep 0.1; done
 
-# 1. Create two terminal tabs at distinct cwds plus one webview tab, then inspect live reconcile metadata.
+# 1. Create 3 terminal tabs across 2 Pages (distinct cwds + Host Operator binding) plus 1 webview tab, then inspect live reconcile metadata.
 GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid page create --title "Work" --tab-title "Alpha" --kind terminal --cwd "$HOME/repo-a" --cmd /bin/sh --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(r["page"]["id"]); print(r["tab"]["id"])' > "$HOME/p1.txt"
 GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab create --page "$(head -n1 "$HOME/p1.txt")" --title "Beta" --kind terminal --cwd "$HOME/repo-b" --cmd /bin/sh --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["tab"]["id"])' > "$HOME/t2.txt"
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid page create --title "Ops" --tab-title "Gamma" --kind terminal --cwd "$HOME/repo-c" --cmd /bin/sh --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["tab"]["id"])' > "$HOME/t3.txt"
 GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab create --page "$(head -n1 "$HOME/p1.txt")" --title "Docs" --kind webview --url https://example.org/docs --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["tab"]["id"])' > "$HOME/tw.txt"
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid operator assign --tab "$(tail -n1 "$HOME/p1.txt")" --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print("host_operator_tab_id=", r["workspace"].get("host_operator_tab_id"))'
 curl -sf -H "X-Grid-Api-Version: 2" "http://127.0.0.1:$DEMO_LINEAR_PORT/api/grid/workspace" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("lost_terminal_count=", d.get("lost_terminal_count"), "engine_pid=", d.get("engine",{}).get("pid"))'
 
-# 2. Simulate gmuxd death (SIGKILL) and verify workspace reconciliation reports lost_terminal_count=2, restorable=true, and last_cwd.
+# 2. Simulate genuine gmuxd death (SIGKILL) and verify workspace reconciliation reports lost_terminal_count=3, restorable=true, and last_cwd.
 gmux_pid=$(curl -sf -H "X-Grid-Api-Version: 2" "http://127.0.0.1:$DEMO_LINEAR_PORT/api/grid/workspace" | python3 -c 'import json,sys; print(json.load(sys.stdin)["engine"]["pid"])'); kill -KILL "$gmux_pid" 2>/dev/null || true; for i in $(seq 1 40); do kill -0 "$gmux_pid" 2>/dev/null || break; sleep 0.05; done
 curl -sf -H "X-Grid-Api-Version: 2" "http://127.0.0.1:$DEMO_LINEAR_PORT/api/grid/workspace" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("lost_terminal_count=", d.get("lost_terminal_count"), "engine_status=", d.get("engine",{}).get("status")); [print(k, t["terminal"].get("state"), "restorable=", t["terminal"].get("restorable"), "last_cwd=", t["terminal"].get("last_cwd")) for k,t in sorted(d["tabs"].items()) if t.get("terminal")]'
 
 # 3. Partial batch restore via CLI: one lost terminal (respawned), one webview (skipped), one missing tab (error).
 GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab restore "$(tail -n1 "$HOME/p1.txt")" "$(cat "$HOME/tw.txt")" tab_222222222222
 
-# 4. Bulk restore remaining lost terminals with --all --resume --json, then verify 0 lost terminals remain.
-GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab restore --all --resume --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print("rev=", r["workspace"]["rev"], "results=", [(x["tab_id"], x["status"], x.get("cwd")) for x in r["results"]])'
+# 4. Bulk restore remaining 2 lost terminals with --all --resume --json, then verify 0 lost terminals remain and Operator binding is preserved.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab restore --all --resume --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print("rev=", r["workspace"]["rev"], "host_operator_tab_id=", r["workspace"].get("host_operator_tab_id"), "results=", [(x["tab_id"], x["status"], x.get("cwd")) for x in r["results"]])'
 GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab restore --all
-curl -sf -H "X-Grid-Api-Version: 2" "http://127.0.0.1:$DEMO_LINEAR_PORT/api/grid/workspace" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("lost_terminal_count=", d.get("lost_terminal_count"), "engine_status=", d.get("engine",{}).get("status"))'
+curl -sf -H "X-Grid-Api-Version: 2" "http://127.0.0.1:$DEMO_LINEAR_PORT/api/grid/workspace" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("lost_terminal_count=", d.get("lost_terminal_count"), "engine_status=", d.get("engine",{}).get("status"), "host_operator_tab_id=", d["workspace"].get("host_operator_tab_id"))'
 
 kill -TERM "$(cat "$HOME/gridd.pid")" 2>/dev/null || true
