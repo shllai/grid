@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Single shared SettingsSurface across inline kind:settings Tabs and ?settings= overlay, canonical section destinations, scopes, host and desktop preference persistence, and Linear account controls."
+description: "Single shared SettingsSurface rendered inside the ephemeral client-local Settings tab, Host scope picker, offline parity, localDaemon.autoStart, ?settings= sync, viewer preferences, and Linear account controls."
 ---
 # Settings and viewer preferences
 
@@ -20,14 +20,15 @@ description: "Single shared SettingsSurface across inline kind:settings Tabs and
 
 The settings registry exposes `settingValue` and `commitSetting` to individual controls. A failed write should leave the user able to identify the affected setting and host.
 
-## Single Settings surface (Tab and overlay)
+## Single ephemeral client-local Settings surface
 
-`app/frontend/src/components/settings-surface.tsx` (`SettingsSurface`) owns the single registry-driven settings implementation (`useSettingsRegistry`, `SettingsScopeProvider`, `SettingsScopeStrip`, `useSettingsAnchor`, and the 6 panels: `General`, `Appearance`, `Agents`, `Hosts`, `Shortcuts`, `All`). Two entry wrappers render this same component per Constitution IV:
+`app/frontend/src/components/settings-surface.tsx` (`SettingsSurface`) owns the single registry-driven settings implementation (`useSettingsRegistry`, `SettingsScopeProvider`, `SettingsScopeStrip`, `useSettingsAnchor`, and the 6 panels: `General`, `Appearance`, `Agents`, `Hosts`, `Shortcuts`, `All`). The modal `SettingsDialog` wrapper is retired; `SettingsTab` (`app/frontend/src/components/client-tabs/settings-tab.tsx`, `client:settings`) is the single entry point per Constitution IV:
 
-- **Inline `kind: settings` Tab (`mode="tab"`, `hideTabList`)**: `GridV2TabView` mounts `SettingsSurface` directly inside a Workspace Pane without `role="dialog"`, `aria-modal`, `useFocusTrap`, or `useOccludes("modal")`, keeping sibling split Panes (such as `[Settings Tab | Terminal Tab]`) interactive. `GridV2TabToolbar` projects the canonical 6 `SETTINGS_TABS` (`general`, `appearance`, `agents`, `hosts`, `shortcuts`, `all`), `adaptGridV2SettingsView` normalizes `tab.settings?.section` through `parseSettingsAddress` (defaulting to `"general"` and normalizing legacy `"connections"` and `"remote"` values to `"hosts"`), and in-Tab sub-navigation (`address` / `onNavigateAddress`, including `AgentsTabPanel`, `SettingsRemotePanel`, and `OpenAIMCPDisclosure`) updates and persists the Tab's `section` via `POST /api/grid/tabs/{tabId}/update` without opening a `?settings=` modal overlay. Inside `GridV2ShellEntry`, Sidebar `Settings`, `⌘,`, Pane `+ → Settings`, and Command Palette `Open Settings Tab` open or focus a `kind: settings` Tab.
-- **Modal `?settings=` overlay (`mode="dialog"`)**: `SettingsDialog` (`app/frontend/src/components/settings-dialog.tsx`) wraps `SettingsSurface` with modal backdrop, `role="dialog"`, `aria-modal`, `useFocusTrap`, `useOccludes("modal", true)`, header close button, and focus restoration for `?settings=` URL deep links and non-workspace routes (`/`, `/plan/$id`).
+- **Inline ephemeral client-local Tab (`mode="tab"`, `hideTabList`)**: `SettingsTab` mounts `SettingsSurface` inside the stage (`GridV2ClientTabPane`, or inline on `/plan/$id`) with zero `role="dialog"`, `aria-modal`, `useFocusTrap`, or `useOccludes("modal")`, allowing client-only `Split beside` next to a live Terminal pane with zero `POST /api/grid/tabs` (`state.db`) writes. Opening Settings from Sidebar `Settings`, `⌘,`, Pane `+ → Settings`, Command Palette `Open Settings Tab`, or `?settings=` focuses the single `client:settings` tab and synchronizes `?settings=<section>[#<item>]` bidirectionally with browser history (`SettingsDialogContext`).
+- **Host scope picker & offline parity**: `SettingsHostScopeContext` (`contexts/settings-host-scope-context.tsx`) renders a **Host** scope picker in the `SettingsTab` header that routes host-scoped panels (`General`, `Agents`, `All`) via `runWithHostConnection` without mutating `activeConnection`. When 0 hosts are connected or offline, the picker disables with an explanation and host-scoped panels skip network fetches, while App-scoped panels (`Hosts`, `Appearance`, `Shortcuts`) remain 100% functional — including editing `hosts.yaml` and toggling **Auto-start local server on app launch** (`localDaemon.autoStart` in `<userData>/prefs.json`) under **Hosts → This computer**.
+- **Legacy persisted `kind: settings` Tabs**: No entry point issues `POST /api/grid/tabs` with `kind: "settings"`. Existing `state.db` `kind: settings` rows from older builds still render via `SettingsSurface` (`mode="tab"`) and close cleanly.
 
-`settings-dialog.test.tsx`, `grid-v2-tab-view.test.tsx`, `grid-v2-pane-header.test.tsx`, `grid-v2-entry.test.tsx`, `settings-dialog.spec.ts`, `grid-v2-plan-settings-tabs.spec.ts`, and `grid-v2-plan-settings-tabs.demo.ts` verify inline Tab vs. overlay parity and canonical section persistence.
+`settings-tab.test.tsx`, `settings-dialog.test.tsx`, `grid-v2-entry.test.tsx`, `settings-dialog.spec.ts`, `grid-v2-plan-settings-tabs.spec.ts`, `client-tabs-and-offline-shell.spec.ts`, `offline-settings-tab.spec.ts`, and `client-settings-tab.demo.ts` (web + shell) verify online/offline parity, split-beside-terminal posture, Host scope routing, `localDaemon.autoStart` persistence, and zero `POST /api/grid/tabs` writes.
 
 ## Viewer preferences
 
@@ -43,8 +44,7 @@ Successful connection or removal refreshes the account list and notifies other c
 
 ## Design Decisions
 
-### Single Shared `SettingsSurface` Component
-**Decision**: Extract the inner registry-driven settings panels, scope provider, and anchor handling from `SettingsDialogBody` into one `SettingsSurface` component rendered inline inside `kind: settings` Tabs and wrapped in modal chrome by `SettingsDialog` (`?settings=`).
-**Why**: Constitution IV mandates strictly one registry-driven settings surface; sharing one component guarantees zero drift between Tab and overlay entry points while avoiding modal focus traps and occlusion when Settings is split beside a Terminal Tab.
-**Rejected**: Rendering a second simplified settings UI inside `kind: settings` Tabs (violates Constitution IV and drifts from the registry) or mounting `SettingsDialog` as an absolute overlay inside a Pane (focus trap and `useOccludes("modal")` break sibling split Panes).
-*Introduced by*: 261231-niwh-plan-settings-tabs
+### Single Ephemeral Client-Local `SettingsTab` Around `SettingsSurface`
+**Decision**: Mount the single registry-driven `SettingsSurface` (`mode="tab"`, zero `role="dialog"` / focus trap / `useOccludes("modal")`) inside one ephemeral client-local tab (`client:settings`) with a header Host scope picker (`SettingsHostScopeContext`), bidirectional `?settings=` sync, and offline App-scoped parity — retiring both the modal `SettingsDialog` overlay and new `POST /api/grid/tabs` `kind: settings` creation.
+**Why**: Persisting Settings in `state.db` failed offline (0 hosts connected) and polluted host Page state, while the modal `SettingsDialog` occluded sibling split Panes. One ephemeral client-local tab honors Constitution IV (strictly one settings surface), works offline, and splits beside live Terminals with zero host mutations.
+**Rejected**: Keeping a dual modal `SettingsDialog` + persisted `kind: settings` Tab split (occludes panes on deep links and fails offline) or adding a second simplified offline Settings UI (violates Constitution IV).

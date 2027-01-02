@@ -1,14 +1,21 @@
 ---
 type: memory
-description: "tmux layout snapshots, boot recovery cohorts, explicit agent resume and the boundary with live gmux recovery."
+description: "Grid Pages bulk post-reboot terminal Restore (gmuxd loss), agent resume metadata, and legacy tmux layout snapshots / boot recovery cohorts."
 ---
 # Layout snapshots
 
 **Domain**: grid
 
-## Identify what needs recovery
+## Grid Pages bulk post-reboot / engine-loss Restore (`gmuxd`)
 
-A Grid terminal that survives a service restart reconnects to its existing [gmux engine](/grid/terminal-lifetime.md). The snapshot subsystem in `app/backend/internal/snapshot` handles tmux layouts. Restoring a snapshot creates sessions and windows. It cannot recover an in-memory child process. Importing a tmux snapshot into Grid is a separate operation in `internal/gridstore/import_tmux.go`.
+A Grid terminal that survives a `gridd` service restart reconnects automatically to its existing [gmux engine](/grid/terminal-lifetime.md). When `gmuxd` dies (crash, `SIGKILL`, or host reboot), `app/backend/internal/gridpages/reconcile.go` detects missing PTYs without mutating durable layouts and surfaces `lost_terminal_count` on `ReconciledWorkspace` along with per-tab `restorable`, `last_cwd`, and optional `resumable_agent` (`app/backend/internal/gridpages/resume.go`, via gig-provided resume metadata).
+
+- **Bulk respawn API & CLI**: `POST /api/grid/tabs/respawn-batch` (`app/backend/internal/gridpages/respawn_batch.go`, `grid tab restore [tab_id...] [--all] [--resume] [--json]`) lazily restarts `gmuxd` and respawns each requested lost/exited terminal Tab in place — preserving `tab_<12>` IDs, Page split layouts, `cwd`s, and `host_operator_tab_id` / `plan_bindings.operator_tab_id` Operator bindings. Per-tab outcomes (`respawned`, `skipped`, `error`) report partial failures inline without rolling back successful respawns; `resume_agents: true` uses explicit gig resume commands and never replays arbitrary shell commands.
+- **UI workflow**: Whenever `lost_terminal_count > 0`, `GridV2Sidebar` displays a per-host **Restore N** pill (and `Cmd+K` exposes **Restore Lost Terminals (N)**) that opens the ephemeral `<host> · Host` client-local tab (`HostOverviewTab`) directly to the **Post-Reboot Restore** card (grouped by Page with checkboxes, `cwd`, `Resume <agent>` / `Fresh shell` badge, agent-resume toggle, `Respawn Selected`, inline partial-failure errors, and `Dismiss`).
+
+## tmux layout snapshots and boot cohorts
+
+The snapshot subsystem in `app/backend/internal/snapshot` handles legacy/imported tmux layouts. Restoring a tmux snapshot creates sessions and windows; it cannot recover an in-memory child process. Importing a tmux snapshot into Grid is a separate operation in `internal/gridstore/import_tmux.go`.
 
 ## Membership and storage
 

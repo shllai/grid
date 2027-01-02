@@ -95,6 +95,7 @@ Reads use `GET`; all mutations use `POST` and return `200 OK` on success (includ
 | `POST` | `/api/grid/tabs/{tabId}/move` | Same-host atomic Tab move (`new_page`, `page_top_left`, `tab_pane`, `split_tab`) |
 | `POST` | `/api/grid/tabs/{tabId}/close` | Explicitly close a Tab with atomic binding cleanup and ID retirement |
 | `POST` | `/api/grid/tabs/{tabId}/respawn` | Explicitly respawn a lost/exited terminal Tab keeping its ID and placement |
+| `POST` | `/api/grid/tabs/respawn-batch` | Bulk-respawn selected lost/exited terminal Tabs (`tab_ids`, optional `resume_agents`) preserving `tab_<12>` IDs, layouts, cwds, and Operator bindings with per-tab partial-failure results |
 | `GET` | `/api/grid/terminals` | List reconciled terminal Tabs addressed by `tab_<12>` |
 | `POST` | `/api/grid/terminals/{capture,send,await,kill}` | Terminal operations addressed strictly by `tab_<12>` |
 | `GET` | `/api/grid/plan-bindings` | Enumerate host `plan_bindings` and plan-scoped `plan_issue_links` |

@@ -6,9 +6,9 @@ Adding a host makes its existing Workspace available in the sidebar. It leaves t
 
 ## Two ways to add a host
 
-In **Settings → Hosts**, show **This computer** first, then **Other hosts**. Keep the local machine clearly identified even while viewing another server. Show local server status, Tailscale readiness and **Copy address** when a canonical HTTPS address is available. Guide the user through **Enable Tailscale**, sign-in, any device approval and certificate issuance. A successful login alone does not make an HTTPS endpoint ready.
+In **Settings → Hosts** (rendered inside the ephemeral client-local `Settings` tab, usable online or offline with 0 connected hosts), show **This computer** first, then **Other hosts**. Keep the local machine clearly identified even while viewing another server. Show local server status, the **Auto-start local server on app launch** toggle (`localDaemon.autoStart` in `<userData>/prefs.json`, default `true`), Tailscale readiness and **Copy address** when a canonical HTTPS address is available. Guide the user through **Enable Tailscale**, sign-in, any device approval and certificate issuance. A successful login alone does not make an HTTPS endpoint ready.
 
-Under **Other hosts**, offer **Link new host** and **Add existing host**. Surface the same actions from the sidebar and command palette. Remove SSH host registration, tunnel management and SSH connection records from Grid.
+Under **Other hosts**, offer **Link new host** and **Add existing host**. Surface the same actions from the sidebar, the `Welcome` client tab (State B), and command palette. Remove SSH host registration, tunnel management and SSH connection records from Grid.
 
 ### A. Link new host
 
@@ -50,7 +50,7 @@ Grid must work with no system Tailscale installation on either machine. Grid own
 
 Enabling Tailscale changes the advertised address without replacing the local Workspace or interrupting terminal streams. An embedded node belongs to the process running it. It does not give other applications on that computer a system-wide route. Distinguish **Can reach other hosts** from **This computer can receive links** in diagnostics.
 
-On an outage, keep saved remote hosts visible as disconnected. Never substitute localhost for a remote target. Keep local work and recovery settings usable. Follow the [origin lifecycle](grid-pages/api-v2.md) when disabling, renaming or restoring Tailscale. Only an active trusted origin can produce new shareable links. A remembered URL can be used to retry a connection.
+On an outage or host-specific failure (`auth_required`, `id_conflict`, `cert_error`, `version_incompatible`, `disconnected`), keep saved remote hosts visible and render **per-host Recovery** strictly inside the stage as an ephemeral client-local tab (`client:host-recovery:<hostKey>`) while all healthy alternate hosts remain interactive in the sidebar. Bearer tokens entered for `401` recovery stay strictly in memory (cleared immediately on submit, never persisted); `id_conflict` requires explicit **Replace Host Identity**; TLS `cert_error` fails closed with zero bypass. Never substitute localhost for a remote target. Keep local work and offline `Settings` (`hosts.yaml`, `Appearance`, `Shortcuts`) usable. Follow the [origin lifecycle](grid-pages/api-v2.md) when disabling, renaming or restoring Tailscale. Only an active trusted origin can produce new shareable links. A remembered URL can be used to retry a connection.
 
 ### Connections through local gridd
 
@@ -61,7 +61,7 @@ The supervised local `gridd` opens tailnet connections for Grid.app and the CLI 
 - Electron routes tailnet host sessions (`persist:grid-host:<hostId>`) via `session.setProxy({ mode: "fixed_servers", proxyRules, proxyBypassRules: "<local>" })` (avoiding `data:` PAC URLs under custom `grid-app://` origins), keeps direct non-tailnet HTTPS and loopback sessions on `mode: "direct"`, denies guest `webContents` in `app.on("login")`, and warms `HttpAuthCache` during initial `GET /api/health` negotiation via `net.request`.
 - Keep the original remote HTTPS origin throughout. The client authenticates the remote server, verifies its host ID and negotiates the API. Carry API calls, WebSockets, terminals and host resources over the same route. The local service has no role in remote scheduling, retries or workspace storage.
 - A local service restart rotates the transport port and token, immediately interrupts active connections using that node, and removes the stale descriptor on clean shutdown. Show one local connectivity problem, reconnect each host and reconcile [uncertain operations](api.md#resolve-ambiguous-operations). Remote work continues. An individual VM outage affects only that VM.
-- Grid.app can resolve a registered Tab link internally. An external browser needs its own route to the origin before it can load the launch page. Provide **Open link in Grid** by pasting the HTTPS URL when the browser has no route. Keep the shared link unchanged.
+- Grid.app can resolve a registered Tab link internally. An external browser needs its own route to the origin before it can load the launch page. Provide **Open link in Grid** via **Command Palette (`Cmd+K`)** and the desktop **Hosts → Open Link in Grid…** menu (never as a startup hero CTA on Welcome) by pasting the HTTPS URL when the browser has no route. Keep the shared link unchanged.
 
 ## Storage and identity
 
