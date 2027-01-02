@@ -252,7 +252,7 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
    * 2. Seed `hosts.json` with `host-a` (`https://host-a.example.org`, active) and `host-b` (`https://host-b.example.org`).
    * 3. Launch bundled Electron, navigate `host-a` to `tabA2` (`pageA2`), and confirm `tabA2` is focused.
    * 4. Emit `grid://open?url=https%3A%2F%2Fhost-b.example.org%2F<tabB>` via `open-url`.
-   * 5. Verify `host-b` presents the normal `401` auth prompt (`bundled-auth-form`), submit `secret-token-b`, and verify `host-b` focuses `tabB`.
+   * 5. Verify `host-b` presents the normal `401` auth prompt (`host-recovery-auth-form`), submit `secret-token-b`, and verify `host-b` focuses `tabB`.
    * 6. Switch back to `host-a` and verify `host-a` preserved `pageA2` and `tabA2`.
    */
   test("grid://open switches cross-host, retains 401 auth, and preserves previous host layout", async () => {
@@ -325,9 +325,9 @@ test.describe("Desktop shell canonical Tab link & grid://open handoff", () => {
     });
 
     // Normal 401 auth prompt must be retained (no auth bypass).
-    await expect(winB.getByTestId("bundled-auth-form")).toBeVisible({ timeout: READY_TIMEOUT });
-    await winB.getByTestId("bundled-auth-token-input").fill("secret-token-b");
-    await winB.getByTestId("bundled-auth-submit").click();
+    await expect(winB.getByTestId("host-recovery-auth-form")).toBeVisible({ timeout: READY_TIMEOUT });
+    await winB.getByTestId("host-recovery-auth-token-input").fill("secret-token-b");
+    await winB.getByTestId("host-recovery-auth-submit").click();
 
     await expect(winB.getByTestId("grid-v2-shell")).toHaveAttribute(
       "data-focused-tab-id",

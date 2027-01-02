@@ -74,6 +74,17 @@ export function isTailnetHostAddress(raw: string): boolean {
   }
 }
 
+/** True when `origin` resolves to loopback (`localhost`, `127.*`, `::1`). */
+export function isLoopbackOrigin(origin: string): boolean {
+  if (!origin) return false;
+  try {
+    const h = new URL(origin).hostname.toLowerCase();
+    return h === "localhost" || h === "::1" || h === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(h);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Normalize an **Add existing host** input:
  * - Accepts a bare `*.ts.net` FQDN and expands it to `https://<fqdn>`

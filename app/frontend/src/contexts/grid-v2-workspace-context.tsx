@@ -338,6 +338,8 @@ export function formatHostStatusLabel(entry: Pick<GridV2HostEntry, "status" | "i
         return "Connecting…";
       case "auth_required":
         return "Auth required";
+      case "id_conflict":
+        return "ID conflict";
       case "cert_error":
         return "Cert error";
       case "version_incompatible":

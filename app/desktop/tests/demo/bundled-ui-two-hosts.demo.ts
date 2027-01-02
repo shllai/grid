@@ -77,7 +77,7 @@ base("bundled electron UI offline boot -> two gridd hosts -> interrupt A while t
 
     app = await launchShell(profile, { args: ["--bundled-ui"] });
     const offlinePage = await findPage(app, (url) => url.startsWith(`${BUNDLED_ORIGIN}/`), READY_TIMEOUT);
-    await expect(offlinePage.getByTestId("bundled-offline-title")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(offlinePage.getByTestId("welcome-zero-hosts-title")).toBeVisible({ timeout: READY_TIMEOUT });
 
     const outFile = recordingPath();
     if (outFile) {
@@ -86,7 +86,7 @@ base("bundled electron UI offline boot -> two gridd hosts -> interrupt A while t
     await beat(offlinePage, 900);
 
     // Connect Host A from the offline UI's Add Host form.
-    const form = offlinePage.getByTestId("bundled-offline-add-host-form");
+    const form = offlinePage.getByTestId("welcome-add-host-form");
     await form.getByLabel("Host name").fill("Host A");
     await pace(offlinePage);
     await form.getByLabel("Host URL").fill(daemonA.origin);

@@ -163,7 +163,11 @@ test("the disconnected screen's title rows drag", async () => {
     env: { GRID_DESKTOP_SKIP_PROTOCOL_REGISTER: "1" },
   });
   page = await findPage(app, (url) => url.startsWith("grid-app://ui"), READY_TIMEOUT);
-  await expect(page.getByTestId("bundled-disconnected-title")).toBeVisible({ timeout: READY_TIMEOUT });
+  await expect(page.getByTestId("host-recovery-title")).toHaveAttribute(
+    "data-recovery-kind",
+    "disconnected",
+    { timeout: READY_TIMEOUT },
+  );
   await expect(page.getByTestId("shell-titlebar-strip")).toHaveAttribute("data-single-bar", "true");
   await expect(page.locator("header")).toHaveCount(0);
   const points = await expectRestingRegion();

@@ -105,7 +105,8 @@ test.describe("SHL-226 Desktop Registry v2 Cutover & SSH Retirement", () => {
     activeApps.push(app);
 
     const page = await waitForBundledPage(app);
-    await expect(page.getByTestId("bundled-offline-title")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(page.getByTestId("welcome-zero-hosts-title")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(page.getByTestId("grid-sidebar")).toBeVisible();
 
     // Zero SSH preload APIs and zero active hosts (never turned into localhost!).
     const bridgeAudit = await page.evaluate(async () => {
@@ -134,7 +135,7 @@ test.describe("SHL-226 Desktop Registry v2 Cutover & SSH Retirement", () => {
     });
 
     // Former SSH user gets a direct "Add HTTPS address" button that pre-fills the URL form.
-    await expect(page.getByTestId("bundled-retired-ssh-notice")).toBeVisible();
+    await expect(page.getByTestId("welcome-retired-ssh-notice")).toBeVisible();
     expect(page.getByTestId("bundled-add-mode-ssh")).toHaveCount(0);
     await page.getByTestId("retired-ssh-add-ubuntu@gpu-vm").click();
     await expect(page.getByLabel("Host URL")).toHaveValue("https://gpu-vm.tail1234.ts.net");
@@ -142,7 +143,7 @@ test.describe("SHL-226 Desktop Registry v2 Cutover & SSH Retirement", () => {
 
     // Dismiss clears the retired notice and persists in prefs.json without touching hosts.json.
     await page.getByTestId("retired-ssh-dismiss-ubuntu@gpu-vm").click();
-    await expect(page.getByTestId("bundled-retired-ssh-notice")).toHaveCount(0);
+    await expect(page.getByTestId("welcome-retired-ssh-notice")).toHaveCount(0);
     expect(readFileSync(legacyHostsJsonPath, "utf8")).toBe(legacyContent);
     expect(existsSync(join(profile, "hosts.yaml"))).toBe(false);
     expect(existsSync(join(profile, "prefs.json"))).toBe(true);
@@ -298,11 +299,14 @@ test.describe("SHL-226 Desktop Registry v2 Cutover & SSH Retirement", () => {
 
     const page = await waitForBundledPage(app);
 
-    // Must STOP with id_conflict before sending work!
-    await expect(page.getByTestId("bundled-id-conflict-title")).toBeVisible({
-      timeout: READY_TIMEOUT,
-    });
-    await expect(page.getByTestId("bundled-host-status-code")).toContainText("host_id_mismatch");
+    // Must STOP with id_conflict before sending work while sidebar stays live!
+    await expect(page.getByTestId("host-recovery-title")).toHaveAttribute(
+      "data-recovery-kind",
+      "id_conflict",
+      { timeout: READY_TIMEOUT },
+    );
+    await expect(page.getByTestId("host-recovery-code")).toContainText("host_id_mismatch");
+    await expect(page.getByTestId("grid-sidebar")).toBeVisible();
 
     // Local deduplication: only ONE entry appears (never a duplicate for localCanonical).
     const beforeHosts = await page.evaluate(async () => {
@@ -313,7 +317,7 @@ test.describe("SHL-226 Desktop Registry v2 Cutover & SSH Retirement", () => {
     expect(beforeHosts.hosts[0].url).toBe(daemon.origin);
 
     // Confirm replacement -> updates hostId to realHostId and connects cleanly!
-    await page.getByTestId("bundled-host-replace-identity").click();
+    await page.getByTestId("host-recovery-replace-identity").click();
     await expect(page.locator('[data-page-title="verified-ws"]')).toBeVisible({
       timeout: READY_TIMEOUT,
     });

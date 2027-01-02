@@ -333,6 +333,82 @@ function GridV2InnerShell({
     closeClientTabsWhere,
   ]);
 
+  // Non-blocking Per-Host Recovery in multi-host mode: when the user selects an
+  // unavailable host (`auth_required`, `id_conflict`, `cert_error`,
+  // `version_incompatible`, `disconnected`, `offline`), open its ephemeral
+  // recovery tab strictly inside the stage while keeping all other hosts in
+  // GridV2Sidebar live and clickable.
+  const autoOpenedRecoveryHostRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!hasExplicitHosts && hostConn.mode === "bundled") return;
+    if (activeHostEntry && !activeHostEntry.available) {
+      if (autoOpenedRecoveryHostRef.current !== activeHostEntry.hostKey) {
+        autoOpenedRecoveryHostRef.current = activeHostEntry.hostKey;
+        const opened = openClientTab({
+          kind: "host-recovery",
+          hostKey: activeHostEntry.hostKey,
+          hostId: activeHostEntry.hostId,
+          hostName: activeHostEntry.name,
+          meta: { autoHostRecovery: true },
+        });
+        closeClientTabsWhere(
+          (t) => t.meta?.autoHostRecovery === true && t.id !== opened.id,
+        );
+      }
+      return;
+    }
+    if (autoOpenedRecoveryHostRef.current !== null) {
+      autoOpenedRecoveryHostRef.current = null;
+      closeClientTabsWhere((t) => t.meta?.autoHostRecovery === true);
+    }
+  }, [
+    hasExplicitHosts,
+    hostConn.mode,
+    activeHostEntry,
+    openClientTab,
+    closeClientTabsWhere,
+  ]);
+
+  // State C Welcome / Get Started: when a connected host has 0 Pages, open the
+  // ephemeral Welcome tab (closable anytime without reopen loop) and
+  // automatically yield/close it as soon as the user opens a Tab / Page.
+  const autoOpenedZeroPagesHostRef = useRef<string | null>(null);
+  useEffect(() => {
+    const isConnectedZeroPages = Boolean(
+      activeHostEntry?.available &&
+        workspace &&
+        pages.length === 0 &&
+        !loading &&
+        !tabResolveError &&
+        !resolvingTarget,
+    );
+    if (isConnectedZeroPages) {
+      if (autoOpenedZeroPagesHostRef.current !== hostKey) {
+        autoOpenedZeroPagesHostRef.current = hostKey;
+        openClientTab({ kind: "welcome", meta: { autoZeroPages: true } });
+      }
+      return;
+    }
+    if (pages.length > 0) {
+      autoOpenedZeroPagesHostRef.current = null;
+      closeClientTabsWhere(
+        (t) => t.id === "client:welcome" && t.meta?.autoZeroPages === true,
+      );
+    } else if (!activeHostEntry?.available) {
+      autoOpenedZeroPagesHostRef.current = null;
+    }
+  }, [
+    activeHostEntry?.available,
+    workspace,
+    pages.length,
+    loading,
+    tabResolveError,
+    resolvingTarget,
+    hostKey,
+    openClientTab,
+    closeClientTabsWhere,
+  ]);
+
   // Resolve and focus initial `/tab_<12>` or canonical HTTPS URL without falling back on error.
   useEffect(() => {
     if (!initialTargetUrl && !initialTabId) {
@@ -488,6 +564,9 @@ function GridV2InnerShell({
 
   const openPlanSpec = useCallback(
     (spec: NewTabSpec, anchorTabId: string | null) => {
+      if (clientTabs.activeClientTab?.kind === "welcome" && !clientTabs.splitBeside) {
+        clientTabs.focusClientTab(null);
+      }
       if (anchorTabId && workspace?.tabs[anchorTabId]) {
         void ctx.createTabInAnchorPane(anchorTabId, spec, { focus: true });
       } else if (selectedPage) {
@@ -496,7 +575,7 @@ function GridV2InnerShell({
         void ctx.createSoloPage(spec, { select: true });
       }
     },
-    [ctx, selectedPage, workspace?.tabs],
+    [clientTabs, ctx, selectedPage, workspace?.tabs],
   );
 
   const handlePickPlanForTab = useCallback(
@@ -595,6 +674,9 @@ function GridV2InnerShell({
         setPlanPickerTarget({ open: true, anchorTabId: null });
         return;
       }
+      if (clientTabs.activeClientTab?.kind === "welcome" && !clientTabs.splitBeside) {
+        clientTabs.focusClientTab(null);
+      }
       const spec = defaultSpecForKind(kind);
       if (selectedPage) {
         void ctx.createFocusedTab(selectedPage.id, spec, { focus: true });
@@ -602,7 +684,7 @@ function GridV2InnerShell({
         void ctx.createSoloPage(spec, { select: true });
       }
     },
-    [ctx, selectedPage],
+    [clientTabs, ctx, selectedPage],
   );
 
   const handleCreateTabInPane = useCallback(
@@ -1508,10 +1590,28 @@ function GridV2InnerShell({
                   onClearHostOperator={handleClearHostOperator}
                   onAssignPlanOperator={handleAssignPlanOperator}
                   onClearPlanOperator={handleClearPlanOperator}
+                  onOpenPlanPicker={() =>
+                    setPlanPickerTarget({ open: true, anchorTabId: null })
+                  }
                 />
               ) : clientTabs.activeClientTab ? (
-                <div className="flex-1 min-h-0 min-w-0 p-2 flex flex-col">
-                  <GridV2ClientTabPane canSplitBeside={false} />
+                <div
+                  data-testid={
+                    activeHostEntry &&
+                    !activeHostEntry.available &&
+                    clientTabs.activeClientTab.kind === "host-recovery"
+                      ? "grid-v2-host-offline-stage"
+                      : undefined
+                  }
+                  className="flex-1 min-h-0 min-w-0 p-2 flex flex-col"
+                >
+                  <GridV2ClientTabPane
+                    canSplitBeside={false}
+                    unresolvedTabId={initialTabId}
+                    onOpenPlanPicker={() =>
+                      setPlanPickerTarget({ open: true, anchorTabId: null })
+                    }
+                  />
                 </div>
               ) : hosts.length === 0 ? (
                 <div
@@ -1587,9 +1687,27 @@ function GridV2InnerShell({
               ) : (
                 <div
                   data-testid="grid-v2-empty"
-                  className="flex-1 flex items-center justify-center text-xs text-text-muted"
+                  className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-xs text-text-muted"
                 >
-                  No Pages on this host. Click + in the sidebar to create one.
+                  <div>No Pages on this host. Click + in the sidebar to create one.</div>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="grid-v2-empty-new-terminal"
+                      onClick={() => handleCreateTabInFocusedOrTopLeft("terminal")}
+                      className="rounded border border-border px-3 py-1 text-xs text-text-primary hover:bg-bg-hover"
+                    >
+                      New Terminal
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="grid-v2-empty-open-welcome"
+                      onClick={handleOpenWelcomeTab}
+                      className="rounded border border-border px-3 py-1 text-xs text-text-primary hover:bg-bg-hover"
+                    >
+                      Open Welcome
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

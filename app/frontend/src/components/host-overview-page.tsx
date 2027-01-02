@@ -16,6 +16,7 @@ import {
 import { CreateWorkspaceDialog } from "@/components/create-workspace-dialog";
 import type { PaletteAction } from "@/components/command-palette";
 import { controlClass } from "@/components/control";
+import { OpenLinkDialog } from "@/components/desktop-shell/open-link-dialog";
 import { GridV2ClientTabPane } from "@/components/grid/v2/grid-v2-client-tab-pane";
 import { GridV2Sidebar } from "@/components/grid/v2/grid-v2-sidebar";
 import { HostMetrics } from "@/components/host-metrics";
@@ -42,6 +43,7 @@ import {
 } from "@/lib/grid-v2-display-name";
 import { useHostConnection } from "@/lib/host-connection";
 import { shortHostLabel } from "@/lib/host-label";
+import { onShellDeepLinkPromptOpen } from "@/lib/shell";
 import { displayVersion } from "@/lib/palette/version";
 import {
   getOpenWorkspacesForRepo,
@@ -142,6 +144,12 @@ export function HostOverviewPage() {
   ]);
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
+  const [openLinkOpen, setOpenLinkOpen] = useState(false);
+  useEffect(() => {
+    return onShellDeepLinkPromptOpen(() => {
+      setOpenLinkOpen(true);
+    });
+  }, []);
   const [hopData, setHopData] = useState<HopReposResponse>({ status: "missing", repos: [] });
   const [hopScanOpen, setHopScanOpen] = useState(false);
   const [hopScanDir, setHopScanDir] = useState("~/code");
@@ -955,6 +963,11 @@ export function HostOverviewPage() {
           onClose={() => setShowCreateDialog(false)}
         />
       )}
+
+      <OpenLinkDialog
+        open={openLinkOpen}
+        onClose={() => setOpenLinkOpen(false)}
+      />
     </div>
   );
 }

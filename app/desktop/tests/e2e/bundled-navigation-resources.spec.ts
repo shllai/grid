@@ -153,7 +153,7 @@ test.describe("Bundled Desktop Navigation, Resources & Popouts", () => {
     activeApps.push(app);
 
     const offlinePage = await findPage(app, (u) => u.startsWith(`${BUNDLED_ORIGIN}/`), READY_TIMEOUT);
-    await expect(offlinePage.getByTestId("bundled-offline-title")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(offlinePage.getByTestId("welcome-zero-hosts-title")).toBeVisible({ timeout: READY_TIMEOUT });
 
     // Local daemon controls report not installed (optional) and do not block.
     const daemonCheck = await offlinePage.evaluate(async () => {
@@ -164,7 +164,7 @@ test.describe("Bundled Desktop Navigation, Resources & Popouts", () => {
     expect(daemonCheck.status?.installed).toBe(false);
 
     // Connect direct VM from offline form.
-    const form = offlinePage.getByTestId("bundled-offline-add-host-form");
+    const form = offlinePage.getByTestId("welcome-add-host-form");
     await form.getByLabel("Host name").fill("Direct VM");
     await form.getByLabel("Host URL").fill(daemonDirect.origin);
     await form.getByRole("button", { name: "Connect Host" }).click();

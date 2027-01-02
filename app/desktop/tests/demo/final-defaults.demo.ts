@@ -71,7 +71,7 @@ base("default packaged Grid.app -> headless gridd -> restart gridd -> gmuxd term
       env: { GRID_DESKTOP_BUNDLED_UI: "" },
     });
     const offlinePage = await findPage(app, (url) => url.startsWith(`${BUNDLED_ORIGIN}/`), READY_TIMEOUT);
-    await expect(offlinePage.getByTestId("bundled-offline-title")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(offlinePage.getByTestId("welcome-zero-hosts-title")).toBeVisible({ timeout: READY_TIMEOUT });
 
     const outFile = recordingPath();
     if (outFile) {
@@ -79,7 +79,7 @@ base("default packaged Grid.app -> headless gridd -> restart gridd -> gmuxd term
     }
     await beat(offlinePage, 700);
 
-    const form = offlinePage.getByTestId("bundled-offline-add-host-form");
+    const form = offlinePage.getByTestId("welcome-add-host-form");
     await form.getByLabel("Host name").fill("Headless Host");
     await pace(offlinePage);
     await form.getByLabel("Host URL").fill(daemon.origin);

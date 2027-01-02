@@ -317,7 +317,8 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
    * Steps:
    * 1. Seed an empty `hosts.json` (`activeId: null`, zero hosts) and launch
    *    Electron with `--bundled-ui`.
-   * 2. Verify `grid-app://ui/` renders `bundled-offline-title` with zero
+   * 2. Verify `grid-app://ui/` renders the Welcome zero-hosts client-local tab
+   *    (`welcome-zero-hosts-title`) alongside a live `grid-sidebar` with zero
    *    uncaught page errors and zero console errors.
    * 3. Fetch `grid-app://ui/api/health` and `grid-app://ui/../../etc/passwd`
    *    from the page and verify both return HTTP 404 JSON.
@@ -335,7 +336,9 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
-    await expect(page.getByTestId("bundled-offline-title")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(page.getByTestId("welcome-zero-hosts-title")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(page.getByTestId("grid-sidebar")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open link in Grid" })).toHaveCount(0);
     expect(pageErrors).toEqual([]);
 
     const probes = await page.evaluate(async () => {
@@ -567,10 +570,12 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
    *
    * Steps:
    * 1. Launch `--bundled-ui` bound to the self-signed HTTPS stub and assert
-   *    `bundled-host-status` enters `cert_error` with no bypass option.
-   * 2. Switch to the incompatible-version stub (`api: { min: 99, max: 99 }`),
-   *    assert `version_incompatible`, and verify zero WebSocket upgrade attempts.
-   * 3. Switch the stub to accept `/api/health` (`1..1`) while returning HTTP
+   *    `host-recovery-tab` renders strictly inside the stage in `cert_error`
+   *    with no bypass option while `grid-sidebar` stays live and clickable.
+   * 2. Click the incompatible-version host directly in the live sidebar
+   *    (`ver-bad`, `api: { min: 99, max: 99 }`), assert `version_incompatible`,
+   *    and verify zero WebSocket upgrade attempts.
+   * 3. Switch the stub to accept `/api/health` (`2..2`) while returning HTTP
    *    `426` on `POST`, retry, trigger a `POST` via `createGridWorkspace`, and
    *    assert `HostConnection` transitions fail-closed to `version_incompatible`.
    */
@@ -589,30 +594,36 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
     const app = await launchBundled(profile);
     const page = await findPage(app, (url) => url.startsWith(`${BUNDLED_ORIGIN}/`), READY_TIMEOUT);
 
-    // 1. Self-signed TLS failure -> cert_error
-    await expect(page.getByTestId("bundled-cert-error-title")).toBeVisible({
-      timeout: READY_TIMEOUT,
-    });
-    await expect(page.getByTestId("bundled-host-status")).toHaveAttribute(
+    // 1. Self-signed TLS failure -> cert_error inside stage while sidebar stays live & clickable
+    await expect(page.getByTestId("host-recovery-tab")).toHaveAttribute(
       "data-status",
       "cert_error",
+      { timeout: READY_TIMEOUT },
     );
+    await expect(page.getByTestId("host-recovery-title")).toHaveAttribute(
+      "data-recovery-kind",
+      "cert_error",
+    );
+    await expect(page.getByTestId("grid-sidebar")).toBeVisible();
+    await expect(page.getByTestId(`grid-v2-host-btn-${verBadId}`)).toBeVisible();
 
-    // 2. Incompatible /api/health API version -> version_incompatible, zero WS upgrades
-    await page.evaluate((id) => (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch(id), verBadId);
+    // 2. Switch via live sidebar to incompatible /api/health API version -> version_incompatible, zero WS upgrades
+    await page.getByTestId(`grid-v2-host-btn-${verBadId}`).click();
     const verPage = await waitForBundledPage(app, async (p) => {
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string }> } } }).gridShell.host.get())) as { hostId: string };
       return b.hostId === verBadId;
     });
-    await expect(verPage.getByTestId("bundled-version-error-title")).toBeVisible({
-      timeout: READY_TIMEOUT,
-    });
+    await expect(verPage.getByTestId("host-recovery-title")).toHaveAttribute(
+      "data-recovery-kind",
+      "version_incompatible",
+      { timeout: READY_TIMEOUT },
+    );
     expect(faultServer.getWsAttemptCount()).toBe(wsBefore);
 
     // 3. HTTP 426 on mutating POST -> transitions HostConnection to version_incompatible
     faultServer.setMode("reject_426_writes");
-    await verPage.getByTestId("bundled-host-retry").click();
-    await expect(verPage.getByTestId("bundled-host-status")).toHaveCount(0, {
+    await verPage.getByTestId("host-recovery-retry").click();
+    await expect(verPage.getByTestId("host-recovery-tab")).toHaveCount(0, {
       timeout: READY_TIMEOUT,
     });
 
@@ -620,10 +631,12 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
     await verPage.getByRole("textbox", { name: "Workspace name" }).fill("trigger-426");
     await verPage.getByRole("button", { name: "Create" }).click();
 
-    await expect(verPage.getByTestId("bundled-version-error-title")).toBeVisible({
-      timeout: READY_TIMEOUT,
-    });
-    await expect(verPage.getByTestId("bundled-host-status")).toHaveAttribute(
+    await expect(verPage.getByTestId("host-recovery-title")).toHaveAttribute(
+      "data-recovery-kind",
+      "version_incompatible",
+      { timeout: READY_TIMEOUT },
+    );
+    await expect(verPage.getByTestId("host-recovery-tab")).toHaveAttribute(
       "data-status",
       "version_incompatible",
     );
