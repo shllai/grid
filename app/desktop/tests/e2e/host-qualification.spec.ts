@@ -571,7 +571,7 @@ test.describe("SHL-235 Packaged Desktop + CLI Host Qualification", () => {
       await expect(pageA.getByTestId("grid-local-transport-banner")).toHaveCount(0);
 
       // VM-A workspace fetch still works while VM-B is down.
-      const cliVmAWhileBDown = JSON.parse(runCli(["grid", "workspace", "show", "--json"])) as {
+      const cliVmAWhileBDown = JSON.parse(runCli(["workspace", "show", "--json"])) as {
         ok: boolean;
         result: { workspace: { host_id: string } };
       };
