@@ -14,11 +14,11 @@ One standard, not two: whether the target pane runs a shell or an agent TUI is a
 
 | Need | Channel | Why this channel |
 |------|---------|------------------|
-| **Write** (message, answer, keystroke) | `grid mux send` (plain / `--answer` / `--force` / `--no-enter` / `--key` / stdin `-`) | Gated on the peer's agent state, paste-probed before Enter, non-submission detected after |
-| **Read: screen** | `grid mux capture` | The painted frame + reconciled state — the *only* screen truth for alt-screen TUIs |
-| **Read: state** | `grid mux await`, `grid mux panes`, `grid mux process` | Lifecycle without scraping |
+| **Write** (message, answer, keystroke) | `grid term send` (plain / `--answer` / `--force` / `--no-enter` / `--key` / stdin `-`) | Gated on the peer's agent state, paste-probed before Enter, non-submission detected after |
+| **Read: screen** | `grid term capture` | The painted frame + reconciled state — the *only* screen truth for alt-screen TUIs |
+| **Read: state** | `grid term await`, `grid term list` (`panes`) | Lifecycle without scraping |
 | **Read: results** | **Artifact files** you tell the worker to write (a result file at an agreed path, awaited with `await --file`) | Agent TUIs run alt-screen with zero scrollback, so reading a transcript off the screen is structurally impossible — artifact-first is a consequence, not a preference |
-| **Wait** | `grid mux await` (`--until` / `--any` / `--file` / `--ready`), composed `grid mux send --await` | Event-shaped: first sweep runs before any sleep, one wake per invocation, fleet wake under `--any` |
+| **Wait** | `grid term await` (`--until` / `--file` / `--after-active`), composed `grid term send --await` | Event-shaped: first sweep runs before any sleep, one wake per invocation |
 | **Conversation** (multi-turn, cross-provider) | An MCP bridge (e.g. `codex mcp-server`) | Tool-mediated dialogue is not pane-driving |
 
 Two habits fall out of the matrix: tell a worker **where to write its result** and wait on the file (never scrape the screen for output), and use `capture` to *judge* a screen, not to *parse* one.
@@ -27,29 +27,12 @@ Two habits fall out of the matrix: tell a worker **where to write its result** a
 
 A freshly spawned agent TUI is not necessarily safe to type into: it may still be booting, or parked behind a first-run wall — a trust dialog, survey, theme picker, or login screen — that eats or misroutes anything delivered. The composite is **open bare → classify → answer → verified deliver**, with a strict split of labor.
 
-**Classification is mechanical and Grid-owned.** `grid mux await --ready %N` is the readiness gate. It reports one of:
-
-| Report | Meaning | Your move |
-|--------|---------|-----------|
-| `ready %N (state)` | A reconciled agent state exists — hooks fired, the TUI is up. Nothing was typed into the pane | Deliver |
-| `ready %N (echo)` | A sentinel echoed as the sole input in a recognized empty composer and one Ctrl-U removed it | Deliver with `send --force` |
-| `settled %N` | The screen is stable and the composer could not be identified. Grid observed it without typing | Capture the pane before acting |
-| `parked %N` | Claude Code's `Not logged in · Run /login` notice is visible. The notice is on stderr | Inspect the wall |
-| `narrow %N (WxH)` | The pane is below the 80×20 readiness floor (either dimension), so the probe cannot be trusted; nothing was typed. Exit 0 — classification succeeded; the geometry and remedy are on stderr | Resize or relocate the pane (a bigger window or column), then re-run `await --ready` |
-| `running` | `--timeout` expired — the timeout bounds YOU, never the pane | Re-arm or escalate |
-| `gone` | The pane died (exit 1) | Respawn or report |
-
-`booting` never returns: the wait blocks through boot churn and ends on `ready`, `settled`, `parked`, `narrow`, `gone`, timeout, or an uncertain probe.
-
-**The scope rule.** The sentinel probe is typed only into **pre-delivery** panes — no agent state yet, nothing yet delivered. Against a live delivered worker, readiness verbs are illegal: a sentinel typed into a working agent's composer corrupts its next input. Once you have delivered, switch channels — wait with `await --until` / `await --file`, look with `capture`.
-
-**Judgment is caller-side.** Grid classifies; it never auto-answers a wall. Read the capture after `settled` and the notice after `parked`. Once you identify a trust prompt or picker, use the standard write channel:
+**Classification is mechanical and Grid-owned.** Inspect a booting terminal Tab with `grid term capture --classify --json` and wait with `grid term await`:
 
 ```sh
-grid mux await --ready %5          # → settled %5 if the composer is opaque
-grid mux capture %5                # look closer if the snippet isn't enough
-grid mux send %5 --key Enter       # accept a trust prompt
-grid mux send %5 --key Down        # move a picker selection
+grid term capture tab_7kf3m9x2qp4d --lines 20 --classify --json
+grid term send tab_7kf3m9x2qp4d --key Enter       # accept a trust prompt
+grid term send tab_7kf3m9x2qp4d --key Down        # move a picker selection
 ```
 
 **Login and credential walls escalate to a human — never answer them.**
@@ -57,36 +40,30 @@ grid mux send %5 --key Down        # move a picker selection
 **The hook-less pairing.** An agent without hooks never carries agent state, so plain `send` (which gates on it) is not the follow-up — `--force` is:
 
 ```sh
-grid mux await --ready %5
-# After a ready report:
-grid mux send --force %5 '<prompt>'
+grid term capture tab_7kf3m9x2qp4d
+grid term send --force tab_7kf3m9x2qp4d '<prompt>'
 ```
-
-Branch on the report word. `settled`, `parked`, and `narrow` also exit 0. The safety net if you get this wrong: `send`'s echo probe fails closed on any screen that does not echo the paste — no Enter, text staged, exit 1.
 
 ## Ask-and-wait, fleets, and answers
 
-- **One round trip**: `grid mux send %5 "review this plan" --await` delivers, then blocks until the peer goes `idle` or `waiting` (asks back). Prefer it over separate `send` + `await`.
-- **Structured receipts**: both verbs take `--json` — `send` returns `{"report","target","server","enter"}` (a nested `await` receipt under `--await`), `await` returns `{"report","target"?,"elapsed_ms","detail"?,"hint"?}` — the same report words as machine fields, so scripts branch without parsing a line (`running` is a success carrying `hint:"call again"`; `gone` is `ok:false` with `reason:"gone"`).
-- **Fleet wake**: `grid mux await --any %1 %5 %9 --until waiting,idle` wakes on the FIRST pane needing attention — block on many agents instead of polling each.
-- **Answering a question**: a `waiting` agent refuses plain sends; `grid mux send %5 "yes, go ahead" --answer` is the reply channel (the send IS the answer).
+- **One round trip**: `grid term send tab_7kf3m9x2qp4d "review this plan" --await` delivers, then blocks until the peer goes `idle` or `waiting` (asks back). Prefer it over separate `send` + `await`.
+- **Structured receipts**: both verbs take `--json` — `send` returns `{"report","target","server","enter"}` (a nested `await` receipt under `--await`), `await` returns `{"report","target"?,"elapsed_ms","hint"?}` — the same report words as machine fields, so scripts branch without parsing a line (`running` is a success carrying `hint:"call again"`).
+- **Answering a question**: a `waiting` agent refuses plain sends; `grid term send tab_7kf3m9x2qp4d "yes, go ahead" --answer` is the reply channel (the send IS the answer).
 - **Never interrupt `active`**: the gate refuses plain and `--answer` sends to a working agent; that refusal is the convention, not an obstacle.
 
 ## Paste-a-URL handoff pattern
 
-Grid Pages canonical Tab URLs (`https://<fqdn>[:port]/tab_<12>`, or bare `tab_<12>`) and optional tmux URLs / slash shorthand (`https://<host>/{server}/{N}[#%P | #tty]`, `[host/]{server}/@N[/tty]`, `[host/]{server}/%N`) work verbatim in target position on `grid mux capture`, `grid mux send`, and `grid mux await` — no manual `--host` or `-L` translation:
+Grid Pages canonical Tab URLs (`https://<fqdn>[:port]/tab_<12>`, or bare `tab_<12>`) work verbatim in target position on `grid term capture`, `grid term send`, `grid term await`, `grid term kill`, and `grid term respawn` — no manual `--host` translation:
 
 ```sh
-grid tab url                                                             # quote your own URL when handing off
-grid tab url --pane                                                      # include #%P when a tmux tab has split panes
-grid mux capture https://grid-loom2.tail1234.ts.net/tab_7kf3m9x2qp4d --lines 40  # read a Grid Pages Tab directly
-grid mux send    https://grid-loom2.tail1234.ts.net/tab_7kf3m9x2qp4d "rebase onto main"
-grid mux await   loom2/grid/@12 --until idle,waiting                     # optional tmux shorthand via hosts.yaml alias
+grid tab url                                                                       # quote your own URL when handing off
+grid term capture https://grid-loom2.tail1234.ts.net/tab_7kf3m9x2qp4d --lines 40   # read a Grid Pages Tab directly
+grid term send    https://grid-loom2.tail1234.ts.net/tab_7kf3m9x2qp4d "rebase onto main"
+grid term await   https://grid-loom2.tail1234.ts.net/tab_7kf3m9x2qp4d --until idle,waiting
 ```
 
-- **Quote your own `grid tab url`** when messaging a peer or handing work off so the recipient can reply or inspect your Tab directly (non-`tty` tmux surface URLs like `#web/2` or `#code` are rejected by `grid mux`).
-- **Origin matching & `hosts.yaml` aliases**: Grid Pages `https://<fqdn>[:port]/tab_<12>` URLs match strictly against origins registered in `~/.config/grid/hosts.yaml`; `[host/]` aliases also resolve via `hosts.yaml` or self-name.
-- **Local fast-path & fail-closed conflicts**: a URL targeting your own host (`IsSelf`) runs locally against tmux with zero HTTP/MCP hop; a remote URL dispatches over `/mcp`. Combining a host/server-bearing target with a conflicting `--host` or `-L` flag exits `2` before any tmux or network call. Inside an MCP tool call (`GRID_MCP_TOOL_CHILD=1`), non-self targets exit `2`. Depth: [`grid skill address`](address.md).
+- **Quote your own `grid tab url`** when messaging a peer or handing work off so the recipient can reply or inspect your Tab directly.
+- **Origin matching & fail-closed conflicts**: Grid Pages `https://<fqdn>[:port]/tab_<12>` URLs match strictly against origins registered in `~/.config/grid/hosts.yaml` (or the local daemon when no `default_host` redirects away). Combining a canonical URL with a conflicting `--host` exits `2` before any network call. Inside an MCP tool call (`GRID_MCP_TOOL_CHILD=1`), `--host` exits `2`. Depth: [`grid skill address`](address.md).
 
 ## Handing the operator a request
 
@@ -101,10 +78,10 @@ grid operator request spawn-task --text "add retry to the flaky poll"
 
 Window-scoped templates (`fix-tab-name`, `annotate-tab`, `user-message`) require `--window @N`; the rest are server-scoped and reject it. `--text` is accepted only by `spawn-task`, `find-discussion`, and `user-message`. Only `update-annotations` accepts `--session`. A **busy** operator is not a failure: the request queues and the verb reports `queued <template>` (exit 0) — with `--json` the receipt is `{"ok":true,"result":{"template":"…","queued":true}}` — and it drains when the operator goes idle. `user-message` (the chat template) skips the busy gate and is never queued.
 
-Prefer this over `grid mux send` to the operator pane whenever a template fits: `gridd` renders the prompt from facts it derives itself (Constitution X), the closed registry bounds what can be asked, and the busy gate protects a working operator. Raw `send` to the operator pane remains for free-text steering the registry does not cover.
+Prefer this over `grid term send` to the operator terminal whenever a template fits: `gridd` renders the prompt from facts it derives itself (Constitution X), the closed registry bounds what can be asked, and the busy gate protects a working operator. Raw `send` to the operator terminal remains for free-text steering the registry does not cover.
 
 ## Where the depth lives
 
-- [`grid skill mux`](mux.md) — every verb's flags, the send/kill gate matrices, delivery verification and recovery, `--any` fleet-wake protocol, report words, exit codes, gotchas.
-- `grid mux -h` — the family grouped as messaging / pane mechanics / server ops.
+- [`grid skill mux`](mux.md) — every `grid term` verb's flags, the send/kill gate matrices, delivery verification and recovery, report words, exit codes, gotchas.
+- `grid term -h` — the terminal Tab command family (`send`, `await`, `capture`, `kill`, `list`, `respawn`).
 - Results discipline and the readiness standard are cross-tool convention: any agent on this machine can follow this page against your panes, and you against theirs.

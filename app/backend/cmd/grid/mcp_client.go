@@ -24,11 +24,10 @@ const (
 )
 
 type mcpHost struct {
-	endpoint     string
-	canonicalURL string
-	hostID       string
-	kind         mcpHostKind
-	hostName     string
+	endpoint string
+	hostID   string
+	kind     mcpHostKind
+	hostName string
 }
 
 func resolveMCPHost(ctx context.Context, raw string, supplied bool) (mcpHost, error) {

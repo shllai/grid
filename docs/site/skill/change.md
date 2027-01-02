@@ -50,8 +50,8 @@ CLI equivalents (JSON receipts have the standard `ok`/`result` envelope):
 ```sh
 grid operator status --json
 grid operator --dir /abs/repo --json
-grid mux inventory --json
-grid mux new payments-retry --json
+grid workspace show --json
+grid term list --json
 grid operator request user-message -L payments-retry --window @N --text '<handoff>' --json
 ```
 

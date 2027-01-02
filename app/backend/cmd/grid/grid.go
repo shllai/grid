@@ -3,35 +3,16 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 
 	"grid/internal/gridclient"
-	"grid/internal/gridpages"
 	"grid/internal/gridv2"
 	"grid/internal/hosts"
 
 	"github.com/spf13/cobra"
 )
-
-func newGridCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "grid",
-		Short: "Operate the host Workspace, Pages, Tabs, and canonical addresses via Grid API v2",
-		Long:  "Manage the singleton host Workspace, Pages, split Pane layouts, Tabs, canonical Tab addresses, and operation receipts over Grid API v2.",
-	}
-	cmd.AddCommand(
-		newGridWorkspaceCmd(),
-		newGridPageCmd(),
-		newGridTabCmd(),
-		newGridResolveCmd(),
-		newGridOpCmd(),
-	)
-	wrapSubcommandArgs(cmd)
-	return cmd
-}
 
 func wrapSubcommandArgs(cmd *cobra.Command) {
 	for _, c := range cmd.Commands() {
@@ -54,32 +35,6 @@ func resolveWorkspaceRev(cmd *cobra.Command, client *gridclient.Client, explicit
 		return 0, fmt.Errorf("host workspace store state is %s: %s", rec.StoreState, rec.Error)
 	}
 	return rec.Workspace.Rev, nil
-}
-
-// resolveCurrentGridPageID resolves the owning Grid Page ID when invoked from
-// inside a local Grid terminal (GMUX_SOCKET + GMUX_TERMINAL_ID).
-func resolveCurrentGridPageID() string {
-	if strings.TrimSpace(os.Getenv("GMUX_SOCKET")) == "" {
-		return ""
-	}
-	termStr := strings.TrimSpace(os.Getenv("GMUX_TERMINAL_ID"))
-	if termStr == "" {
-		return ""
-	}
-	tid, err := strconv.ParseUint(termStr, 10, 64)
-	if err != nil || tid == 0 {
-		return ""
-	}
-	store, err := gridpages.OpenDefaultReadOnlyStore()
-	if err != nil {
-		return ""
-	}
-	defer func() { _ = store.Close() }()
-	_, pg, _, found, err := store.ResolveTerminalOwner(nil, tid) //nolint:staticcheck // nil context handled by Store
-	if err != nil || !found {
-		return ""
-	}
-	return pg.ID
 }
 
 func opIDOrNew(raw string) string {
@@ -305,7 +260,7 @@ func rejectForbiddenLegacyID(raw string) error {
 	return nil
 }
 
-// --- grid grid workspace ---
+// --- grid workspace ---
 
 func newGridWorkspaceCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -318,6 +273,7 @@ func newGridWorkspaceCmd() *cobra.Command {
 		newGridWorkspaceUpdateCmd(),
 		newGridWorkspaceSelectCmd(),
 	)
+	wrapSubcommandArgs(cmd)
 	return cmd
 }
 
@@ -479,7 +435,7 @@ func newGridWorkspaceSelectCmd() *cobra.Command {
 	return cmd
 }
 
-// --- grid grid page ---
+// --- grid page ---
 
 func newGridPageCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -495,6 +451,7 @@ func newGridPageCmd() *cobra.Command {
 		newGridPageWeightsCmd(),
 		newGridPageCloseCmd(),
 	)
+	wrapSubcommandArgs(cmd)
 	return cmd
 }
 
@@ -827,12 +784,12 @@ func newGridPageCloseCmd() *cobra.Command {
 	return cmd
 }
 
-// --- grid grid tab ---
+// --- grid tab ---
 
 func newGridTabCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tab",
-		Short: "Create, list, show, update, split, move, close, respawn, and restore Tabs",
+		Short: "Create, list, show, update, split, move, close, restore, resolve, and print URLs for Tabs",
 	}
 	cmd.AddCommand(
 		newGridTabListCmd(),
@@ -842,9 +799,11 @@ func newGridTabCmd() *cobra.Command {
 		newGridTabSplitCmd(),
 		newGridTabMoveCmd(),
 		newGridTabCloseCmd(),
-		newGridTabRespawnCmd(),
 		newGridTabRestoreCmd(),
+		newGridTabURLCmd(),
+		newGridResolveCmd(),
 	)
+	wrapSubcommandArgs(cmd)
 	return cmd
 }
 
@@ -970,11 +929,17 @@ func newGridTabCreateCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:          "create [--page <pg_id> | --solo | --focused | --anchor <tab_id>] [--title ...] [--kind terminal|webview|plan|settings] [--cwd ...] [--cmd ...] [--url ...] [--project ...] [--json]",
-		Short:        "Create a Tab (defaults to deterministic top-left placement on target/selected Page)",
+		Short:        "Create a Tab (defaults to deterministic top-left placement on caller/target/selected Page)",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
+			if solo && (pageID != "" || anchorTabID != "" || focused) {
+				return wrapGridClientErr(sink, asJSON, usageError(errors.New("--solo cannot be combined with --page, --anchor, or --focused")))
+			}
+			if anchorTabID != "" && (pageID != "" || focused) {
+				return wrapGridClientErr(sink, asJSON, usageError(errors.New("--anchor cannot be combined with --page or --focused")))
+			}
 			spec, err := buildV2NewTabSpec(kind, title, webURL, cwd, cmdLine, projectRef, section, tags, color, marker, flair, noteText, role, owner, agentPreset, planKey, planIssue)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
@@ -983,7 +948,8 @@ func newGridTabCreateCmd() *cobra.Command {
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
-			rec, err := client.GetWorkspace(cmdContext(cmd))
+			ctx := cmdContext(cmd)
+			rec, err := client.GetWorkspace(ctx)
 			if err != nil {
 				return wrapGridClientErr(sink, asJSON, err)
 			}
@@ -1005,9 +971,13 @@ func newGridTabCreateCmd() *cobra.Command {
 				}
 				placement = gridv2.TabPlacement{Mode: gridv2.PlacementTabPane, AnchorTabID: anchorTabID}
 			case focused:
-				targetPG := pageID
-				if targetPG == "" {
-					targetPG = pickDefaultPageID(rec.Workspace)
+				targetPG := strings.TrimSpace(pageID)
+				if targetPG != "" {
+					if err := gridv2.ValidatePageID(targetPG); err != nil {
+						return wrapGridClientErr(sink, asJSON, usageError(err))
+					}
+				} else {
+					targetPG = resolveImplicitGridPageID(ctx, client, &rec)
 				}
 				if targetPG == "" {
 					placement = gridv2.TabPlacement{Mode: gridv2.PlacementSolo}
@@ -1016,14 +986,15 @@ func newGridTabCreateCmd() *cobra.Command {
 				}
 			default:
 				// CLI & agent launches default to deterministic top_left placement on
-				// the explicit --page, else the selected/first Page, else solo if empty.
-				targetPG := pageID
+				// the explicit --page, else the verified caller Page, else the target
+				// Workspace's selected/first Page, else solo if empty.
+				targetPG := strings.TrimSpace(pageID)
 				if targetPG != "" {
 					if err := gridv2.ValidatePageID(targetPG); err != nil {
 						return wrapGridClientErr(sink, asJSON, usageError(err))
 					}
 				} else {
-					targetPG = pickDefaultPageID(rec.Workspace)
+					targetPG = resolveImplicitGridPageID(ctx, client, &rec)
 				}
 				if targetPG == "" {
 					placement = gridv2.TabPlacement{Mode: gridv2.PlacementSolo}
@@ -1413,47 +1384,6 @@ func newGridTabCloseCmd() *cobra.Command {
 	return cmd
 }
 
-func newGridTabRespawnCmd() *cobra.Command {
-	var (
-		expectedRev int64
-		opID        string
-		asJSON      bool
-	)
-	cmd := &cobra.Command{
-		Use:          "respawn <tab_id|canonical_url> [--json]",
-		Short:        "Explicitly respawn a lost or exited terminal Tab preserving its ID and layout placement",
-		Args:         cobra.ExactArgs(1),
-		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sink := newSink(cmd)
-			tabID, client, err := resolveTabTargetAndClient(cmd, args[0])
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			rev, err := resolveWorkspaceRev(cmd, client, cmd.Flags().Changed("expected-rev"), expectedRev)
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			resp, err := client.RespawnTab(cmdContext(cmd), tabID, gridv2.RespawnTabReq{
-				ExpectedRev: rev,
-				OpID:        opIDOrNew(opID),
-			})
-			if err != nil {
-				return wrapGridClientErr(sink, asJSON, err)
-			}
-			if asJSON {
-				return sink.Envelope(resp, nil)
-			}
-			sink.Dataf("respawned %s (rev %d)\n", resp.Tab.ID, resp.Workspace.Rev)
-			return nil
-		},
-	}
-	cmd.Flags().Int64Var(&expectedRev, "expected-rev", 0, "Expected Workspace revision (CAS)")
-	cmd.Flags().StringVar(&opID, "op-id", "", "Idempotency operation ID")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
-	return cmd
-}
-
 func newGridTabRestoreCmd() *cobra.Command {
 	var (
 		all         bool
@@ -1591,7 +1521,7 @@ func newGridTabRestoreCmd() *cobra.Command {
 	return cmd
 }
 
-// --- grid grid resolve ---
+// --- grid tab resolve ---
 
 func newGridResolveCmd() *cobra.Command {
 	var asJSON bool
@@ -1630,13 +1560,15 @@ func newGridResolveCmd() *cobra.Command {
 	return cmd
 }
 
-// --- grid grid op ---
+// --- grid op (hidden top-level receipt lookup) ---
 
 func newGridOpCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:          "op <op_id> [--json]",
 		Short:        "Query the durable receipt of an idempotent operation",
+		Long:         "Query the durable receipt of an idempotent Grid Pages API v2 mutation by its op_id before deciding whether to retry after an interrupted request.",
+		Hidden:       true,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

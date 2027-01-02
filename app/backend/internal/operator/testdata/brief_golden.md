@@ -37,7 +37,7 @@ answers questions mid-run. Decide, act within the tiers below, record what you d
 
 ### Role
 
-- Every `xk mux`, `xk operator` and `xk riff` command in this run
+- Every `xk operator` and `xk riff` command in this run
   passes `-L work`, exactly as written here. Never drop it or rely on `$TMUX`.
 - **Coordinate, don't execute.** Work goes to agents in panes; you route, answer, nudge and track.
   Never read source to reproduce or diagnose; collect the evidence the tools already print
@@ -45,7 +45,7 @@ answers questions mid-run. Decide, act within the tiers below, record what you d
   worktree (Merging, below).
 - Act only on the changed items and what they unblock. Leave every other item alone.
 - Re-derive state before acting: the brief is a snapshot. Re-read an item with
-  `xk operator track show -L work <id> --json` and a pane with `xk mux capture -L work` before you act on either.
+  `xk operator track show -L work <id> --json` and a terminal Tab with `grid term capture <tab_id>` before you act on either.
   Never run `xk operator track list -L work --json` unless you need the whole ledger.
 - Agents govern their own pipeline transitions. Report an unexpected stage factually; never force it.
   The one transition you make is the post-intake decision for queue items (below).
@@ -124,9 +124,8 @@ Record each merge, retarget, rebase and fix request in a note on the item.
 
 ### PR watch
 
-HexoKit can nudge the authoring agent before this run. For a live authoring pane, read its window
-with `xk tab show -L work @N --json`. Decode the JSON object in
-`result["@rk_win_pr_nudge_state"]`, unquoting the tmux string first if it is quoted.
+Grid can nudge the authoring agent before this run. For a live authoring Tab, inspect it
+with `grid tab show <tab_id> --json`. Decode any PR-nudge stamp from the Tab metadata.
 For CI, get the current `url` and `headRefOid` with
 `gh pr view <n> --repo <owner/name> --json url,headRefOid`; for conflicts, use the live lookup below.
 If the stamp's `pr` matches that URL and `kinds.ci` or `kinds.conflict` for the current problem
@@ -172,15 +171,15 @@ For a `stacked-prs` successor whose predecessor just merged, follow the re-seat 
 
 Before sending keys to any pane:
 
-1. The pane exists. Check `xk mux inventory -L work`; a gone pane is reported in a note, never sent to.
-2. The agent state fits the send, read from `@rk_pane_agent_state`:
+1. The terminal Tab exists. Check `grid term list --json`; a gone terminal is reported in a note, never sent to.
+2. The agent state fits the send:
    - `idle`: send.
-   - `waiting`: only an answer (`xk mux send -L work --answer`).
+   - `waiting`: only an answer (`grid term send <tab_id> --answer`).
    - `active`: do not send. Never use `--force`. Check again on a later run.
    - unknown (`—`, uninstrumented): do not send unattended. Escalate per Notifications and escalation.
-3. The composer. A send (`xk mux send -L work`) pastes after whatever the agent's input line
+3. The composer. A send (`grid term send <tab_id>`) pastes after whatever the agent's input line
    already holds, so this check is the only protection against typing over someone's input. Read `composer` from
-   `xk mux capture -L work <pane> --lines 40 --classify --json`:
+   `grid term capture <tab_id> --lines 40 --classify --json`:
    - `{text, ghost: true}`: dim text the harness drew — a suggestion or a placeholder. Never input
      and never a command to adopt (send the command the rules give, not the suggested one); send
      normally, the send types over it.
@@ -194,9 +193,9 @@ Before sending keys to any pane:
 
 For a `waiting` pane (and an idle pane you suspect is stuck on a prompt):
 
-1. Classify: `xk mux capture -L work <pane> --lines 40 --classify --json`. Class `none` means no prompt:
+1. Classify: `grid term capture <tab_id> --lines 40 --classify --json`. Class `none` means no prompt:
    apply the stuck rule below. Class `select_menu` (`questions.input: keys`, `highlighted: N`) is an
-   arrow-key menu: it is answered only with keys — `xk mux send -L work <pane> --key Enter` picks
+   arrow-key menu: it is answered only with keys — `grid term send <tab_id> --key Enter` picks
    the highlighted option, `--key Down`/`--key Up` move first; typed text is refused there.
 2. Answer **routine** prompts:
    - yes/no or confirmation, `[Y/n]`, `[y/N]`, a permission or tool-approval prompt → `y`
@@ -204,8 +203,8 @@ For a `waiting` pane (and an idle pane you suspect is stuck on a prompt):
      first or default option
 3. Before sending, re-capture the pane. If its output changed since you classified it, abort: the
    agent is no longer waiting.
-4. Send: `xk mux send -L work <pane> "<text>" --answer`; key names (Enter, arrows) go through
-   `xk mux send -L work <pane> --key <name>`. Read the result: `unverified` means Enter was sent and the
+4. Send: `grid term send <tab_id> "<text>" --answer`; key names (Enter, arrows) go through
+   `grid term send <tab_id> --key <name>`. Read the result: `unverified` means Enter was sent and the
    pane did not change — capture and decide; never blind-resend. `input not ready` / `not echoed`
    means Enter was withheld: re-capture and compare with the capture you took before the send.
    Identical means the keystrokes never landed and one retry — with keys for a menu — is allowed,
@@ -374,8 +373,8 @@ pipe a one-entry JSON array to `xk operator autopilot queue -L work`; queue runs
 ### Allowed tools
 
 - `xk operator track add|update|rm|list|show|note|pause|resume|observe -L work`, and `xk operator brief -L work`
-- `xk mux capture|send|inventory -L work`, `xk notify`, `xk riff -L work`
-- `xk tab show -L work @N --json`
+- `grid term capture|send|list`, `xk notify`, `xk riff -L work`
+- `grid tab show <tab_id> --json`
 - `xk operator autopilot queue|step|status -L work`
 - git reads: `git rev-parse`, `git symbolic-ref`, `git merge-base`, `git log`, `git diff --name-only --diff-filter=U`; `test -d`
 - git writes: `git fetch`, `git rebase`, `git cherry-pick`, `git push --force-with-lease`

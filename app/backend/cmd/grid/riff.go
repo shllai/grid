@@ -716,9 +716,9 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 	if gridv2.ValidatePageID(strings.TrimSpace(opts.workspace)) == nil {
 		pageID = strings.TrimSpace(opts.workspace)
 	}
-	if pageID == "" && client.Target().Source == gridclient.TargetSourceLocal {
-		if curPage := resolveCurrentGridPageID(); curPage != "" {
-			pageID = curPage
+	if pageID == "" {
+		if caller := resolveGridCallerContext(ctx, client, nil); caller.Found && caller.PageID != "" {
+			pageID = caller.PageID
 		}
 	}
 

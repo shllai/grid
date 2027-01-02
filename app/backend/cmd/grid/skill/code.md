@@ -57,7 +57,7 @@ grid code exec vscode.diff '{"$uri":"file:///…/a.ts"}' '{"$uri":"file:///…/b
 ### Editor resolution
 
 - `--editor <id>` wins (ids come from `grid code editors`).
-- Else `--tab [@N]` matches an editor by its registered tab+server **directly** (bare `--tab` = your own tab). `--tab` takes a **local tmux target** (`@N`, not a canonical URL — remote targets exit `2`; see [`grid skill address`](address.md)). The folder match — the tab's `@rk_win_code_root` (written by `grid tab code set`), then the cwd default — remains the fallback for editors registered without a tab.
+- Else `--tab [@N]` matches an editor by its registered tab+server **directly** (bare `--tab` = your own tab). `--tab` takes a **local target** (`@N`, not a canonical URL — remote targets exit `2`; see [`grid skill address`](address.md)). The folder match (then the cwd default) remains the fallback for editors registered without a tab.
 - With no flags, a caller inside tmux tries its **own tab** first (skipped silently outside tmux), then the folder ladder below. An explicit `--folder` skips the own-tab step.
 - Else the target folder — `--folder <path>`, or by default the git toplevel of the cwd — is matched against each editor's folder: exact match first, then longest-prefix (path-component aware, so a worktree under a registered repo resolves to the repo's editor). An exact folder match must be unique. If several editors match, use `--editor <id>` to resolve the ambiguity.
 - No match and exactly one live editor → it is used, with a `using editor <id> (<folder>)` note on stderr. Several → exit 1 listing them. None → exit 1 with the open-the-lens hint.
@@ -84,8 +84,7 @@ grid notify "PR ready in the code tile" --title review
 
 ## Gotchas
 
-- The code surface's folder is the tab's `@rk_win_code_root` tmux option — set it with `grid tab code set [@N] <folder>` (prints the absolute path); the tile opens a derived `.code-workspace` file (`?workspace=`) whose settings carry the tab identity into the editor.
-- The editor-side context-menu/palette actions (Open in Web Tile, Send to Agent, Copy Reference, Open Port) exist for **humans** — they shell out to `grid tab web add`/`grid mux send` from the extension host. Agents keep `grid code exec`.
+- The editor-side context-menu/palette actions (Open in Web Tile, Send to Agent, Copy Reference, Open Port) exist for **humans**. Agents keep `grid code exec`.
 - Resolution never caches: a stale record that fails the pid+ping check is pruned on every call, and the next call re-enumerates from the sockets (the registry is a discovery hint only).
 - Security posture is **same-user-only**: file sockets (0600, dir 0700) under the user's state dir, never TCP — anything the caller does through the bridge it could already do as the same user. A page in the user's browser cannot reach the socket; a same-user process can.
 - The off switch is the managed profile's VS Code setting `grid.bridge.enabled` (seeded true at install). An editor running an extension older than the bundled one draws a version-skew warning on stderr suggesting `grid code-server update`.

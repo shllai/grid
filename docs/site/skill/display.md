@@ -77,19 +77,16 @@ grid present --window=report ./dist/                # explicit name
 
 ## Follow-up moves — `grid tab`
 
-`grid present` is sugar over the `grid tab` family; the same verbs drive the follow-up:
+Create, inspect, and share webview and terminal Tabs directly on Grid Pages v2:
 
 ```sh
-grid tab url                     # print this tab's canonical URL (--short for [host/]server/@N, --pane for #%P)
-grid tab url web/2               # canonical URL of web tab 2 (<origin>/{server}/{N}#web/2)
-grid tab web ls                  # the strip: index, '*' on active, url (--json for machines: {"ok":true,"result":{…}})
-grid tab web select 2            # switch the tile to tab 2 (also @N/web/2 or https://…/{server}/{N}#web/2)
-grid tab web rm 2                # drop tab 2; slots above shift down
-grid tab layout                  # print the effective layout (unset ⇒ tty)
-grid tab layout 'h(tty,web)'     # set it (tree form; a legacy split-h:tty,web string still parses); --add/--rm/--promote/--cycle mutate through the verbs
+grid tab url                                                    # print this Tab's canonical URL (--short for bare tab_<12>)
+grid tab list --json                                            # list Tabs on the host Workspace
+grid tab create --kind webview --url https://example.org --json # open a standalone webview Tab on the caller/selected Page
+grid tab show tab_<12> --json                                   # inspect one reconciled Tab
 ```
 
-Address another tmux tab or web tab with a leading `@N`, a tmux tab/surface URL (`https://…/{server}/{N}[#web/<n>]`), or slash shorthand (`[host/]{server}/@N[/web/<n>]`) — e.g. `grid tab web ls grid/@5`; `-L <server>` names a foreign server when using bare `@N`. For Grid Pages, create a standalone `webview` Tab directly with `grid grid tab create --kind webview --url <url> --json` and share its canonical `https://<fqdn>[:port]/tab_<12>` link. Depth: `grid tab --help`, [`grid skill address`](address.md).
+For Grid Pages, create a standalone `webview` Tab directly with `grid tab create --kind webview --url <url> --json` and share its canonical `https://<fqdn>[:port]/tab_<12>` link. Depth: `grid tab --help`, [`grid skill address`](address.md).
 
 ## Proxy & preserved resource endpoints
 

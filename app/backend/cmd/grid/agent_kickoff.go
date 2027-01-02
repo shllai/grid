@@ -2,12 +2,92 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"grid/internal/inject"
+	"grid/internal/tmux"
 )
+
+const kickoffCmdTimeout = 5 * time.Second
+
+var (
+	muxBufferSeq    atomic.Uint64
+	muxBufferNameFn = func() string { return fmt.Sprintf("rk-send-%d-%d", os.Getpid(), muxBufferSeq.Add(1)) }
+)
+
+type cliInjectTmux struct{}
+
+func (cliInjectTmux) ClearPaneMode(ctx context.Context, paneID, server string) error {
+	return tmux.ClearPaneModeCtx(ctx, paneID, server)
+}
+func (cliInjectTmux) CapturePane(ctx context.Context, paneID string, lines int, server string) (tmux.PaneCapture, error) {
+	return tmux.CapturePaneInputCtx(ctx, paneID, lines, server)
+}
+func (cliInjectTmux) PaneAgentState(ctx context.Context, paneID, server string) (tmux.AgentState, error) {
+	return tmux.PaneAgentState(ctx, paneID, server)
+}
+func (cliInjectTmux) SetBuffer(ctx context.Context, name, text, server string) error {
+	return tmux.SetBufferCtx(ctx, name, text, server)
+}
+func (cliInjectTmux) PasteBuffer(ctx context.Context, name, paneID, server string) error {
+	return tmux.PasteBufferCtx(ctx, name, paneID, server)
+}
+func (cliInjectTmux) PasteBufferRaw(ctx context.Context, name, paneID, server string) error {
+	return tmux.PasteBufferRawCtx(ctx, name, paneID, server)
+}
+func (cliInjectTmux) SendEnter(ctx context.Context, paneID, server string) error {
+	return tmux.SendKeysToPane(ctx, paneID, server, "Enter")
+}
+func (cliInjectTmux) PaneSize(ctx context.Context, paneID, server string) (int, int, error) {
+	return tmux.PaneSizeCtx(ctx, paneID, server)
+}
+func (cliInjectTmux) SendKeys(ctx context.Context, paneID, server string, keys ...string) error {
+	return tmux.SendKeysToPane(ctx, paneID, server, keys...)
+}
+
+type awaitReadyTmux struct{ cliInjectTmux }
+
+func (awaitReadyTmux) CapturePane(ctx context.Context, paneID string, lines int, server string) (tmux.PaneCapture, error) {
+	rctx, cancel := context.WithTimeout(ctx, kickoffCmdTimeout)
+	defer cancel()
+	return tmux.CapturePaneInputCtx(rctx, paneID, lines, server)
+}
+
+func (a awaitReadyTmux) SetBuffer(ctx context.Context, name, text, server string) error {
+	rctx, cancel := context.WithTimeout(ctx, kickoffCmdTimeout)
+	defer cancel()
+	return a.cliInjectTmux.SetBuffer(rctx, name, text, server)
+}
+
+func (a awaitReadyTmux) PasteBuffer(ctx context.Context, name, paneID, server string) error {
+	rctx, cancel := context.WithTimeout(ctx, kickoffCmdTimeout)
+	defer cancel()
+	return a.cliInjectTmux.PasteBuffer(rctx, name, paneID, server)
+}
+
+func (a awaitReadyTmux) SendKeys(ctx context.Context, paneID, server string, keys ...string) error {
+	rctx, cancel := context.WithTimeout(ctx, kickoffCmdTimeout)
+	defer cancel()
+	return a.cliInjectTmux.SendKeys(rctx, paneID, server, keys...)
+}
+
+func (awaitReadyTmux) PaneSize(ctx context.Context, paneID, server string) (int, int, error) {
+	rctx, cancel := context.WithTimeout(ctx, kickoffCmdTimeout)
+	defer cancel()
+	return tmux.PaneSizeCtx(rctx, paneID, server)
+}
+
+func boundedPaneAgentState(ctx context.Context, paneID, server string) (string, error) {
+	rctx, cancel := context.WithTimeout(ctx, kickoffCmdTimeout)
+	defer cancel()
+	state, err := tmux.PaneAgentState(rctx, paneID, server)
+	return state.String(), err
+}
 
 // Shared plumbing for the agent-launching commands (`rk tutorial`,
 // `rk operator`): both spawn a window with the restored caller $TMUX and hand
@@ -56,12 +136,4 @@ func cliServerLabel(originalTMUX string) string {
 		return "default"
 	}
 	return filepath.Base(socket)
-}
-
-// isPaneGoneErr is the inject.ReadyOpts.IsGone predicate shared by the
-// pane-targeting waits (kickoff deliveries, rk mux await): tmux reports a
-// vanished pane as "can't find pane", and the wait must end on it promptly
-// rather than tolerate it until the deadline.
-func isPaneGoneErr(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "can't find pane")
 }

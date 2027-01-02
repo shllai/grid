@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"grid/internal/layoutspec"
 	"grid/internal/mcp"
 )
 
@@ -201,35 +200,7 @@ func TestTutorialPagesMatchTopic(t *testing.T) {
 	}
 }
 
-func TestTutorialLayoutValuesParse(t *testing.T) {
-	canonicalPath := filepath.Join("..", "..", "..", "..", "docs", "site", "skill", tutorialTopicName+".md")
-	canonical, err := os.ReadFile(canonicalPath)
-	if err != nil {
-		t.Fatalf("read canonical %s: %v", canonicalPath, err)
-	}
-
-	layoutPattern := regexp.MustCompile(`(?:grid|xk|rk) tab layout '?([a-z(),:-]+)'?`)
-	layouts := layoutPattern.FindAllSubmatch(canonical, -1)
-	if len(layouts) == 0 {
-		t.Fatal("tutorial contains no explicit layout values")
-	}
-	for _, match := range layouts {
-		literal := string(match[1])
-		if _, err := layoutspec.Parse(literal); err != nil {
-			t.Errorf("layout literal %q does not parse: %v", literal, err)
-		}
-	}
-
-	surfacePattern := regexp.MustCompile(`--(?:promote|add|rm) ([a-z]+)`)
-	for _, match := range surfacePattern.FindAllSubmatch(canonical, -1) {
-		literal := string(match[1])
-		if !layoutspec.IsSurface(literal) {
-			t.Errorf("surface literal %q is not registered", literal)
-		}
-	}
-}
-
-// runSkill drives `rk skill [args...]` through the real cobra Execute() seam —
+// runSkill drives `grid skill [args...]` through the real cobra Execute() seam —
 // not skillCmd.RunE directly — so the MaximumNArgs(1)+usageArgs validator and
 // cobra's stderr error path are exercised exactly as they are in production. It
 // returns (stdout, stderr, err); err is the value Execute() returns, which
@@ -660,10 +631,10 @@ func TestOperatorHostSkillRules(t *testing.T) {
 		"ephemeral one-shot headless chores",
 		"grid context load operator",
 		"grid context save --name operator",
-		"grid grid workspace show --json",
+		"grid workspace show --json",
 		"grid plan bindings bind <org:project> --json",
 		"grid plan bindings unbind <org:project> --json",
-		"grid mux new <workspace>",
+		"grid term list --json",
 		"--role operator",
 		"--respawn grid --respawn operator --fresh-after 1h",
 		"tmux -L <workspace> kill-server",
@@ -761,7 +732,7 @@ func TestPlanTopicRules(t *testing.T) {
 		"derived from open GitHub PR state",
 		"Needs You",
 		"needs-you",
-		"grid grid tab create --kind plan",
+		"grid tab create --kind plan",
 		"Settings Tab → Hosts",
 		`skill_topic(topic: "plan")`,
 	} {
@@ -780,37 +751,37 @@ func TestSkillCanonicalTabURLCoverage(t *testing.T) {
 		{
 			name:    "address",
 			content: skillAddressTopic,
-			wants:   []string{"grid tab url", "grid whoami", "IsSelf", "GRID_MCP_TOOL_CHILD=1", "#web/<n>"},
+			wants:   []string{"grid tab url", "grid whoami", "GRID_MCP_TOOL_CHILD=1", "grid tab resolve", "grid op <op_id>"},
 		},
 		{
 			name:    "core",
 			content: skillBundle,
-			wants:   []string{"grid tab url", "[host/]{server}/@N", "IsSelf", "grid skill address"},
+			wants:   []string{"grid tab url", "grid term", "grid op <op_id>", "grid skill address"},
 		},
 		{
 			name:    "messaging",
 			content: skillMessagingTopic,
-			wants:   []string{"## Paste-a-URL handoff pattern", "grid tab url", "grid mux capture https://", "IsSelf"},
+			wants:   []string{"## Paste-a-URL handoff pattern", "grid tab url", "grid term capture https://", "GRID_MCP_TOOL_CHILD=1"},
 		},
 		{
 			name:    "mux",
 			content: skillMuxTopic,
-			wants:   []string{"https://…/{server}/{N}[#%P]", "[host/]{server}/@N", "IsSelf"},
+			wants:   []string{"grid term send", "grid term capture", "grid term await", "grid term kill", "grid term list", "grid term respawn"},
 		},
 		{
 			name:    "operator",
 			content: skillOperatorTopic,
-			wants:   []string{"Speak canonical tab URLs natively", "tab_url", "[host/]{server}/@N"},
+			wants:   []string{"Speak canonical tab URLs natively", "tab_url", "grid tab show", "grid term capture"},
 		},
 		{
 			name:    "context",
 			content: skillContextTopic,
-			wants:   []string{"`tab_url`", "<canonicalUrl>/{server}/{N}"},
+			wants:   []string{"`tab_url`", "grid term capture", "grid tab show"},
 		},
 		{
 			name:    "display",
 			content: skillDisplayTopic,
-			wants:   []string{"grid tab url", "<canonicalUrl>/{server}/{N}", "[host/]{server}/@N"},
+			wants:   []string{"grid tab url", "grid tab create --kind webview"},
 		},
 	}
 	for _, tc := range checks {

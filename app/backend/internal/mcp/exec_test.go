@@ -22,27 +22,27 @@ func TestBuildArgvOrder(t *testing.T) {
 	}
 }
 
-// TestBuildArgvSeededNewRows pins argv assembly for the snapshot_list and
-// gui_shot rows against the shipped table.
+// TestBuildArgvSeededNewRows pins argv assembly for promoted Grid Pages v2
+// and gui_shot rows against the shipped table.
 func TestBuildArgvSeededNewRows(t *testing.T) {
 	byName := map[string]Row{}
 	for _, row := range Table {
 		byName[row.Tool] = row
 	}
-	got := BuildArgv(byName["snapshot_list"], map[string]any{"server": "runkit"})
-	want := []string{"mux", "snapshot", "list", "runkit", "--json"}
+	got := BuildArgv(byName["grid_workspace"], map[string]any{})
+	want := []string{"workspace", "show", "--json"}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("snapshot_list argv = %v, want %v", got, want)
+		t.Errorf("grid_workspace argv = %v, want %v", got, want)
 	}
-	got = BuildArgv(byName["snapshot_offers"], map[string]any{})
-	want = []string{"mux", "snapshot", "offers", "--json"}
+	got = BuildArgv(byName["grid_resolve"], map[string]any{"target": "tab_7kf3m9x2qp4d"})
+	want = []string{"tab", "resolve", "tab_7kf3m9x2qp4d", "--json"}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("snapshot_offers argv = %v, want %v", got, want)
+		t.Errorf("grid_resolve argv = %v, want %v", got, want)
 	}
-	got = BuildArgv(byName["snapshot_restore"], map[string]any{"all": true, "resume": true})
-	want = []string{"mux", "snapshot", "restore", "--resume", "--all"}
+	got = BuildArgv(byName["panes"], map[string]any{"page": "pg_3mx8k4qp9w2d"})
+	want = []string{"term", "list", "--page", "pg_3mx8k4qp9w2d", "--json"}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("snapshot_restore(--all --resume) argv = %v, want %v", got, want)
+		t.Errorf("panes argv = %v, want %v", got, want)
 	}
 	got = BuildArgv(byName["gui_shot"], map[string]any{"max_width": float64(800)})
 	want = []string{"gui", "shot", "--max-width", "800", "--json"}
@@ -51,82 +51,19 @@ func TestBuildArgvSeededNewRows(t *testing.T) {
 	}
 }
 
-// Server labels and directory paths remain literal argv tokens; a valid
-// dash-prefixed label cannot become a CLI flag.
+// Directory paths and server labels remain literal argv tokens.
 func TestChangeBootstrapArgs(t *testing.T) {
-	for _, tc := range []struct {
-		tool  string
-		input string
-		argv  []string
-	}{
-		{"new_server", `{"name":"change-payments"}`, []string{"mux", "new", "--json", "--", "change-payments"}},
-		{"new_server", `{"name":"scratch","ephemeral":true}`, []string{"mux", "new", "--ephemeral", "--json", "--", "scratch"}},
-		{"new_server", `{"name":"--json"}`, []string{"mux", "new", "--json", "--", "--json"}},
-		{"operator", `{"server":"change-payments","dir":"/tmp/repo with spaces","workers":"codex"}`, []string{"operator", "-L", "change-payments", "--workers", "codex", "--dir", "/tmp/repo with spaces", "--json"}},
-	} {
-		row := findRow(t, tc.tool)
-		args, err := ValidateArgs(row, json.RawMessage(tc.input))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := BuildArgv(row, args); !reflect.DeepEqual(got, tc.argv) {
-			t.Errorf("%s argv=%v want=%v", tc.tool, got, tc.argv)
-		}
+	row := findRow(t, "operator")
+	args, err := ValidateArgs(row, json.RawMessage(`{"server":"change-payments","dir":"/tmp/repo with spaces","workers":"codex"}`))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, input := range []string{`{}`, `{"name":""}`, `{"name":"bad/name"}`, `{"name":"x; touch /tmp/sentinel"}`, `{"name":"` + strings.Repeat("a", 65) + `"}`} {
-		if _, err := ValidateArgs(findRow(t, "new_server"), json.RawMessage(input)); err == nil {
-			t.Errorf("new_server accepted %s", input)
-		}
+	want := []string{"operator", "-L", "change-payments", "--workers", "codex", "--dir", "/tmp/repo with spaces", "--json"}
+	if got := BuildArgv(row, args); !reflect.DeepEqual(got, want) {
+		t.Errorf("operator argv=%v want=%v", got, want)
 	}
-	if _, err := ValidateArgs(findRow(t, "operator"), json.RawMessage(`{"server":"change-payments","dir":"relative/repo"}`)); err == nil {
+	if _, err := ValidateArgs(row, json.RawMessage(`{"server":"change-payments","dir":"relative/repo"}`)); err == nil {
 		t.Error("operator accepted relative dir")
-	}
-}
-
-// Fleet discovery must omit -L rather than inherit the default-server scope;
-// all input validation happens before the one CLI child is started.
-func TestInventoryArgvAndBounds(t *testing.T) {
-	row := findRow(t, "inventory")
-	for _, tc := range []struct {
-		input string
-		argv  []string
-	}{
-		{`{}`, []string{"mux", "inventory", "--limit", "500", "--json"}},
-		{`{"server":"work","agents_only":true,"limit":25}`, []string{"mux", "inventory", "-L", "work", "--agents-only", "--limit", "25", "--json"}},
-	} {
-		args, err := ValidateArgs(row, json.RawMessage(tc.input))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := BuildArgv(row, args); !reflect.DeepEqual(got, tc.argv) {
-			t.Errorf("argv=%v want=%v", got, tc.argv)
-		}
-	}
-	for _, input := range []string{`{"server":""}`, `{"server":"bad/name"}`, `{"limit":0}`, `{"limit":5001}`, `{"limit":1.5}`} {
-		if _, err := ValidateArgs(row, json.RawMessage(input)); err == nil {
-			t.Errorf("accepted %s", input)
-		}
-	}
-}
-
-// TestValidateArgsSnapshotListServer: the positional server filter rejects
-// anything ValidateServerName would, before exec.
-func TestValidateArgsSnapshotListServer(t *testing.T) {
-	var row Row
-	for _, r := range Table {
-		if r.Tool == "snapshot_list" {
-			row = r
-			break
-		}
-	}
-	if row.Tool == "" {
-		t.Fatal("Table has no snapshot_list row")
-	}
-	if _, err := ValidateArgs(row, json.RawMessage(`{"server":"bad name"}`)); err == nil || !strings.Contains(err.Error(), `"server"`) {
-		t.Errorf("bad server name = %v, want a rejection naming \"server\"", err)
-	}
-	if _, err := ValidateArgs(row, json.RawMessage(`{"server":"runkit"}`)); err != nil {
-		t.Errorf("valid server name rejected: %v", err)
 	}
 }
 
@@ -161,14 +98,14 @@ func TestBuildArgvOmissions(t *testing.T) {
 // over the Default.
 func TestBuildArgvDefaultEmittedWhenAbsent(t *testing.T) {
 	row := findRow(t, "await")
-	got := BuildArgv(row, map[string]any{"server": "s", "target": "%3"})
-	want := []string{"mux", "await", "-L", "s", "--timeout", "40", "%3", "--json"}
+	got := BuildArgv(row, map[string]any{"target": "tab_7kf3m9x2qp4d"})
+	want := []string{"term", "await", "--timeout", "40", "tab_7kf3m9x2qp4d", "--json"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("argv = %v, want %v", got, want)
 	}
 
-	got = BuildArgv(row, map[string]any{"server": "s", "target": "%3", "timeout": float64(12)})
-	want = []string{"mux", "await", "-L", "s", "--timeout", "12", "%3", "--json"}
+	got = BuildArgv(row, map[string]any{"target": "tab_7kf3m9x2qp4d", "timeout": float64(12)})
+	want = []string{"term", "await", "--timeout", "12", "tab_7kf3m9x2qp4d", "--json"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("argv with supplied timeout = %v, want %v", got, want)
 	}
@@ -179,14 +116,14 @@ func TestBuildArgvDefaultEmittedWhenAbsent(t *testing.T) {
 func TestBuildArgvWhenConditionalLiterals(t *testing.T) {
 	row := findRow(t, "answer")
 
-	got := BuildArgv(row, map[string]any{"target": "%3", "message": "yes"})
-	want := []string{"mux", "send", "%3", "--answer", "-", "--json"}
+	got := BuildArgv(row, map[string]any{"target": "tab_7kf3m9x2qp4d", "message": "yes"})
+	want := []string{"term", "send", "tab_7kf3m9x2qp4d", "--answer", "-", "--json"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("message form argv = %v, want %v", got, want)
 	}
 
-	got = BuildArgv(row, map[string]any{"target": "%3", "key": "Enter"})
-	want = []string{"mux", "send", "--key", "Enter", "%3", "--json"}
+	got = BuildArgv(row, map[string]any{"target": "tab_7kf3m9x2qp4d", "key": "Enter"})
+	want = []string{"term", "send", "--key", "Enter", "tab_7kf3m9x2qp4d", "--json"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("key form argv = %v, want %v", got, want)
 	}
@@ -370,8 +307,7 @@ func TestBuildArgvFormatPositional(t *testing.T) {
 }
 
 // TestBuildArgvW2cRows pins the W2c rows' argv shapes end to end: the
-// gui_exec literal prefix before its positionals, the tab_web composite
-// address per action, and the riff row's flag set (no --cmd).
+// gui_exec literal prefix before its positionals and the riff row's flag set.
 func TestBuildArgvW2cRows(t *testing.T) {
 	cases := []struct {
 		name string
@@ -383,26 +319,6 @@ func TestBuildArgvW2cRows(t *testing.T) {
 			"gui_exec", "gui_exec",
 			map[string]any{"command": "chromium", "args": []any{"--kiosk", "https://x"}},
 			[]string{"gui", "exec", "--detach", "--json", "--", "chromium", "--kiosk", "https://x"},
-		},
-		{
-			"tab_web add", "tab_web",
-			map[string]any{"action": "add", "window": "@3", "target": "https://example.com", "show": true},
-			[]string{"tab", "web", "add", "@3", "https://example.com", "--show", "--json"},
-		},
-		{
-			"tab_web rm", "tab_web",
-			map[string]any{"action": "rm", "window": "@3", "slot": float64(2)},
-			[]string{"tab", "web", "rm", "@3/web/2", "--json"},
-		},
-		{
-			"tab_web select", "tab_web",
-			map[string]any{"action": "select", "window": "@3", "slot": float64(1)},
-			[]string{"tab", "web", "select", "@3/web/1", "--json"},
-		},
-		{
-			"tab_web mv", "tab_web",
-			map[string]any{"action": "mv", "window": "@3", "slot": float64(2), "to": float64(1)},
-			[]string{"tab", "web", "mv", "@3/web/2", "1", "--json"},
 		},
 		{
 			"riff", "riff",

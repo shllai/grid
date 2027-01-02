@@ -75,7 +75,7 @@ func TestServerInMemory(t *testing.T) {
 	// A valid call execs the stub and maps its bare JSON verbatim.
 	res, err := cs.CallTool(context.Background(), &mcpsdk.CallToolParams{
 		Name:      "capture",
-		Arguments: map[string]any{"target": "%3", "lines": 100},
+		Arguments: map[string]any{"target": "tab_7kf3m9x2qp4d", "lines": 100},
 	})
 	if err != nil {
 		t.Fatalf("CallTool: %v", err)
@@ -95,11 +95,11 @@ func TestServerInMemory(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{"pattern", map[string]any{"target": "bogus"}, `argument "target" must match ` + targetArg.Pattern},
-		{"legacy_sfc_rejected", map[string]any{"target": "sfc_01JTEST"}, `argument "target" must match ` + targetArg.Pattern},
-		{"internal_pane_rejected", map[string]any{"target": "pane_01JTEST"}, `argument "target" must match ` + targetArg.Pattern},
+		{"pattern", map[string]any{"target": "bogus"}, `argument "target" must match ` + gridTabTargetArg.Pattern},
+		{"legacy_sfc_rejected", map[string]any{"target": "sfc_01JTEST"}, `argument "target" must match ` + gridTabTargetArg.Pattern},
+		{"internal_pane_rejected", map[string]any{"target": "pane_01JTEST"}, `argument "target" must match ` + gridTabTargetArg.Pattern},
 		{"missing", map[string]any{"lines": 10}, `missing required argument "target"`},
-		{"unknown", map[string]any{"target": "%3", "x": 1}, `unknown argument "x"`},
+		{"unknown", map[string]any{"target": "tab_7kf3m9x2qp4d", "x": 1}, `unknown argument "x"`},
 	} {
 		res, err = cs.CallTool(context.Background(), &mcpsdk.CallToolParams{Name: "capture", Arguments: tc.args})
 		if err != nil {
@@ -179,7 +179,7 @@ func TestServerUsesConfiguredRunner(t *testing.T) {
 	cs := connectInMemory(t, s)
 	res, err := cs.CallTool(context.Background(), &mcpsdk.CallToolParams{
 		Name:      "capture",
-		Arguments: map[string]any{"target": "%3", "lines": 25},
+		Arguments: map[string]any{"target": "tab_7kf3m9x2qp4d", "lines": 25},
 	})
 	if err != nil {
 		t.Fatalf("CallTool: %v", err)
@@ -187,7 +187,7 @@ func TestServerUsesConfiguredRunner(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("CallTool IsError: %v", res.Content)
 	}
-	if got, want := runner.gotArgv, []string{"mux", "capture", "-l", "25", "%3", "--json"}; !equalStrings(got, want) {
+	if got, want := runner.gotArgv, []string{"mux", "capture", "-l", "25", "tab_7kf3m9x2qp4d", "--json"}; !equalStrings(got, want) {
 		t.Errorf("runner argv = %v, want %v", got, want)
 	}
 	tc, ok := res.Content[0].(*mcpsdk.TextContent)

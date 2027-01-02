@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -95,12 +96,25 @@ func TestOfflinePathsDoNotMutateSchemaV3StateDB(t *testing.T) {
 		t.Fatalf("gig-context = (%q, %q), want (tab-preset, tab tab-main)", p, src)
 	}
 
-	// 2. tab url uses OpenDefaultReadOnlyStore offline.
-	origTabEnv := tabURLGmuxEnvFn
-	tabURLGmuxEnvFn = func() (string, string) {
-		return "2002", "/tmp/state/mux/gmux.sock"
+	// 2. tab url uses OpenDefaultReadOnlyStore offline when local gmux.sock is live.
+	muxDir := filepath.Join(stateHome, "grid", "mux")
+	if err := os.MkdirAll(muxDir, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { tabURLGmuxEnvFn = origTabEnv })
+	sockPath := filepath.Join(muxDir, "gmux.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen %s: %v", sockPath, err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	t.Setenv("GRID_PORT", "1")
+	t.Setenv("GRID_HOST", "127.0.0.1")
+
+	origTabEnv := callerGmuxEnvFn
+	callerGmuxEnvFn = func() (string, string) {
+		return "2002", sockPath
+	}
+	t.Cleanup(func() { callerGmuxEnvFn = origTabEnv })
 
 	stdout, _, err := runTargetCmd(t, "", "tab", "url")
 	if err != nil {

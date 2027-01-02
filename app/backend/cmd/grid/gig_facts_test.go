@@ -12,7 +12,6 @@ import (
 	"grid/internal/proctree"
 	"grid/internal/promptscan"
 	"grid/internal/testutil"
-	"grid/internal/tmux"
 )
 
 // TestFactsAvailabilityThroughTheLoader: startup with no gig and no seed must
@@ -100,42 +99,13 @@ func stubNoGig(t *testing.T) {
 	t.Cleanup(func() { gigFactsLoadFn = orig })
 }
 
-// TestScreenFreeModesDoNotNeedGig: a raw capture and an observer-only await
-// never read screen facts, so they keep working on a host without gig.
-func TestScreenFreeModesDoNotNeedGig(t *testing.T) {
-	stubNoGig(t)
-	f := &muxFake{}
-	installMuxFakes(t, f)
-
-	if _, _, err := runMuxCmd(t, "capture", "%5", "--raw"); err != nil {
-		t.Errorf("raw capture without gig: %v", err)
-	}
-	fastAwaitTick(t)
-	s := &awaitScript{states: []string{tmux.AgentStateIdle.String()}, goneAt: -1}
-	origDeps := muxAwaitDepsFn
-	muxAwaitDepsFn = func(string) awaitDeps { return s.deps(t) }
-	t.Cleanup(func() { muxAwaitDepsFn = origDeps })
-	if _, _, err := runMuxCmd(t, "await", "%5"); err != nil {
-		t.Errorf("observer await without gig: %v", err)
-	}
-	// --classify is the one capture mode that does need them.
-	if _, _, err := runMuxCmd(t, "capture", "%5", "--classify"); err == nil || !strings.Contains(err.Error(), "gig is required") {
-		t.Errorf("classify capture without gig: err = %v, want the install hint", err)
-	}
-}
-
 func TestFactsDependentVerbStopsWithoutGig(t *testing.T) {
-	orig := gigFactsLoadFn
-	gigFactsLoadFn = func(context.Context) (gigfacts.Facts, error) {
-		return gigfacts.Facts{}, gigsettings.ErrNotInstalled
-	}
-	t.Cleanup(func() { gigFactsLoadFn = orig })
-
-	_, _, err := runMuxCmd(t, "process", "%5")
+	stubNoGig(t)
+	err := loadGigFacts(t.Context(), "grid operator fleet")
 	if err == nil {
-		t.Fatal("mux process ran with no gig")
+		t.Fatal("loadGigFacts succeeded with no gig")
 	}
-	const want = "gig is required for xk mux process: install it with shll install gig (https://shll.ai/install)"
+	const want = "gig is required for grid operator fleet: install it with shll install gig (https://shll.ai/install)"
 	if !strings.Contains(err.Error(), want) {
 		t.Errorf("error = %q, want the install hint %q", err, want)
 	}

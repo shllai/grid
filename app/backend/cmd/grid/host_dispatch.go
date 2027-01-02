@@ -72,12 +72,7 @@ func dispatchHost(cmd *cobra.Command, args []string) (dispatchErr error) {
 	if len(baseRows) == 0 {
 		return writeMCPError(sink, jsonOutput, noHostTool(cmd, rawHost))
 	}
-	rewrittenArgs, restoreFlags, err := prepareHostDispatchTarget(cmd, args, host, rawHost)
-	if err != nil {
-		return writeMCPError(sink, jsonOutput, envelopeError{Code: envelopeCodeForErr(err), Message: err.Error()})
-	}
-	defer restoreFlags()
-	rows, inv := mcp.InvocationRows(mcp.Table, mcp.Invocation{Cmd: cmd, Args: rewrittenArgs, Stdin: cmd.InOrStdin()})
+	rows, inv := baseRows, mcp.Invocation{Cmd: cmd, Args: args, Stdin: cmd.InOrStdin()}
 	if len(rows) == 1 {
 		row := rows[0]
 		if reason := mcp.CallOnlyTools[row.Tool]; reason != "" {
@@ -120,7 +115,7 @@ func headlessMCPDeniedError(ctx context.Context, host mcpHost, rawHost string) (
 	return envelopeError{
 		Code:    envelopeCodeOperational,
 		Message: fmt.Sprintf("host %s (%s) is running headless gridd with /mcp disabled (capabilities.mcp: false)", label, origin),
-		Hint:    "use Grid API commands ('grid grid', 'grid mux panes', 'grid mux send <target>', 'grid riff') or run 'grid serve' on that host for MCP",
+		Hint:    "use Grid API commands ('grid workspace', 'grid page', 'grid tab', 'grid term', 'grid riff') or run 'grid serve' on that host for MCP",
 		Reason:  "mcp_disabled",
 	}, true
 }
@@ -143,12 +138,12 @@ func noHostTool(cmd *cobra.Command, rawHost string) envelopeError {
 
 func hostInvocationError(row mcp.Row, rawHost string, err error) envelopeError {
 	if errors.Is(err, mcp.ErrInvocationServerRequired) {
-		return hostUsage(row.Path+" "+err.Error(), "grid mux inventory --json --host "+rawHost)
+		return hostUsage(row.Path+" "+err.Error(), "grid workspace show --json --host "+rawHost)
 	}
 	message := err.Error()
 	switch message {
 	case `missing required argument "target"`, `missing required argument "window"`:
-		message += " (another machine has no own pane or tab to default to)"
+		message += " (another machine has no own terminal or tab to default to)"
 	}
 	return hostUsage(message, "grid mcp tools "+row.Tool+" --host "+rawHost)
 }
@@ -168,16 +163,19 @@ func writeHostResult(sink outputSink, jsonOutput bool, kind mcp.ResultKind, resu
 	return writeMCPError(sink, jsonOutput, envelopeError(*doc))
 }
 
-func isGridHostAPICommand(cmd *cobra.Command, args []string) bool {
-	path := subcommandPath(cmd)
-	if path == "grid" || strings.HasPrefix(path, "grid ") || path == "riff" {
-		return true
+func isPromotedGridPagesPath(path string) bool {
+	for _, prefix := range []string{"workspace", "page", "tab", "term", "op"} {
+		if path == prefix || strings.HasPrefix(path, prefix+" ") {
+			return true
+		}
 	}
-	switch path {
-	case "mux send", "mux capture", "mux kill", "mux await", "mux panes":
-		return isGridMuxInvocation(cmd, args...)
-	case "tab url":
-		return len(args) == 1 && isGridV2TabURLTarget(strings.TrimSpace(args[0]))
+	return false
+}
+
+func isGridHostAPICommand(cmd *cobra.Command, _ []string) bool {
+	path := subcommandPath(cmd)
+	if isPromotedGridPagesPath(path) || path == "riff" {
+		return true
 	}
 	if strings.HasPrefix(path, "plan ") {
 		return path != "plan init" && path != "plan auth" && !strings.HasPrefix(path, "plan auth ")
@@ -215,12 +213,10 @@ func localOnlyCommandReason(path string) string {
 		return "identity inspection is local-only"
 	case "agent setup", "agent teardown":
 		return "agent hook setup is local-only"
-	case "mux init-conf", "mux reap", "mux upgrade-tmux", "reaper", "snapshot", "init-conf":
-		return "tmux config and recovery are local-only"
 	case "mcp":
 		return "stdio MCP server is local-only (use 'grid mcp tools' or 'grid mcp call' with --host)"
 	}
-	for _, prefix := range []string{"daemon", "tailscale", "code-server", "openai-mcp", "telemetry", "hosts", "mux snapshot", "context"} {
+	for _, prefix := range []string{"daemon", "tailscale", "code-server", "openai-mcp", "telemetry", "hosts", "context"} {
 		if path == prefix || strings.HasPrefix(path, prefix+" ") {
 			return prefix + " operations are local-only"
 		}
@@ -231,10 +227,10 @@ func localOnlyCommandReason(path string) string {
 func installHostDispatch(cmd *cobra.Command) {
 	path := subcommandPath(cmd)
 	switch path {
-	case "mcp tools", "mcp call", "agent hook", "agent-hook", "tmux-guard", "mux guard":
+	case "mcp tools", "mcp call", "agent hook", "agent-hook", "tmux-guard":
 		return
 	}
-	if path == "grid" || strings.HasPrefix(path, "grid ") {
+	if isPromotedGridPagesPath(path) {
 		return
 	}
 	// Raw argv belongs to the handler. Riff checks --host after its own parse.

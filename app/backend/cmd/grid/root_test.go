@@ -54,14 +54,14 @@ func TestRootCmdHasSubcommands(t *testing.T) {
 	// tmux_guard.go): agent-setup, reaper, snapshot, and init-conf are deprecated
 	// but still run; agent-hook and tmux-guard are PERMANENT machine-invoked
 	// contracts (never warn, never removed). Registered, hidden, never listed.
-	for _, name := range []string{ "agent-hook", "tmux-guard",   } {
+	for _, name := range []string{"agent-hook", "tmux-guard", "op"} {
 		cmd, _, err := root.Find([]string{name})
 		if err != nil || cmd == nil || cmd.Name() != name {
-			t.Errorf("hidden root alias %q not found (err=%v)", name, err)
+			t.Errorf("hidden root command %q not found (err=%v)", name, err)
 			continue
 		}
 		if !cmd.Hidden {
-			t.Errorf("root alias %q must be Hidden (excluded from -h and the help-dump)", name)
+			t.Errorf("root command %q must be Hidden (excluded from -h and the help-dump)", name)
 		}
 	}
 
@@ -75,26 +75,47 @@ func TestRootCmdHasSubcommands(t *testing.T) {
 		t.Errorf("agent family member %q not found (err=%v)", "hook", err)
 	}
 
-	// The mux family groups the pane-scoped verbs plus the moved operator verbs.
+	// Promoted Grid Pages v2 top-level families: workspace, page, tab, term.
 	for _, path := range [][]string{
-		{"mux", "send"},
-		{"mux", "await"},
-		{"mux", "capture"},
-		{"mux", "kill"},
-		{"mux", "process"},
-		{"mux", "adopt"},
-		{"mux", "reap"},
-		{"mux", "upgrade-tmux"},
-		{"mux", },
-		{"mux", "guard"},
-		{"mux", "snapshot", "list"},
-		{"mux", "snapshot", "show"},
-		{"mux", "snapshot", "restore"},
+		{"workspace", "show"},
+		{"workspace", "update"},
+		{"workspace", "select"},
+		{"ws", "show"},
+		{"page", "list"},
+		{"page", "create"},
+		{"page", "update"},
+		{"page", "order"},
+		{"page", "weights"},
+		{"page", "close"},
+		{"pg", "ls"},
+		{"tab", "list"},
+		{"tab", "show"},
+		{"tab", "create"},
+		{"tab", "update"},
+		{"tab", "split"},
+		{"tab", "move"},
+		{"tab", "close"},
+		{"tab", "restore"},
+		{"tab", "url"},
+		{"tab", "resolve"},
+		{"term", "send"},
+		{"term", "await"},
+		{"term", "capture"},
+		{"term", "kill"},
+		{"term", "list"},
+		{"term", "panes"},
+		{"term", "respawn"},
 	} {
 		cmd, _, err := root.Find(path)
-		want := path[len(path)-1]
-		if err != nil || cmd == nil || cmd.Name() != want {
-			t.Errorf("mux family member %v not found (err=%v)", path, err)
+		if err != nil || cmd == nil {
+			t.Errorf("promoted family member %v not found (err=%v)", path, err)
+		}
+	}
+
+	// Retired legacy top-level families `grid` and `mux` must not exist.
+	for _, retired := range []string{"grid", "mux"} {
+		if cmd, _, err := root.Find([]string{retired}); err == nil && cmd != nil && cmd.Name() == retired {
+			t.Errorf("retired top-level command %q should not exist", retired)
 		}
 	}
 }

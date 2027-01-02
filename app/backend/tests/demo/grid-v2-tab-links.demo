@@ -3,21 +3,21 @@ GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 gridd >/dev/null 2>&1 & echo $
 
 # 1. Fresh host exposes ID-only until a trusted HTTPS origin is configured (discovered via localhost separately from hosts.yaml).
 GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid whoami --json
-GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid grid page create --title "DemoPage" --tab-title "Docs" --kind webview --url https://example.org/docs --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["tab"]["id"])' > "$HOME/tab_id.txt"
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid page create --title "DemoPage" --tab-title "Docs" --kind webview --url https://example.org/docs --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["tab"]["id"])' > "$HOME/tab_id.txt"
 GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab url "$(cat "$HOME/tab_id.txt")"
 
 # 2. Invalid explicit canonical_origin fails visibly (HTTP 400); valid HTTPS FQDN with optional port applies live without restart.
 curl -sS -o /dev/null -w "invalid_http_status=%{http_code}\n" -X POST -H "Content-Type: application/json" -H "X-Grid-Api-Version: 2" -d '{"canonical_origin":"http://prod.example.org"}' "http://127.0.0.1:$DEMO_LINEAR_PORT/api/settings"
 curl -sf -X POST -H "Content-Type: application/json" -H "X-Grid-Api-Version: 2" -d '{"canonical_origin":"https://prod.example.org:8443"}' "http://127.0.0.1:$DEMO_LINEAR_PORT/api/settings"
 
-# 3. whoami, grid tab url, and grid grid resolve all agree on the exact configured HTTPS origin without restart (local daemon matched separately).
+# 3. whoami, grid tab url, and grid tab resolve all agree on the exact configured HTTPS origin without restart (local daemon matched separately).
 GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid whoami --json
 GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab url "$(cat "$HOME/tab_id.txt")"
-GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid grid resolve "https://prod.example.org:8443/$(cat "$HOME/tab_id.txt")" --json
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab resolve "https://prod.example.org:8443/$(cat "$HOME/tab_id.txt")" --json
 
 # 4. Unregistered origin, grid:// launcher scheme, and /_grid/ prefix all fail visibly without fallback.
-GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid grid resolve "https://unknown.example.org/$(cat "$HOME/tab_id.txt")" || true
-GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid grid resolve "grid://open?url=https%3A%2F%2Fprod.example.org%3A8443%2F$(cat "$HOME/tab_id.txt")" || true
-GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid grid resolve "https://prod.example.org:8443/_grid/$(cat "$HOME/tab_id.txt")" || true
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab resolve "https://unknown.example.org/$(cat "$HOME/tab_id.txt")" || true
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab resolve "grid://open?url=https%3A%2F%2Fprod.example.org%3A8443%2F$(cat "$HOME/tab_id.txt")" || true
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab resolve "https://prod.example.org:8443/_grid/$(cat "$HOME/tab_id.txt")" || true
 
 kill -TERM "$(cat "$HOME/gridd.pid")" 2>/dev/null || true

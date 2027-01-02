@@ -73,9 +73,6 @@ func installPresentFakes(t *testing.T) *presentFake {
 		f.webAdds = append(f.webAdds, presentWebAdd{windowID, server, url, root, n, false})
 		return n, false, nil
 	}
-	presentReadFamilyFn = func(_ context.Context, windowID, server string) (tmux.WebTabFamily, error) {
-		return f.family, nil
-	}
 	presentCreateWindowIDFn = func(session, name, cwd, server string, ops []tmux.WindowOptionOp) (string, error) {
 		f.createdID = append(f.createdID, presentCreatedID{session, name, server, ops})
 		return "@42", nil
@@ -112,9 +109,6 @@ func installPresentFakes(t *testing.T) *presentFake {
 		}
 		presentWebAddFn = func(ctx context.Context, windowID, server, url, root string) (int, bool, error) {
 			return tmux.WebAdd(ctx, windowID, server, url, root)
-		}
-		presentReadFamilyFn = func(ctx context.Context, windowID, server string) (tmux.WebTabFamily, error) {
-			return tmux.ReadWebTabFamily(ctx, windowID, server)
 		}
 		presentCreateWindowIDFn = func(session, name, cwd, server string, ops []tmux.WindowOptionOp) (string, error) {
 			return tmux.CreateWindowWithOptionsID(session, name, cwd, server, ops)
@@ -342,35 +336,6 @@ func TestPresentAndTabWebAddUseRunKitOrigin(t *testing.T) {
 			t.Errorf("same-origin target probes = %v, want none", f.probed)
 		}
 	})
-
-	t.Run("tab web add", func(t *testing.T) {
-		f := installPresentFakes(t)
-		stdout, stderr, err := runTabCmd(t, "web", "add", target)
-		if err != nil {
-			t.Fatalf("tab web add: %v", err)
-		}
-		if stdout != "@7/web/1\n" {
-			t.Errorf("stdout = %q, want @7/web/1", stdout)
-		}
-		if !strings.Contains(stderr, "url: "+wantURL) {
-			t.Errorf("stderr = %q, want URL note for %q", stderr, wantURL)
-		}
-		if len(f.webAdds) != 1 || f.webAdds[0].url != wantURL {
-			t.Errorf("WebAdd calls = %+v, want one call with %q", f.webAdds, wantURL)
-		}
-	})
-}
-
-func TestTabWebAddShowUsesSharedShowMutation(t *testing.T) {
-	f := installPresentFakes(t)
-	t.Setenv("TMUX_PANE", "%3")
-
-	if _, _, err := runTabCmd(t, "web", "add", "https://example.com", "--show"); err != nil {
-		t.Fatalf("web add --show: %v", err)
-	}
-	if len(f.showAdds) != 1 || f.showAdds[0].windowID != "@7" || f.showAdds[0].url != "https://example.com" {
-		t.Errorf("show calls = %+v, want one for the calling tab and target", f.showAdds)
-	}
 }
 
 func TestPresentURLStillPrintsUnderQuiet(t *testing.T) {
@@ -536,97 +501,6 @@ func TestPresentWindowExplicitNameAndOutsideTmux(t *testing.T) {
 	if _, _, err := runPresentCmd(t, "--window=my mock", ":5173"); err == nil {
 		t.Fatal("--window with a space in the explicit name: err = nil, want ValidateNewName rejection")
 	}
-}
-
-// TestPresentEquivalentToWebAddShow: `rk present <t>` and `rk tab web add
-// <t> --show` leave byte-identical @rk_win_* state on two fresh windows
-// (modulo the window id embedded in /present/ URLs — the windows differ by
-// construction) — the R12 one-code-path contract, asserted on a real test
-// socket.
-func TestPresentEquivalentToWebAddShow(t *testing.T) {
-	env := withTabTestServer(t)
-	port := tabTestListener(t)
-	target := fmt.Sprintf(":%d", port)
-
-	// Present onto the boot window (own tab), then web add --show onto a
-	// second fresh window; both families start empty.
-	idB := strings.TrimSpace(tabTmuxOut(t, env.server, "new-window", "-d", "-t", "=boot:", "-P", "-F", "#{window_id}"))
-
-	presentURL, _, err := runPresentCmd(t, target)
-	if err != nil {
-		t.Fatalf("present: %v", err)
-	}
-	addrOut, _, err := runTabCmd(t, "web", "add", idB, target, "--show")
-	if err != nil {
-		t.Fatalf("web add --show: %v", err)
-	}
-	if addrOut != idB+"/web/1\n" {
-		t.Errorf("web add stdout = %q, want %s/web/1", addrOut, idB)
-	}
-
-	optsA := tmuxShowOptions(t, env.server, env.bootID)
-	optsB := tmuxShowOptions(t, env.server, idB)
-	if len(optsA) == 0 || len(optsB) == 0 {
-		t.Fatalf("options: A=%v B=%v", optsA, optsB)
-	}
-	if len(optsA) != len(optsB) {
-		t.Errorf("option sets differ: A=%v B=%v", optsA, optsB)
-	}
-	for k, va := range optsA {
-		vb, ok := optsB[k]
-		if !ok {
-			t.Errorf("option %s present on the present window, missing on the web-add window (A=%v B=%v)", k, optsA, optsB)
-			continue
-		}
-		// /present/ URLs embed the window id; normalize before comparing.
-		if strings.ReplaceAll(va, env.bootID, "@W") != strings.ReplaceAll(vb, idB, "@W") {
-			t.Errorf("option %s differs: present=%q web-add=%q", k, va, vb)
-		}
-	}
-	// present's stdout stays the URL of the slot it landed in.
-	if want := fmt.Sprintf("/proxy/%d/\n", port); presentURL != want {
-		t.Errorf("present stdout = %q, want %q", presentURL, want)
-	}
-}
-
-// TestPresentShowsWebTile: presenting onto a fresh tty-only window writes
-// @rk_win_layout (h(tty,web)) and selects the added slot — the documented
-// behaviour change (R12).
-func TestPresentShowsWebTile(t *testing.T) {
-	env := withTabTestServer(t)
-	port := tabTestListener(t)
-
-	stdout, _, err := runPresentCmd(t, fmt.Sprintf(":%d", port))
-	if err != nil {
-		t.Fatalf("present: %v", err)
-	}
-	if want := fmt.Sprintf("/proxy/%d/\n", port); stdout != want {
-		t.Errorf("stdout = %q, want %q", stdout, want)
-	}
-	id := env.bootID
-	if got := tabWindowOption(t, env.server, id, tmux.LayoutOption); got != "h(tty,web)" {
-		t.Errorf("@rk_win_layout = %q, want h(tty,web)", got)
-	}
-	if got := tabWindowOption(t, env.server, id, tmux.WebActiveOption); got != "1" {
-		t.Errorf("@rk_win_web_active = %q, want 1", got)
-	}
-	if got := tabWindowOption(t, env.server, id, tmux.WebTabOption(1)); got != fmt.Sprintf("/proxy/%d/", port) {
-		t.Errorf("@rk_win_web_1 = %q", got)
-	}
-}
-
-// tmuxShowOptions dumps a window's options as a key→value map.
-func tmuxShowOptions(t *testing.T, server, windowID string) map[string]string {
-	t.Helper()
-	raw := tabTmuxOut(t, server, "show-options", "-w", "-t", windowID)
-	opts := map[string]string{}
-	for _, line := range strings.Split(raw, "\n") {
-		k, v, found := strings.Cut(line, " ")
-		if found {
-			opts[k] = v
-		}
-	}
-	return opts
 }
 
 func TestPresentDaemonWindowRefused_AttachAllowed(t *testing.T) {
