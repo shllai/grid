@@ -280,6 +280,10 @@ function GridV2InnerShell({
   );
 
   const { openClientTab, closeClientTabsWhere } = clientTabs;
+  const activeClientTabIdRef = useRef<string | null>(clientTabs.activeClientTabId);
+  activeClientTabIdRef.current = clientTabs.activeClientTabId;
+  const settingsOpenRef = useRef<boolean>(Boolean(settingsDialogCtx?.isOpen));
+  settingsOpenRef.current = Boolean(settingsDialogCtx?.isOpen);
 
   // Auto-open ephemeral Welcome client tab on zero-host mount (ref-guarded so
   // explicitly closing Welcome never forces a reopen loop, and auto-closing
@@ -289,7 +293,11 @@ function GridV2InnerShell({
     if (hosts.length === 0) {
       if (!autoOpenedZeroHostsRef.current) {
         autoOpenedZeroHostsRef.current = true;
-        openClientTab({ kind: "welcome", meta: { autoBundled: true } });
+        openClientTab({
+          kind: "welcome",
+          focus: !activeClientTabIdRef.current && !settingsOpenRef.current,
+          meta: { autoBundled: true },
+        });
       }
     } else {
       autoOpenedZeroHostsRef.current = false;
@@ -307,15 +315,25 @@ function GridV2InnerShell({
       closeClientTabsWhere((t) => t.meta?.autoBundled === true);
       return;
     }
+    const shouldFocusAuto =
+      !settingsOpenRef.current &&
+      (!activeClientTabIdRef.current ||
+        activeClientTabIdRef.current === "client:welcome" ||
+        activeClientTabIdRef.current.startsWith("client:host-recovery"));
     const isZeroHostOffline =
       hostConn.status === "offline" && !hostConn.hostId && !hostConn.origin;
     const opened = isZeroHostOffline
-      ? openClientTab({ kind: "welcome", meta: { autoBundled: true } })
+      ? openClientTab({
+          kind: "welcome",
+          focus: shouldFocusAuto,
+          meta: { autoBundled: true },
+        })
       : openClientTab({
           kind: "host-recovery",
           hostKey: hostConn.hostId ?? hostConn.origin ?? "bundled",
           hostId: hostConn.durableHostId ?? hostConn.hostId,
           hostName: hostConn.name ?? hostConn.hostId ?? "Host",
+          focus: shouldFocusAuto,
           meta: { autoBundled: true },
         });
     closeClientTabsWhere((t) => t.meta?.autoBundled === true && t.id !== opened.id);
@@ -383,7 +401,11 @@ function GridV2InnerShell({
     if (isConnectedZeroPages) {
       if (autoOpenedZeroPagesHostRef.current !== hostKey) {
         autoOpenedZeroPagesHostRef.current = hostKey;
-        openClientTab({ kind: "welcome", meta: { autoZeroPages: true } });
+        openClientTab({
+          kind: "welcome",
+          focus: !activeClientTabIdRef.current && !settingsOpenRef.current,
+          meta: { autoZeroPages: true },
+        });
       }
       return;
     }

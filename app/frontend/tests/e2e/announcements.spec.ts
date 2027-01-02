@@ -213,7 +213,7 @@ test("compiled notices use the strip and never open the reader", async ({ page }
   await expect(page).toHaveURL(/\?settings=general/);
   await expect(strip).toBeHidden();
   await expect.poll(() => fake.mutations).toEqual([`${notice.id}/shown`, `${notice.id}/dismiss`]);
-  await page.keyboard.press("Escape");
+  await page.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
   await expect(page).not.toHaveURL(/\?settings=/);
 
   fake.updateSlot({ entries: [{ ...notice, id: "another-notice", title: "A later notice" }] });
