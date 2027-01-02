@@ -126,6 +126,7 @@ test.beforeEach(async () => {
   stub.seen.length = 0;
   configHome = mkdtempSync(join(tmpdir(), "rk-desktop-e2e-"));
   app = await launchShell(configHome);
+  await app.firstWindow();
 });
 
 test.afterEach(async () => {

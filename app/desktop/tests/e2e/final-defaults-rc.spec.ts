@@ -151,6 +151,7 @@ test.describe("final defaults release-candidate smoke", () => {
 
     // Open terminal and verify live gmuxd survives a local gridd restart.
     await page.locator('[data-page-title="rc-ws"]').click();
+    await expect(page).toHaveURL(/\/workspace\/host_[0-9a-z]{12}/, { timeout: READY_TIMEOUT });
     const term = page.getByTestId(`grid-terminal-${ws.surfaceId}`);
     await expect(term).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
     await term.click();
@@ -164,16 +165,23 @@ test.describe("final defaults release-candidate smoke", () => {
     // and verify the live gmuxd terminal survives and accepts new input.
     const pidBefore = Number(readFileSync(pidFile, "utf8").trim());
     expect(Number.isInteger(pidBefore) && pidBefore > 1).toBe(true);
-    await term.evaluate((el) => {
+    await page.evaluate((testId) => {
       const win = window as unknown as { __rcOwnerDropped?: boolean };
       win.__rcOwnerDropped = false;
-      const obs = new MutationObserver(() => {
-        if (el.getAttribute("data-is-owner") !== "true") {
+      const check = () => {
+        const cur = document.querySelector(`[data-testid="${testId}"]`);
+        if (!cur || cur.getAttribute("data-is-owner") !== "true") {
           win.__rcOwnerDropped = true;
         }
+      };
+      const obs = new MutationObserver(check);
+      obs.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["data-is-owner"],
       });
-      obs.observe(el, { attributes: true, attributeFilter: ["data-is-owner"] });
-    });
+    }, `grid-terminal-${ws.surfaceId}`);
 
     // Wait for background auto-start to settle so Daemon -> Restart is enabled
     // before triggering the menu item.

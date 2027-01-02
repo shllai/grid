@@ -100,6 +100,7 @@ interface InternalStream {
   isOwner: boolean;
   hasSubscribedOnce: boolean;
   subscribedHiddenReadOnly: boolean;
+  wasObserverBeforeDisconnect: boolean;
   closed: boolean;
   callbacks: GridStreamCallbacks;
 }
@@ -219,6 +220,7 @@ export class GridTerminalMux {
       isOwner: false,
       hasSubscribedOnce: false,
       subscribedHiddenReadOnly: false,
+      wasObserverBeforeDisconnect: false,
       closed: false,
       callbacks,
     };
@@ -599,6 +601,7 @@ export class GridTerminalMux {
       this.stopHeartbeat();
       this.cancelWakeProbe();
       for (const st of this.streams.values()) {
+        st.wasObserverBeforeDisconnect = st.subscribed && !st.isOwner;
         st.isOwner = false;
         st.subscribed = false;
       }
@@ -624,8 +627,12 @@ export class GridTerminalMux {
       this.pageHidden ||
       (typeof document !== "undefined" && document.visibilityState === "hidden");
     const hiddenReadOnly = isHidden && !st.opts.readOnly;
+    const observerReconnectReadOnly =
+      isReconnect && st.wasObserverBeforeDisconnect && !st.opts.readOnly;
     st.subscribedHiddenReadOnly = hiddenReadOnly;
-    const effectiveReadOnly = Boolean(st.opts.readOnly || hiddenReadOnly);
+    const effectiveReadOnly = Boolean(
+      st.opts.readOnly || hiddenReadOnly || observerReconnectReadOnly,
+    );
     const effectivePriority: StreamPriority =
       isHidden || st.offscreenPaused ? "paused" : st.requestedPriority;
 
@@ -813,6 +820,7 @@ export class GridTerminalMux {
       }
     }
     for (const st of this.streams.values()) {
+      st.wasObserverBeforeDisconnect = st.subscribed && !st.isOwner;
       st.isOwner = false;
       st.subscribed = false;
     }
