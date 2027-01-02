@@ -641,7 +641,7 @@ test.describe("Client-local Settings tab", () => {
             status: 500,
             json: {
               error:
-                "daemon autostart: could not enable lingering for tester\nRun this, then re-run 'xk daemon autostart on':\n  sudo loginctl enable-linger tester",
+                "daemon supervise: could not enable lingering for tester\nRun this, then re-run 'grid daemon supervise on':\n  sudo loginctl enable-linger tester",
             },
           });
           return;
@@ -688,7 +688,7 @@ test.describe("Client-local Settings tab", () => {
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await expect(row.getByRole("alert")).toContainText("could not enable lingering for tester");
     await expect(row.getByRole("button", { name: "Copy sudo loginctl enable-linger tester" })).toBeVisible();
-    await expect(row.getByRole("button", { name: "Copy xk daemon autostart on" })).toBeVisible();
+    await expect(row.getByRole("button", { name: "Copy grid daemon supervise on" })).toBeVisible();
   });
 
   /**

@@ -245,7 +245,7 @@ test.describe("Grid system card (HOST HEALTH zone)", () => {
    * Steps:
    * 1. Stub the autostart endpoint with `off (lingering is off)`, open `/`,
    *    and open `<host> · Host`.
-   * 2. Assert the row reads that exact reason followed by `xk daemon autostart on`.
+   * 2. Assert the row reads that exact reason followed by `grid daemon supervise on`.
    * 3. Assert the row remains read-only.
    */
   test("appends the enable command to an off-prefixed autostart reason", async ({ page }) => {
@@ -258,7 +258,7 @@ test.describe("Grid system card (HOST HEALTH zone)", () => {
 
     const row = page.getByTestId("system-card-autostart");
     await expect(row).toBeVisible({ timeout: 10_000 });
-    await expect(row).toContainText("off (lingering is off) — xk daemon autostart on");
+    await expect(row).toContainText("off (lingering is off) — grid daemon supervise on");
     await expect(row.locator("button, a")).toHaveCount(0);
   });
 
@@ -289,10 +289,10 @@ test.describe("Grid system card (HOST HEALTH zone)", () => {
           const row = page.getByTestId("system-card-autostart");
           await expect(row).toBeVisible({ timeout: 10_000 });
           const expected = scenario.remediation
-            ? `${scenario.summary} — xk daemon autostart on`
+            ? `${scenario.summary} — grid daemon supervise on`
             : scenario.summary;
           await expect(row).toContainText(expected);
-          if (!scenario.remediation) await expect(row).not.toContainText("xk daemon autostart on");
+          if (!scenario.remediation) await expect(row).not.toContainText("grid daemon supervise on");
           await expect(row.locator("button, a")).toHaveCount(0);
         });
       }
