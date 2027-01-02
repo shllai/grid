@@ -37,7 +37,9 @@ import {
   onShellAttached,
   canOpenShellDeepLink,
   canPrefetchShellHostWorkspace,
+  canCreateShellHostPage,
   canUseShellTransport,
+  createShellHostPage,
   getShellTransportStatus,
   onShellDeepLinkError,
   onShellDeepLinkPromptOpen,
@@ -1793,5 +1795,76 @@ describe("SHL-230 transport, prefetch, and paste-to-open bridge", () => {
     listeners.promptCb?.();
     expect(prompted).toBe(1);
     offPrompt();
+  });
+
+  it("narrows gridShell.hosts.createPage for isolated target-host terminal creation", async () => {
+    expect(canCreateShellHostPage()).toBe(false);
+    expect(await createShellHostPage("host_b", { tab: { kind: "terminal" } })).toEqual({
+      ok: false,
+      status: 0,
+      error: "Host page creation is unavailable in this shell",
+    });
+
+    const received: unknown[] = [];
+    let nextResult: unknown = {
+      ok: true,
+      page: { id: "pg_3mx8k4qp9w2d" },
+      tab: { id: "tab_7kf3m9x2qp4d" },
+      workspace: { host_id: "host_b", rev: 1 },
+      selection: { selected_page_id: "pg_3mx8k4qp9w2d", focused_tab_id: "tab_7kf3m9x2qp4d" },
+      switched: true,
+    };
+    window.gridShell = {
+      version: "0.2.0",
+      platform: "darwin",
+      hosts: {
+        createPage: async (payload: unknown) => {
+          received.push(payload);
+          if (nextResult instanceof Error) throw nextResult;
+          return nextResult;
+        },
+      },
+    };
+
+    expect(canCreateShellHostPage()).toBe(true);
+    const created = await createShellHostPage("host_b", {
+      title: "Remote",
+      select: true,
+      tab: { kind: "terminal" },
+    });
+    expect(received[0]).toEqual({
+      hostId: "host_b",
+      title: "Remote",
+      select: true,
+      tab: { kind: "terminal" },
+    });
+    expect(created).toEqual({
+      ok: true,
+      page: { id: "pg_3mx8k4qp9w2d" },
+      tab: { id: "tab_7kf3m9x2qp4d" },
+      workspace: { host_id: "host_b", rev: 1 },
+      selection: { selected_page_id: "pg_3mx8k4qp9w2d", focused_tab_id: "tab_7kf3m9x2qp4d" },
+      switched: true,
+    });
+
+    nextResult = {
+      ok: false,
+      status: 404,
+      errorCode: "host_not_found",
+      error: "Host is no longer registered (host_b)",
+    };
+    expect(await createShellHostPage("host_b", { tab: { kind: "terminal" } })).toEqual({
+      ok: false,
+      status: 404,
+      errorCode: "host_not_found",
+      error: "Host is no longer registered (host_b)",
+    });
+
+    nextResult = new Error("IPC closed");
+    expect(await createShellHostPage("host_b", { tab: { kind: "terminal" } })).toEqual({
+      ok: false,
+      status: 0,
+      error: "The desktop app did not answer",
+    });
   });
 });
