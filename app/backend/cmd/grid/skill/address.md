@@ -13,6 +13,7 @@ Grid Pages v2 uses a single public Tab identity across `Grid.app`, CLI, MCP, pla
 - **Browser-to-desktop handoff**: headless `gridd` serves minimal HTML on `GET /tab_<12>` with **Open in Grid** (`grid://open?url=<percent-encoded-canonical-HTTPS-URL>`) and **Download Grid**. `grid://open` is strictly an internal OS launcher handoff — never expose `grid://` as a second shareable address.
 - **Strict origin matching**: canonical HTTPS Tab URLs resolve strictly against registered remote HTTPS origins in `~/.config/grid/hosts.yaml` (`url`, verifying `host_id`) without falling back to `default_host` or the active host; bare `tab_<12>` stays usable when host context is unambiguous. Old `/<server>/<window>` app navigation is retired.
 - **Retired prefixes rejected**: `ws_`, `stk_`, `sfc_`, `res_`, and internal `pane_<ULID>` (plus `/_grid/` prefixes) are never accepted as public addresses.
+- **Local `gmux` terminal IDs are not Tab IDs**: `$GMUX_TERMINAL_ID` + `$GMUX_SOCKET` identify a local PTY inside `gmuxd` and are used solely by Grid's host-aware caller resolver on the local host. Always address Grid commands and peers by `tab_<12>` or `https://<fqdn>[:port]/tab_<12>`.
 
 ```sh
 grid workspace show --json                                        # host_id, pages, tabs, plan_bindings
@@ -40,6 +41,14 @@ grid tab url --json            # {url, short, host, host_id, page_id, tab_id, ca
 - `grid whoami` reports this machine's routable HTTPS identity (`configured`, `tsnet`, or `local-only`); `grid url` reads the local bind address (never a liveness probe).
 - `grid tab url` and `grid term capture` resolve an omitted target to the caller's own terminal Tab ONLY when `$GMUX_SOCKET` and `$GMUX_TERMINAL_ID` are unambiguously verified against the resolved target host and Workspace (never leaking local context into remote `default_host` or `--host` commands).
 - `grid tab create` with implicit Page placement prefers the verified caller Page, then the target Workspace's selected Page, then the first Page, then a new solo Page if empty (`--page`, `--solo`, `--anchor`, `--focused` honor explicit overrides).
+
+## Mutation recovery (`grid op`)
+
+When an API v2 mutation times out or disconnects mid-flight, inspect its durable receipt with the hidden `grid op <op_id>` command before deciding whether to retry with the same `--op-id`:
+
+```sh
+grid op <op_id> --json    # status: committed | in_flight | unknown
+```
 
 ## Routing and security contract
 

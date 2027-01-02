@@ -109,7 +109,7 @@ func TestURLFromTmuxOption(t *testing.T) {
 // env → @rk_srv_origin → default precedence rung.
 func TestURLHelpStatesHeuristic(t *testing.T) {
 	long := newURLCmd().Long
-	for _, want := range []string{"heuristic", "not proof", "@rk_srv_origin"} {
+	for _, want := range []string{"heuristic", "not proof", "stamped origin option"} {
 		if !bytes.Contains([]byte(long), []byte(want)) {
 			t.Errorf("url Long text missing %q; got:\n%s", want, long)
 		}

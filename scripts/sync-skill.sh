@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Copy the canonical skill bundle + topic pages into the cmd/xk package so they
+# Copy the canonical skill bundle + topic pages into the cmd/grid package so they
 # can be embedded via //go:embed. The Go module root is app/backend/ and
 # docs/site/ sits above it, so embed cannot reach the canonical files directly —
 # this copy step bridges the gap (Constitution VIII: thin justfile, logic in
 # scripts/). The committed copies are what a clean `go build ./...` (which does
-# not run this script) compiles; the drift-guard tests (TestSkillEmbedMatchesCanonical,
-# TestSkillDisplayEmbedMatchesCanonical) keep them byte-honest against the
-# canonical docs/site/ sources on every `go test`.
+# not run this script) compiles; the drift-guard tests (TestSkillTopicsMatchCanonical)
+# keep them byte-honest against the canonical docs/site/ sources on every `go test`.
 set -euo pipefail
 
 # Run from the repo root regardless of caller CWD.

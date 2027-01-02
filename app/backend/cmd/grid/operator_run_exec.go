@@ -52,8 +52,8 @@ Flags:
   --approval      approval mode for --stream mode (bypass, ask, plan)
 
 Examples:
-  xk operator run-exec --server work --run 20261112T101500-ab12 --stream --role fast
-  xk operator run-exec --server work --run 20261112T101500-ab12 -- sh -c 'claude -p'
+  grid operator run-exec --server work --run 20261112T101500-ab12 --stream --role fast
+  grid operator run-exec --server work --run 20261112T101500-ab12 -- sh -c 'claude -p'
 
 Exit codes:
   the launcher's exit status

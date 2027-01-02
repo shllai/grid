@@ -319,10 +319,10 @@ daemon is down (a tmux command on a dead socket would birth a server).`,
 	lockCmd := &cobra.Command{
 		Use:   "lock",
 		Short: "Pin the display resolution against viewer resizes",
-		Long: `Pin the display resolution host-side: sets @rk_gui_lock on the grid-gui
-session, and every viewer's tile stops driving SetDesktopSize while it is set
-— the loop-safe answer when an agent's coordinates must not move mid-loop (a
-viewer's window resize otherwise follows the last fine-pointer viewer's size).
+		Long: `Pin the display resolution host-side on the grid-gui session so every viewer's
+tile stops driving SetDesktopSize while pinned — the loop-safe answer when an
+agent's coordinates must not move mid-loop (a viewer's window resize otherwise
+follows the last fine-pointer viewer's size).
 
 The pin dies with the grid-gui session: 'grid gui restart' and 'grid gui off' clear
 it. 'grid gui status' shows 'locked' while pinned. Idempotent.
@@ -337,9 +337,9 @@ dead display is meaningless.`,
 	unlockCmd := &cobra.Command{
 		Use:   "unlock",
 		Short: "Clear the host display-resolution pin",
-		Long: `Clear the host display-resolution pin ('grid gui lock'): unsets
-@rk_gui_lock on the grid-gui session, so the focused fine-pointer viewer's tile
-drives SetDesktopSize again. Idempotent.
+		Long: `Clear the host display-resolution pin ('grid gui lock') on the grid-gui
+session, so the focused fine-pointer viewer's tile drives SetDesktopSize again.
+Idempotent.
 
 Refuses (exit 1) when the GUI is off or enabled but not running.`,
 		Args:         cobra.NoArgs,

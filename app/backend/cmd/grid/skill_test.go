@@ -364,8 +364,19 @@ var skillTopicCommandRe = regexp.MustCompile(`(?:^|[\s($])(?:grid|xk|rk) `)
 // subshell close, or redirect.
 var skillTopicSeparators = []string{" #", " |", "&&", ";", ")", " >", " <"}
 
-// Fenced examples across the core bundle and every shipped topic must name
-// commands and flags from the live tree.
+// skillTopicOptionalPlaceholderRe matches bracketed placeholders such as
+// `[<tab_id|canonical_url>]` or `[json-arg…]` in inline syntax summaries.
+var skillTopicOptionalPlaceholderRe = regexp.MustCompile(`\[[^-\]][^\]]*\]`)
+
+// skillTopicInlineBacktickRe extracts single-line inline backtick spans from prose.
+var skillTopicInlineBacktickRe = regexp.MustCompile("`([^`\n]+)`")
+
+// skillTopicSubcmdAltRe matches tight subcommand alternation tokens such as
+// `send|await|capture` or `create/move` (not URLs or filesystem paths).
+var skillTopicSubcmdAltRe = regexp.MustCompile(`^[a-z][a-z0-9-]*(?:[|/][a-z][a-z0-9-]+)+$`)
+
+// Fenced and inline backtick examples across the core bundle and every shipped
+// topic must name commands and flags from the live tree.
 func TestSkillTopicCommandsResolve(t *testing.T) {
 	t.Run("core", func(t *testing.T) {
 		assertSkillTopicExamples(t, skillBundle)
@@ -381,37 +392,69 @@ func TestSkillTopicCommandsResolve(t *testing.T) {
 // line and inside optional brackets, so a renamed flag there still fails.
 func TestSkillTopicInvocationsKeepEveryFlag(t *testing.T) {
 	page := "```sh\n" +
-		"rk operator -L <slug> --dir <repo> --json   # comment\n" +
-		"rk cron add \"<wake text>\" -L <slug> --once \\\n" +
+		"grid operator -L <slug> --dir <repo> --json   # comment\n" +
+		"grid cron add \"<wake text>\" -L <slug> --once \\\n" +
 		"  --role operator --fresh-after 1h\n" +
-		"rk operator request spawn-task --text <task> [--session <s>] --json\n" +
-		"rk context save --name operator <<'EOF_NOTE'\n" +
+		"grid operator request spawn-task --text <task> [--session <s>] --json\n" +
+		"grid context save --name operator <<'EOF_NOTE'\n" +
 		"```\n"
 	want := []string{
-		"rk operator -L QUOTED --dir QUOTED --json",
-		"rk cron add QUOTED -L QUOTED --once   --role operator --fresh-after 1h",
-		"rk operator request spawn-task --text QUOTED --session QUOTED --json",
-		"rk context save --name operator",
+		"grid operator -L QUOTED --dir QUOTED --json",
+		"grid cron add QUOTED -L QUOTED --once   --role operator --fresh-after 1h",
+		"grid operator request spawn-task --text QUOTED --session QUOTED --json",
+		"grid context save --name operator",
 	}
 	if got := skillTopicInvocations([]byte(page)); !slices.Equal(got, want) {
 		t.Errorf("invocations = %q, want %q", got, want)
 	}
 }
 
-func assertSkillTopicExamples(t *testing.T, content []byte) {
-	t.Helper()
-	checked := 0
-	for _, invocation := range skillTopicInvocations(content) {
-		if assertSkillTopicCommand(t, invocation) {
-			checked++
-		}
+func TestSkillTopicInlineInvocationsExpandAndKeepFlags(t *testing.T) {
+	page := "Run `grid workspace show\\|update` or `grid tab create/move --json`, " +
+		"assign via `grid operator assign --tab <tab_id> | --clear`, " +
+		"and check `grid daemon supervise on [--now] | off | status [--json]`.\n" +
+		"```sh\n" +
+		"`grid ignored-inside-fence`\n" +
+		"```\n"
+	want := []string{
+		"grid workspace show",
+		"grid workspace update",
+		"grid tab create --json",
+		"grid tab move --json",
+		"grid operator assign --tab QUOTED",
+		"grid operator assign --clear",
+		"grid daemon supervise on --now",
+		"grid daemon supervise off",
+		"grid daemon supervise status --json",
 	}
-	if checked == 0 {
-		t.Fatal("topic shows no rk commands in fenced blocks")
+	if got := skillTopicInlineInvocations([]byte(page)); !slices.Equal(got, want) {
+		t.Errorf("inline invocations = %q, want %q", got, want)
 	}
 }
 
-// skillTopicInvocations returns every rk invocation in the content's fenced
+func assertSkillTopicExamples(t *testing.T, content []byte) {
+	t.Helper()
+	checkedFenced := 0
+	for _, invocation := range skillTopicInvocations(content) {
+		if assertSkillTopicCommand(t, invocation, true) {
+			checkedFenced++
+		}
+	}
+	if checkedFenced == 0 {
+		t.Fatal("topic shows no grid commands in fenced blocks")
+	}
+	checkedInline := 0
+	for _, invocation := range skillTopicInlineInvocations(content) {
+		if assertSkillTopicCommand(t, invocation, false) {
+			checkedInline++
+		}
+	}
+	if checkedInline == 0 {
+		t.Fatal("topic shows no inline backtick grid commands")
+	}
+}
+
+// skillTopicInvocations returns every grid invocation in the content's fenced
 // blocks, with continued lines joined, quoted words and placeholders blanked
 // to QUOTED, optional-flag brackets dropped, and each cut at its first
 // separator.
@@ -455,18 +498,117 @@ func skillTopicInvocations(content []byte) []string {
 	return invocations
 }
 
-// assertSkillTopicCommand resolves one rk invocation against rootCmd: the
-// leading words must walk to a runnable command (a group command left with a
-// non-flag word means a misspelt or removed subcommand), and every --long or
-// -s flag token must be a local or inherited flag of that command. A bare
-// `rk` with no command word (the `command -v rk` gate) is a mention, not an
-// invocation: it reports false and checks nothing.
-func assertSkillTopicCommand(t *testing.T, invocation string) bool {
+// skillTopicInlineInvocations extracts every inline backtick `grid ...`
+// invocation from prose (outside fenced code blocks), expanding shorthand
+// alternations (`a|b|c`, `a/b`, and `a | b` flag/subcommand branches) so every
+// referenced command, subcommand, and flag is verified against newRootCmd().
+func skillTopicInlineInvocations(content []byte) []string {
+	var invocations []string
+	inFence := false
+	for _, line := range strings.Split(string(content), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		for _, m := range skillTopicInlineBacktickRe.FindAllStringSubmatch(line, -1) {
+			span := strings.TrimSpace(m[1])
+			if !strings.HasPrefix(span, "grid ") && !strings.HasPrefix(span, "xk ") && !strings.HasPrefix(span, "rk ") {
+				continue
+			}
+			invocations = append(invocations, expandInlineInvocation(span)...)
+		}
+	}
+	return invocations
+}
+
+func expandInlineInvocation(span string) []string {
+	s := strings.ReplaceAll(span, `\|`, `|`)
+	s = skillTopicQuotedRe.ReplaceAllString(s, "QUOTED")
+	s = skillTopicPlaceholderRe.ReplaceAllString(s, "QUOTED")
+	s = skillTopicOptionalRe.ReplaceAllString(s, "$1")
+	s = skillTopicOptionalPlaceholderRe.ReplaceAllString(s, "QUOTED")
+
+	// Split spaced ` | ` alternation branches (e.g. `grid daemon supervise on --now | off | ...`
+	// or `grid operator assign --tab QUOTED | --clear`).
+	if strings.Contains(s, " | ") {
+		parts := strings.Split(s, " | ")
+		firstFields := strings.Fields(parts[0])
+		if len(firstFields) < 2 {
+			return []string{strings.TrimSpace(parts[0])}
+		}
+		// Check whether the branches alternate flags (branch 1 starts with `-`) or
+		// subcommands (branch 1 starts with a word).
+		secondFields := strings.Fields(parts[1])
+		if len(secondFields) > 0 && strings.HasPrefix(secondFields[0], "-") {
+			// Flag alternation: keep command words before the first flag as shared prefix.
+			prefixEnd := 1
+			for prefixEnd < len(firstFields) && !strings.HasPrefix(firstFields[prefixEnd], "-") && firstFields[prefixEnd] != "QUOTED" {
+				prefixEnd++
+			}
+			prefix := strings.Join(firstFields[:prefixEnd], " ")
+			out := []string{strings.TrimSpace(parts[0])}
+			for _, branch := range parts[1:] {
+				out = append(out, strings.TrimSpace(prefix+" "+strings.TrimSpace(branch)))
+			}
+			return out
+		}
+		// Subcommand alternation: share everything up to the last command word
+		// before flags in parts[0] (e.g. `grid daemon supervise`).
+		subcmdIdx := len(firstFields) - 1
+		for i := 1; i < len(firstFields); i++ {
+			if strings.HasPrefix(firstFields[i], "-") || firstFields[i] == "QUOTED" {
+				subcmdIdx = i - 1
+				break
+			}
+		}
+		prefix := strings.Join(firstFields[:subcmdIdx], " ")
+		out := []string{strings.TrimSpace(parts[0])}
+		for _, branch := range parts[1:] {
+			out = append(out, strings.TrimSpace(prefix+" "+strings.TrimSpace(branch)))
+		}
+		return out
+	}
+
+	// Expand tight `a|b|c` or `a/b` subcommand shorthands in command position.
+	fields := strings.Fields(s)
+	for i := 1; i < len(fields); i++ {
+		f := fields[i]
+		if strings.HasPrefix(f, "-") || f == "QUOTED" {
+			break
+		}
+		if skillTopicSubcmdAltRe.MatchString(f) {
+			sep := "|"
+			if !strings.Contains(f, "|") {
+				sep = "/"
+			}
+			alts := strings.Split(f, sep)
+			out := make([]string, 0, len(alts))
+			for _, alt := range alts {
+				expanded := append(append([]string(nil), fields[:i]...), alt)
+				expanded = append(expanded, fields[i+1:]...)
+				out = append(out, strings.Join(expanded, " "))
+			}
+			return out
+		}
+	}
+	return []string{strings.Join(fields, " ")}
+}
+
+// assertSkillTopicCommand resolves one grid invocation against rootCmd: the
+// leading words must walk to a live command (a group command left with an
+// unknown word fails; fenced blocks additionally require cmd.Runnable()), and
+// every --long or -s flag token must be a local or inherited flag of that
+// command. A bare `grid` with no command word (e.g. `command -v grid`) is a
+// mention, not an invocation: it reports false and checks nothing.
+func assertSkillTopicCommand(t *testing.T, invocation string, requireRunnable bool) bool {
 	t.Helper()
 	fields := strings.Fields(invocation)[1:]
 	var words []string
 	for _, f := range fields {
-		if strings.HasPrefix(f, "-") || strings.ContainsAny(f, "<>$%=@~/:") || f == "QUOTED" {
+		if strings.HasPrefix(f, "-") || strings.ContainsAny(f, "<>$%=@~/:.") || f == "QUOTED" {
 			break
 		}
 		words = append(words, f)
@@ -477,15 +619,16 @@ func assertSkillTopicCommand(t *testing.T, invocation string) bool {
 	root := newRootCmd()
 	cmd, rest, err := root.Find(words)
 	if err != nil || cmd == root {
-		t.Errorf("%q: no rk command for %v (err %v)", invocation, words, err)
+		t.Errorf("%q: no grid command for %v (err %v)", invocation, words, err)
 		return true
 	}
 	if cmd.HasSubCommands() && len(rest) > 0 {
 		t.Errorf("%q: %q has no subcommand %q", invocation, cmd.CommandPath(), rest[0])
 	}
-	if !cmd.Runnable() {
+	if requireRunnable && !cmd.Runnable() {
 		t.Errorf("%q: %q is not runnable", invocation, cmd.CommandPath())
 	}
+	cmd.InitDefaultHelpFlag()
 	for _, f := range fields {
 		if f == "--" {
 			break
@@ -508,25 +651,16 @@ func assertSkillTopicCommand(t *testing.T, invocation string) bool {
 	return true
 }
 
-// restoreTopicMCPCallRe finds a tool call written as `tool(input, input)` in
-// the restore page's MCP section.
-var restoreTopicMCPCallRe = regexp.MustCompile("`([a-z_]+)\\(([a-z_, ]*)\\)`")
+// skillMCPCallRe finds backticked MCP tool calls written as `tool(arg1, arg2)`
+// or `tool(arg: "value")` across any skill page.
+var skillMCPCallRe = regexp.MustCompile("`([a-z][a-z0-9_]*)\\(([^)`\n]*)\\)`")
 
-// TestSkillRestoreTopicMCPToolsResolve is the MCP half of the restore page's
-// drift guard: every `tool(input, …)` the page's "Over MCP" section shows must
-// be a row of the compiled-in MCP policy table, and every input it names must
-// be one of that row's inputs. An MCP-only agent runs the procedure from this
-// section, so a renamed tool or input fails here, not mid-recovery.
-func TestSkillRestoreTopicMCPToolsResolve(t *testing.T) {
-	page := string(skillRestoreTopic)
-	start := strings.Index(page, "\n## Over MCP\n")
-	if start < 0 {
-		t.Fatal("restore topic has no `## Over MCP` section")
-	}
-	section := page[start+1:]
-	if end := strings.Index(section[len("## Over MCP\n"):], "\n## "); end >= 0 {
-		section = section[:len("## Over MCP\n")+end]
-	}
+// TestSkillMCPToolsResolve guards every MCP tool reference across the core
+// skill bundle and all shipped topic pages against the compiled-in mcp.Table:
+// every backticked `tool(input, …)` or `tool(input: …)` call must name a live
+// MCP tool and valid inputs for that tool, and the restore topic's `## Over MCP`
+// section must remain populated.
+func TestSkillMCPToolsResolve(t *testing.T) {
 	inputs := map[string]map[string]bool{}
 	for _, row := range mcp.Table {
 		names := map[string]bool{}
@@ -537,22 +671,65 @@ func TestSkillRestoreTopicMCPToolsResolve(t *testing.T) {
 		}
 		inputs[row.Tool] = names
 	}
-	calls := restoreTopicMCPCallRe.FindAllStringSubmatch(section, -1)
-	if len(calls) == 0 {
-		t.Fatal("restore topic's MCP section shows no tool(input) calls")
-	}
-	for _, call := range calls {
-		tool, args := call[1], call[2]
-		names, ok := inputs[tool]
-		if !ok {
-			t.Errorf("%s: no MCP tool %q", call[0], tool)
-			continue
-		}
-		for _, arg := range strings.Split(args, ",") {
-			if arg = strings.TrimSpace(arg); arg != "" && !names[arg] {
-				t.Errorf("%s: tool %q has no input %q", call[0], tool, arg)
+
+	checkPage := func(t *testing.T, text string) int {
+		t.Helper()
+		var prose strings.Builder
+		inFence := false
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "```") {
+				inFence = !inFence
+				continue
+			}
+			if !inFence {
+				prose.WriteString(line)
+				prose.WriteByte('\n')
 			}
 		}
+		calls := skillMCPCallRe.FindAllStringSubmatch(prose.String(), -1)
+		for _, call := range calls {
+			tool, rawArgs := call[1], call[2]
+			names, ok := inputs[tool]
+			if !ok {
+				t.Errorf("%s: no MCP tool %q in mcp.Table", call[0], tool)
+				continue
+			}
+			for _, part := range strings.Split(rawArgs, ",") {
+				arg := strings.TrimSpace(part)
+				if arg == "" {
+					continue
+				}
+				if k, _, hasColon := strings.Cut(arg, ":"); hasColon {
+					arg = strings.TrimSpace(k)
+				}
+				if !names[arg] {
+					t.Errorf("%s: tool %q has no input %q", call[0], tool, arg)
+				}
+			}
+		}
+		return len(calls)
+	}
+
+	t.Run("core", func(t *testing.T) {
+		if n := checkPage(t, string(skillBundle)); n == 0 {
+			t.Error("core bundle has no backticked MCP tool(...) references")
+		}
+	})
+	for _, topic := range skillTopicNames() {
+		t.Run(topic, func(t *testing.T) {
+			n := checkPage(t, string(skillTopics[topic]))
+			if topic == "restore" {
+				if !strings.Contains(string(skillTopics[topic]), "\n## Over MCP\n") {
+					t.Fatal("restore topic has no `## Over MCP` section")
+				}
+				if n == 0 {
+					t.Fatal("restore topic shows no tool(input) calls")
+				}
+			}
+			if topic == "change" && n == 0 {
+				t.Fatal("change topic shows no MCP tool(input) calls")
+			}
+		})
 	}
 }
 
@@ -596,19 +773,21 @@ func TestOperatorTopicWorktreeCommands(t *testing.T) {
 	}
 }
 
-// TestSkillConductorDeprecatedRedirect pins the graceful deprecation shim for
-// `grid skill conductor`: stderr carries the deprecation notice, stdout emits the
-// Host Operator skill byte-identical, and exit code is 0.
-func TestSkillConductorDeprecatedRedirect(t *testing.T) {
+// TestSkillConductorRemoved pins the removal of the deprecated
+// `grid skill conductor` redirect: it now fails fast as an unknown topic (exit 2).
+func TestSkillConductorRemoved(t *testing.T) {
 	stdout, stderr, err := runSkill(t, "conductor")
-	if err != nil {
-		t.Fatalf("skill conductor err = %v, want exit 0", err)
+	if err == nil {
+		t.Fatal("skill conductor err = nil, want usage error")
 	}
-	if !strings.Contains(stderr, "deprecated") || !strings.Contains(stderr, "grid skill operator") {
-		t.Errorf("stderr = %q, want deprecation pointer to grid skill operator", stderr)
+	if stdout != "" {
+		t.Errorf("skill conductor wrote to stdout: %q, want empty", stdout)
 	}
-	if stdout != string(skillOperatorTopic) {
-		t.Errorf("stdout did not emit skillOperatorTopic")
+	if exitCode(err) != exitUsage {
+		t.Errorf("skill conductor exit code = %d, want %d (usage)", exitCode(err), exitUsage)
+	}
+	if !strings.Contains(stderr, "unknown topic") {
+		t.Errorf("stderr = %q, want unknown topic diagnostic", stderr)
 	}
 	if _, listed := skillTopics["conductor"]; listed {
 		t.Error("conductor must not remain in skillTopics")

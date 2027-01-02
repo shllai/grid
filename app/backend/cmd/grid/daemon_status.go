@@ -66,7 +66,7 @@ SIGTERM, SIGKILL, or tmux mutation is issued.
 Reports supervised gridd state (or legacy tmux daemon state when active)
 and current port owner (free / held by the Grid daemon / held by another process).
 
-Not to be confused with 'grid status' (workspace and session summary).`,
+For live host Workspace, Page, and Tab state, use 'grid workspace show' or 'grid term list'.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			jsonOut, _ := cmd.Flags().GetBool("json")
 

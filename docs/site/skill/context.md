@@ -8,7 +8,7 @@ command -v grid >/dev/null 2>&1 || exit 0
 
 ## Save a handoff
 
-Use the template below and pass the Markdown body on stdin. Grid stamps the id, time, and available agent, session, original transcript path, `tab_url` (canonical `https://<fqdn>[:port]/tab_<12>` / bare `tab_<12>` in a Grid Tab, or tmux `<canonicalUrl>/{server}/{N}` fallback inside a tmux pane; omitted outside a managed pane), cwd, repository, branch and commit in the YAML header.
+Use the template below and pass the Markdown body on stdin. Grid stamps the id, time, and available agent, session, original transcript path, `tab_url` (canonical `https://<fqdn>[:port]/tab_<12>` or bare `tab_<12>`, resolved strictly when `$GMUX_TERMINAL_ID` + `$GMUX_SOCKET` verify against the local host; omitted outside a verified local Grid terminal), cwd, repository, branch and commit in the YAML header.
 
 ```sh
 grid context save --name auth-refactor <<'EOF_NOTE'

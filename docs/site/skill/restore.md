@@ -57,11 +57,11 @@ An MCP client inspects the host Workspace and terminal Tabs directly:
 - **Trust prompts** (e.g. `$HOME`): `grid term list --json` shows `waiting`. Capture the terminal with `grid term capture <tab_id>`; only accept (`--key Down` + `--key Enter`) if the user asks.
 - **Workers belong to their operator.** Do not prompt worker terminals directly; resume the operator and let the user or operator drive.
 - **Non-agent commands** (`doppler`, tunnels, dev servers) are never relaunched; list them from the restore output so the user can restart what they need.
-- **Stale or stopped server:** Check `grid daemon supervise status` (or `grid daemon supervise diagnose --json` offline) to verify `gridd` vs. `gmuxd` engine health, and run `grid daemon supervise restart` (or `grid daemon restart`) without disturbing live `gmuxd` terminals.
+- **Stale or stopped server:** Check `grid daemon supervise status` (or `grid daemon supervise diagnose --json` offline) to verify `gridd` vs. `gmuxd` engine health, and run `grid daemon supervise restart` (or `grid daemon restart`) without disturbing live `gmuxd` terminals. If an API v2 restore/mutation disconnects mid-flight, check its durable receipt with hidden `grid op <op_id> --json` before retrying with the same `--op-id`.
 
 ## 5. Before a planned update or restart
 
-Supervised `gridd` (`grid daemon supervise on --now`) configures `KillMode=process` on Linux (`gridd.service`) and `AbandonProcessGroup=true` on macOS (`ai.shll.grid.gridd`), while the host's single lazy `gmuxd` engine runs in its own independent OS unit/job (`grid-mux.service` on Linux; `ai.shll.grid.mux` on macOS). Verify before restarting if you wrote a custom unit:
+Supervised `gridd` (`grid daemon supervise on --now`) configures `KillMode=process` on Linux (`gridd.service`) and `AbandonProcessGroup=true` on macOS (`ai.shll.grid.gridd`), while the host's single lazy `gmuxd` engine runs in its own independent OS unit/job (`grid-mux.service` on Linux; `ai.shll.grid.mux` on macOS). `grid update` updates `grid`/`gridd` (plus installed `Grid.app` and Grid-managed `code-server`); `gmux`/`gmuxd` is a separate toolkit dependency updated independently via `shll update gmux` (or `gmux update` when standalone). Verify before restarting if you wrote a custom unit:
 
 ```sh
 systemctl --user show gridd.service -p KillMode   # want KillMode=process

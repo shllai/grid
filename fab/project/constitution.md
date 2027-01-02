@@ -86,9 +86,20 @@ The default server restart mechanism uses OS-native supervision for headless `gr
 ### Toolkit Standards
 This tool is part of the shll toolkit and MUST conform to the toolkit's published standards. The standards are enumerated by running `shll standards` — each entry names what it governs; read one with `shll standards <name>`. Before changing the CLI surface, help output, README.md, or docs/site/, the change MUST be checked against the standards governing that surface. If shll is unavailable, the canonical sources are the shllai/shll-cli repository's docs/site/standards/ tree (rendered on https://shll.ai). Standards added or revised there bind this repo without further amendment to this constitution.
 
+### CLI, Help, and Skill Sync
+Cobra definitions and `grid help-dump` are the authoritative command inventory; skills explain workflows, targeting, recovery, and examples. Any commit that adds, removes, renames, hides, or changes a `grid` CLI command, subcommand, flag, target contract, exit code, or MCP tool MUST update all affected surfaces in the **same commit**:
+
+1. **CLI help**: Cobra `Short`, `Long`, `Example`, and flag `Usage` strings (including documented hidden commands such as `grid op <op_id>` and shim-internal contracts such as `grid present open`).
+2. **Canonical skills**: `docs/site/skill.md` and every affected `docs/site/skill/*.md` topic page (keeping within per-page line budgets).
+3. **Embedded skills**: `app/backend/cmd/grid/skill/*.md` synchronized byte-for-byte via `scripts/sync-skill.sh`.
+4. **Published docs**: affected `docs/site/*.md` pages and `README.md`.
+5. **MCP policy**: `app/backend/internal/mcp/policy.go` (command paths, args, descriptions, and enums).
+
+This invariant is enforced by CI drift tests (`help_drift_test.go`, `skill_test.go`, `help_dump_test.go`, and MCP policy resolution tests). Unsynced embedded skills, unresolved CLI or MCP references in skill pages (fenced or inline), stale brand/command/config/env drift, or dangling MCP policy paths MUST fail CI.
+
 ### Client–Server Architecture
 OS-supervised headless `gridd` (`app/backend/cmd/gridd`) is the default server entrypoint, and packaged `Grid.app` (`app/desktop`, `grid-app://ui/`) is the default desktop client. The standalone `grid` CLI (`app/backend/cmd/grid`) talks to the host HTTP API for workspace, terminal, plan, operator, and cron mutations; `grid serve` is retained only for local/dev filesystem SPA serving (`app/frontend/dist` or Vite dev proxy). Neither `grid` nor `gridd` embeds browser SPA bytes, while both preserve all server resource endpoints (`/code/*`, `/present/*`, `/files/*`, `/proxy/*`, `/api/plans/{id}/artifacts/*`, `/ws/gui/*`, `/ws/tunnel`, `/mcp`). Servers share `$XDG_STATE_HOME/grid/` (`state.db`, `mux/`, `agent-state/`) and keep all stable identifiers (`host_*`, `ws_*`, `tab_*`, `stk_*`, `sfc_*`, `res_*`, `mux_id`) intact across restarts and upgrades. Clients and servers negotiate compatibility via `GET /api/health` (`serverMode`, `api`, `host`, `capabilities`), and servers MUST refuse incompatible mutating writes fail-closed (`X-Grid-Api-Version` out of range or `state.db` `schema_version` newer than supported → HTTP `426 Upgrade Required`) without mutating durable state. Live `gmuxd` terminals, running agents, and plan state MUST survive `gridd` restarts and upgrades per Principles II and VI.
 
 ## Governance
 
-**Version**: 3.9.0 | **Ratified**: 2026-03-02 | **Last Amended**: 2027-01-02
+**Version**: 3.10.0 | **Ratified**: 2026-03-02 | **Last Amended**: 2027-01-02

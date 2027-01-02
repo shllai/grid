@@ -1,0 +1,17 @@
+# SHL-260: CLI help, skill, and drift-test consistency across Grid Pages v2.
+
+# 1. Top-level CLI help inventory (`grid --help`).
+grid --help
+
+# 2. Skill topic index (`grid skill topics`) and removal of deprecated `grid skill conductor`.
+grid skill topics
+grid skill conductor 2>&1 || true
+
+# 3. Core skill bundle (`grid skill`): clean gate (no $GRID_WORKSPACE_ID), recovery guidance (`grid op <op_id>`), local gmux ID vs public Tab ID distinction, and zero `[hexokit request]` drift.
+grid skill | grep -E 'GMUX_TERMINAL_ID|GRID_WORKSPACE_ID|grid op <op_id>|Local `gmux` IDs|standalone `gmux`|\[hexokit request\]|Operator-request deliveries' || true
+
+# 4. Scrubbed CLI help (`grid agent --help`, `grid daemon status --help`, `grid url --help`, `grid gui lock --help`): zero `@rk_*` options and zero retired `grid status` references.
+grid agent --help | head -n 6
+grid daemon status --help | head -n 10
+grid url --help | head -n 10
+grid gui lock --help | head -n 8

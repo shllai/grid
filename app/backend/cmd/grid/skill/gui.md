@@ -96,12 +96,12 @@ The argument is a **role, never an arbitrary command** (that is `grid gui exec`)
 
 ## `grid gui lock` / `unlock` — pin the resolution for a loop
 
-`grid gui lock` sets a host-side pin (the `@rk_gui_lock` option on the `grid-gui` session): while set, no viewer's tile may resize the desktop, so every coordinate you computed from the last shot stays valid. `grid gui status` shows `, locked`; `unlock` clears it; both are idempotent. The pin dies with the `grid-gui` session (`grid gui restart`/`off` clear it). The palette's `GUI: Lock resolution` row stays viewer-local; the host pin is the loop-safe one.
+`grid gui lock` sets a host-side pin on the `grid-gui` session: while set, no viewer's tile may resize the desktop, so every coordinate you computed from the last shot stays valid. `grid gui status` shows `, locked`; `unlock` clears it; both are idempotent. The pin dies with the `grid-gui` session (`grid gui restart`/`off` clear it). The palette's `GUI: Lock resolution` row stays viewer-local; the host pin is the loop-safe one.
 `grid gui resize 1600x900` sets the desktop's size itself — live, persisted as `gui.geometry` (default `1920x1080`, fixed; `auto` follows the focused tile) — and a fixed desktop is what keeps `shot`/`click` coordinates stable.
 
 ## The IceWM profile directory
 
-With IceWM (the window-manager ladder head) the desktop runs off a seeded profile at `$XDG_STATE_HOME/grid/gui/icewm/` (dir 0700, files 0600), passed to icewm as `ICEWM_PRIVCFG`. Two file classes: `preferences` is **write-once** — seeded when absent, the user's edits persist, delete it to re-seed; `toolbar` and `menu` are **regenerated on every `grid gui supervise` start** from the launcher ladders — edit `preferences` instead. Deleting the whole directory restores every default on the next start.
+With IceWM (the window-manager ladder head) the desktop runs off a seeded profile at `$XDG_STATE_HOME/grid/gui/icewm/` (dir 0700, files 0600), passed to icewm as `ICEWM_PRIVCFG`. Two file classes: `preferences` is **write-once** — seeded when absent, the user's edits persist, delete it to re-seed; `toolbar` and `menu` are **regenerated on every supervisor start** from the launcher ladders — edit `preferences` instead. Deleting the whole directory restores every default on the next start.
 
 ## Recipe: the agent loop
 

@@ -1,9 +1,9 @@
-// Package mcp implements run-kit's MCP (Model Context Protocol) surface: a
-// mechanical, allowlisted proxy over existing rk verbs (docs/specs/mcp.md).
+// Package mcp implements Grid's MCP (Model Context Protocol) surface: a
+// mechanical, allowlisted proxy over existing grid verbs (docs/specs/mcp.md).
 // Every tool is exactly one verb invocation executed as an argv child process;
 // the compiled-in policy Table is the only thing that exposes a verb. The
-// package is transport-agnostic — rk mcp hosts it over stdio; nothing here may
-// assume stdio (the daemon's /mcp route reuses New).
+// package is transport-agnostic — `grid mcp` hosts it over stdio; nothing here
+// may assume stdio (the daemon's /mcp route reuses New).
 //
 // The MCP SDK is imported under the mcpsdk alias because this package's own
 // name collides with it.
@@ -173,9 +173,9 @@ const answerDescription = "Reply to a waiting agent or press one key in its term
 const awaitDescription = "Block until a Grid terminal Tab reaches a state, then report the outcome: `report` is a reached `until` state (`idle`, or `waiting` — the agent is asking a question back; answer it with `answer`), or `running` (the timeout expired — nothing failed; call again to keep waiting). The result also carries `target` (the Tab ID; absent on running) and `elapsed_ms`. The terminal dying mid-wait is an operational error with reason `gone`."
 
 // operatorTemplateIDs is the closed template registry's id set, mirrored here
-// because internal/mcp must not import rk/api (the daemon's /mcp route would
-// close an import cycle). cmd/grid's TestOperatorRequestEnumMatchesRegistry pins
-// it to api.OperatorTemplateList(); a registry edit that forgets this list
+// because internal/mcp must not import internal/api (the daemon's /mcp route
+// would close an import cycle). cmd/grid's TestOperatorRequestEnumMatchesRegistry
+// pins it to api.OperatorTemplateList(); a registry edit that forgets this list
 // fails the build.
 var operatorTemplateIDs = []string{
 	"annotate-tab", "brief-me", "color-tabs", "find-discussion", "fix-tab-name",

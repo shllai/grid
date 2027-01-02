@@ -11,12 +11,12 @@ import (
 
 //go:generate ../../../../scripts/sync-skill.sh
 
-// skillBundle holds run-kit's canonical agent skill bundle, copied into this
+// skillBundle holds Grid's canonical agent skill bundle, copied into this
 // package dir from docs/site/skill.md by scripts/sync-skill.sh and embedded at
 // build time. The Go module root is app/backend/ and docs/site/ sits above it,
 // so //go:embed cannot reach the canonical file directly — the sync step copies
 // it here first. The committed copy is what a clean `go build ./...` compiles;
-// TestSkillEmbedMatchesCanonical keeps it byte-honest against docs/site/skill.md
+// TestSkillTopicsMatchCanonical keeps it byte-honest against docs/site/skill.md
 // on every `go test`. This mirrors shll's `standards` embed mechanism, which the
 // toolkit skill standard names as the one to reuse.
 //
@@ -95,7 +95,7 @@ var skillMuxTopic []byte
 // skillPlanTopic holds the `plan` topic page, canonical at
 // docs/site/skill/plan.md and synced beside the other topic pages. It teaches
 // agent CLIs Plan Machine drafting, Chart in Tab, fog graduation, the full
-// `xk plan` CLI surface, and `/plan/$id` URLs within the ≤250-line budget.
+// `grid plan` CLI surface, and Plan Tabs within the ≤250-line budget.
 //
 //go:embed skill/plan.md
 var skillPlanTopic []byte
@@ -128,8 +128,8 @@ var skillTutorialTopic []byte
 
 const tutorialTopicName = "tutorial"
 
-// skillTopics maps a topic name to its embedded bundle. Bare `rk skill` prints
-// the core bundle (skillBundle); `rk skill <topic>` prints the matching entry
+// skillTopics maps a topic name to its embedded bundle. Bare `grid skill` prints
+// the core bundle (skillBundle); `grid skill <topic>` prints the matching entry
 // here; an unknown topic fails fast (usage error naming the valid topics). Add a
 // row per topic page shipped.
 var skillTopics = map[string][]byte{
@@ -148,7 +148,7 @@ var skillTopics = map[string][]byte{
 	tutorialTopicName: skillTutorialTopic,
 }
 
-// reservedTopicsName is the toolkit-standard reserved topic: `rk skill topics`
+// reservedTopicsName is the toolkit-standard reserved topic: `grid skill topics`
 // enumerates the content-topic names machine-readably (one per line, stdout,
 // exit 0). It is a machine affordance, not a topic page — it has no canonical
 // docs/site file, must never become a skillTopics key, and stays out of the
@@ -167,15 +167,15 @@ func skillTopicNames() []string {
 	return names
 }
 
-// skillCmd implements the toolkit `<tool> skill` contract: bare `rk skill`
+// newSkillCmd implements the toolkit `<tool> skill` contract: bare `grid skill`
 // prints the static core bundle — a usage briefing for an agent operating
-// run-kit — as raw markdown to stdout, byte-identical to the canonical
-// docs/site/skill.md, with empty stderr and exit 0. `rk skill <topic>` prints
+// Grid — as raw markdown to stdout, byte-identical to the canonical
+// docs/site/skill.md, with empty stderr and exit 0. `grid skill <topic>` prints
 // one topic page (docs/site/skill/<topic>.md) under the same contract. No
 // rendering, no pager, no added framing (stdout is data). The bundles are
 // static-only: they carry no session/pane/server-URL state — an agent derives
 // its location directly (see the core bundle's "Where am I" block; the server
-// URL comes from `rk url`), so the bytes never vary by where or when they run.
+// URL comes from `grid url`), so the bytes never vary by where or when they run.
 func newSkillCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "skill [topic]",
@@ -197,11 +197,6 @@ func newSkillCmd() *cobra.Command {
 				if topic == reservedTopicsName {
 					_, err := fmt.Fprint(cmd.OutOrStdout(),
 						strings.Join(skillTopicNames(), "\n")+"\n")
-					return err
-				}
-				if topic == "conductor" {
-					fmt.Fprintln(cmd.ErrOrStderr(), "grid skill conductor is deprecated; printing 'grid skill operator' instead.")
-					_, err := fmt.Fprint(cmd.OutOrStdout(), string(skillOperatorTopic))
 					return err
 				}
 				b, ok := skillTopics[topic]

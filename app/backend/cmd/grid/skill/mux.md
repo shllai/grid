@@ -12,7 +12,7 @@ grid term send tab_7kf3m9x2qp4d "yes, go ahead" --answer               # answer 
 grid term send tab_7kf3m9x2qp4d --key Enter                            # send key names (no paste/probe)
 ```
 
-**Targets**: bare `tab_<12>` (uses resolved host: `--host` > `default_host` > local) or canonical `https://<fqdn>[:port]/tab_<12>` (strictly matched against `~/.config/grid/hosts.yaml`; conflicting `--host` exits `2`). An explicit target is always required — `grid term send` never infers a target. Depth: [`grid skill address`](address.md).
+**Targets**: bare `tab_<12>` (uses resolved host: `--host` > `default_host` > local) or canonical `https://<fqdn>[:port]/tab_<12>` (strictly matched against `~/.config/grid/hosts.yaml`; conflicting `--host` exits `2`). Do not pass raw local `$GMUX_TERMINAL_ID` values — those are local `gmuxd` PTY IDs used only for host-aware caller inference. An explicit target is always required — `grid term send` never infers a target. Depth: [`grid skill address`](address.md).
 
 **The gate** (reads the target terminal's reconciled agent state):
 

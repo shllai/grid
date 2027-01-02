@@ -48,13 +48,14 @@ grid present --solo --title report ./dist/                  # new solo Page with
 grid present --page pg_3mx8k4qp9w2d https://example.com/app # explicit Page placement
 ```
 
-## Browser opens from agent terminals (`grid present open`)
+## Browser opens from agent terminals (shim-internal)
 
 `grid agent setup` installs `grid-browser` and sets `BROWSER=grid-browser` for new
 shells. It also installs an `xdg-open` shim on Linux. Tools that honor `BROWSER`
-or call the Linux shim invoke the hidden `grid present open` entry point, which
-shares `grid present`'s webview-Tab attach logic: HTTP, HTTPS, local `file://`
-URLs, and `:PORT` targets open as a webview Tab in the calling Grid Page.
+or call the Linux shim route through the hidden shim-internal `grid present open`
+entry point — agents and users never invoke it directly (always use `grid present <target>`).
+HTTP, HTTPS, local `file://` URLs, and `:PORT` targets open as a webview Tab in
+the calling Grid Page.
 
 Bare paths, opener flags, multi-argument invocations, and other schemes fall
 through to the platform opener, as do opens outside a verified Grid terminal or

@@ -9,38 +9,36 @@ Honor the repository's instructions and the user's existing authorization throug
 
 Derive or confirm the host, absolute repository path, target remote/branch, scope and
 acceptance checks. Use the user's target branch; otherwise derive the remote default.
-Check live `grid operator status --json` and `inventory` first for an operator already
-coordinating this same change. Reuse that work instead of spawning a duplicate. Each host
-has one singleton Workspace (`host_<12>`) and one lazy `gmuxd` engine; tools on one MCP
-endpoint operate only on that host, and an optional tmux server label is not an SSH host.
+Check live `grid operator status --json` and `grid_workspace` / `panes` first for an
+operator already coordinating this same change. Reuse that work instead of spawning a
+duplicate. Each host has one singleton Workspace (`host_<12>`) and one lazy `gmuxd`
+engine; tools on one MCP endpoint operate only on that host.
 
-Assign a unique change label (or optional tmux server label) and integration branch, such
-as `payments-retry` and `change/payments-retry`. Labels allow 1–64 letters, digits,
-underscores or hyphens. Record the actual identities; examples here are placeholders,
-never facts to assume.
+Assign a unique change label and integration branch, such as `payments-retry` and
+`change/payments-retry`. Labels allow 1–64 letters, digits, underscores or hyphens.
+Record the actual identities; examples here are placeholders, never facts to assume.
 
 ## Bootstrap through MCP or CLI
 
 | Step | Tool and inputs | Evidence to retain |
 |------|-----------------|--------------------|
-| Discover | `inventory {}` | Observation time, live Tabs/servers, operator Tab/window if present |
-| Start/locate operator | `operator {"dir":"/abs/repo"}` (or with `{"server":"payments-retry"}` on tmux) | `{host_id, page_id, tab_id, created, url?, dir?, dir_rung?}` |
-| Optional tmux scratch | `new_server {"name":"payments-retry"}` (only when isolating on tmux) | `{report:"created",server,ephemeral:false}` |
-| Check operator | `inventory {"server":"payments-retry"}`; `capture {"server":"payments-retry","target":"@N"}` if needed | Live agent evidence and any boot/trust/login wall; creation alone is not readiness |
-| Hand off | `operator_request {"server":"payments-retry","template":"user-message","window":"@N","text":"…"}` | Request receipt; replace `@N` with the returned operator window |
-| Inspect | `inventory {"server":"payments-retry","agents_only":true}` | Live identities, cwd, lifecycle and errors |
-| Ask for status | `operator_request {"server":"payments-retry","template":"brief-me"}` | Submission receipt; operator's subsequent report is separate |
+| Discover | `grid_workspace()` and `panes()` | Observation time, live Pages/Tabs, Host Operator Tab (`host_operator_tab_id`) if present |
+| Start/locate operator | `operator(dir)` | `{host_id, page_id, tab_id, created, url?, dir?, dir_rung?}` |
+| Check operator | `panes()` and `capture(target, lines)` if needed | Live agent evidence and any boot/trust/login wall; creation alone is not readiness |
+| Hand off | `send(target, message)` (or `operator_request(template, text)`) | Delivery or request receipt; pass the returned `tab_<12>` target |
+| Wait / inspect | `await(target, until, timeout)` and `panes()` | Live `tab_<12>` identities, cwd, lifecycle, and errors |
+| Ask for status | `operator_request(template)` (`template: "brief-me"`) | Submission receipt; operator's subsequent report is separate |
 
-Leave `ephemeral` false for durable tmux work: ephemeral servers skip snapshots
-and can be bulk reaped. A live name collision is a refusal, not a successful reuse.
-Inspect before retrying creation or a timed-out operator launch: it may already exist.
+Inspect before retrying creation or a timed-out operator launch (or check an interrupted
+API v2 mutation with hidden `grid op <op_id> --json`): it may already exist.
 An existing Host Operator Tab is returned idempotently with `created:false`; `dir` does
 not relocate it. Verify its cwd and existing assignment before handing it a new project.
 Operator creation receipts do not certify boot or kickoff delivery. MCP can time
-out at 45s while the CLI's kickoff wait is longer; inspect the existing Tab/window
-before retrying. Wait for a live agent and judge any wall with `capture` before
-handoff. Resolve trust/geometry issues; escalate login walls to the human. Do not
-run a readiness sentinel after the CLI may already have delivered its kickoff.
+out at 45s while the CLI's kickoff wait is longer; inspect the existing Tab
+before retrying. Wait for a live agent and judge any wall with `capture(target, lines)`
+before handoff. Resolve trust/geometry issues (`answer(target, key)`); escalate login
+walls to the human. Do not run a readiness sentinel after the CLI may already have
+delivered its kickoff.
 Launching the operator needs fab and its configured provider; `operator_request` needs
 `gridd`. Report a missing dependency or login wall precisely; do not create credentials
 or silently redirect the job to another host.
@@ -52,7 +50,7 @@ grid operator status --json
 grid operator --dir /abs/repo --json
 grid workspace show --json
 grid term list --json
-grid operator request user-message -L payments-retry --window @N --text '<handoff>' --json
+grid term send tab_<12> '<handoff>' --json
 ```
 
 ## Handoff contract
@@ -133,10 +131,10 @@ target SHA, integration branch/worktree, operator identity, each worker's identi
 result paths/commits/checks, integration checks, PR URL, blockers and observation time.
 Update the artifact at milestones and report a short summary in the operator chat.
 
-Read result files with the available host/file tools; `inventory` reports lifecycle,
+Read result files with the available host/file tools; `panes()` reports lifecycle,
 not task completion or merge readiness, and MCP request receipts contain no reply.
-Use `capture` to judge a stuck screen, not to parse a transcript or proof of success.
-A partial inventory is incomplete evidence: retain errors and follow up on that host.
+Use `capture(target, lines)` to judge a stuck screen, not to parse a transcript or proof of success.
+A partial fleet read is incomplete evidence: retain errors and follow up on that host.
 
 The final report names the PR, checks, integration head and remaining blockers.
 Claim merged only after verifying the remote target contains the merge. Preserve

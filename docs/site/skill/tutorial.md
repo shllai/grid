@@ -7,10 +7,10 @@ An agent-run, live first-use tour of Grid: five chapters in about ten minutes. T
 Gate first:
 
 ```sh
-command -v grid >/dev/null 2>&1 && [ -n "$TMUX_PANE" ]
+command -v grid >/dev/null 2>&1 && [ -n "${GMUX_TERMINAL_ID-}" ]
 ```
 
-If either check fails, STOP: tell the user to open Grid, create a workspace/tab for this directory, run the agent inside it, then ask again.
+If either check fails, STOP: tell the user to open Grid, create a terminal Tab for this directory, run the agent inside it, then ask again.
 
 ## Pacing and failure posture
 
@@ -23,7 +23,7 @@ If either check fails, STOP: tell the user to open Grid, create a workspace/tab 
 ## Preflight — run silently, then end the turn
 
 1. Read and skim `grid skill`; read `grid skill display` before Chapter 2 and `grid skill mux` before Chapter 3.
-2. If `/tmp/grid-tutorial/original-state.json` exists, a prior run is stale: perform Cleanup against those captures first.
+2. If `/tmp/grid-tutorial/original-workspace.json` exists, a prior run is stale: perform Cleanup against those captures first.
 3. Capture, then detect the operator:
 
    ```sh

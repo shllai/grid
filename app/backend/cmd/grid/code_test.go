@@ -698,7 +698,7 @@ func TestCodeEditorsAliasRunsWithDeprecationPointer(t *testing.T) {
 	stateHome := installCodeBridgeEnv(t)
 	// A future startedAt keeps the elapsed age column at 0s for both listings.
 	startFakeCodeHost(t, stateHome, "aa01", "/repo", "3.19.0", codeStartedAgo(-time.Hour))
-	wantWarning := "Command \"hosts\" is deprecated, use `xk code editors` instead\n"
+	wantWarning := "Command \"hosts\" is deprecated, use `grid code editors` instead\n"
 
 	want, stderr, err := runCodeCmd(t, "editors")
 	if err != nil || !strings.Contains(want, "aa01") || stderr != "" {
