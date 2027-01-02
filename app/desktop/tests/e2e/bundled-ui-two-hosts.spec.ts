@@ -627,7 +627,7 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
       timeout: READY_TIMEOUT,
     });
 
-    await verPage.locator("[data-testid^='grid-v2-host-add-page-']").first().click();
+    await verPage.getByTestId(`grid-v2-host-add-page-${verBadId}`).click();
 
     await expect(verPage.getByTestId("host-recovery-title")).toHaveAttribute(
       "data-recovery-kind",
