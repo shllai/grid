@@ -71,7 +71,6 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(serve)
 	root.AddCommand(newUpdateCmd())
 	root.AddCommand(newDoctorCmd())
-	root.AddCommand(newStatusCmd())
 	root.AddCommand(newDaemonCmd())
 	root.AddCommand(newDesktopCmd())
 	root.AddCommand(newURLCmd())
@@ -82,17 +81,12 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newMCPCmd())
 	root.AddCommand(newNotifyCmd())
 	root.AddCommand(newTelemetryCmd())
-	root.AddCommand(newBrowseCmd())
 	root.AddCommand(newAgentCmd())
-	root.AddCommand(newAgentHookAliasCmd())
-	root.AddCommand(newTmuxGuardAliasCmd())
 	root.AddCommand(newRiffCmd())
-	root.AddCommand(newTutorialCmd())
 	root.AddCommand(newGigContextCmd())
 	root.AddCommand(newOperatorCmd())
 	root.AddCommand(newPlanCmd())
 	root.AddCommand(newHostsCmd())
-	root.AddCommand(newRoleCmd())
 	root.AddCommand(newCodeServerCmd())
 	root.AddCommand(newGuiCmd())
 	root.AddCommand(newOpenAIMCPCmd())
@@ -110,12 +104,10 @@ func newRootCmd() *cobra.Command {
 
 	// Flag-parse errors on the root and any inheriting subcommand are usage-class
 	// (exit 2). Cobra's FlagErrorFunc is inherited by children that do NOT set
-	// their own, so this one func covers every subcommand except the two agent-hook
-	// instances (the `agent hook` family member and the permanent `agent-hook`
-	// root alias), which each set their own SetFlagErrorFunc(→ nil) to preserve
-	// the NEVER-FAIL contract (Claude Code treats a hook exit 2 as *blocking*).
-	// Own-wins inheritance keeps both hook instances shadowing this — do not
-	// remove their funcs.
+	// their own, so this one func covers every subcommand except `agent hook`,
+	// which sets its own SetFlagErrorFunc(→ nil) to preserve the NEVER-FAIL
+	// contract (Claude Code treats a hook exit 2 as *blocking*). Own-wins
+	// inheritance keeps `agent hook` shadowing this — do not remove its func.
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return preRunError{usageError(err)}
 	})

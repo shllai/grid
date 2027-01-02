@@ -20,8 +20,6 @@ Subcommands:
   stop       Stop the server without touching live gmuxd terminals
   restart    Restart the server without touching live gmuxd terminals
   status     Show server state and current port owner
-  run        Run a command in a managed job window (grid-jobs session)
-  autostart  Legacy tmux daemon boot registration (on | off | status)
   supervise  OS supervision for headless gridd (on | off | start | stop | restart | status | logs | diagnose)
 
 See 'grid daemon <subcommand> --help' for flags on each.`,
@@ -31,8 +29,6 @@ See 'grid daemon <subcommand> --help' for flags on each.`,
 		newDaemonStopCmd(),
 		newDaemonRestartCmd(),
 		newDaemonStatusCmd(),
-		newDaemonRunCmd(),
-		newDaemonAutostartCmd(),
 		newDaemonSuperviseCmd(),
 	)
 	return cmd

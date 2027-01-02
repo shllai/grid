@@ -19,7 +19,6 @@ import (
 	"grid/internal/gigfacts"
 	"grid/internal/gigsettings"
 	"grid/internal/selfpath"
-	"grid/internal/tmux"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -209,23 +208,22 @@ func newAgentSetupCmd(use string, deprecated bool) *cobra.Command {
 
 // agentSetupLong is the setup command's Long help. It delegates hook placement
 // to gig's hooks relay and names the other artifacts setup manages.
-const agentSetupLong = "Install (or --uninstall) the hooks that write the " + tmux.AgentStateOption + " " +
-	"pane option and Grid agent-state sidecars so Grid can show any agent's active/waiting/idle state and its " +
+const agentSetupLong = "Install (or --uninstall) the hooks that write Grid agent-state sidecars " +
+	"so Grid can show any agent's active/waiting/idle state and its " +
 	"session identity. Hook placement is delegated to gig's hooks relay (`gig hooks " +
 	"install --adopt grid` + `gig hooks subscribe --by grid -- <grid> agent hook " +
 	"--gig-event`): gig owns a single relay hook per agent CLI and fans out normalized " +
 	"events to subscribed tools, so a new CLI or vendor event needs no Grid release. " +
 	"Installs preserve existing configuration, re-running is idempotent, and a summary " +
 	"is shown for confirmation before anything is written. Codex skips new hooks until " +
-	"they are trusted — after installing, run `codex` and review them via /hooks. Older " +
-	"direct hooks are reported, never changed: `grid agent teardown && grid agent setup` " +
-	"replaces them once. On --uninstall, Grid " +
+	"they are trusted — after installing, run `codex` and review them via /hooks. " +
+	"Running agent sessions that cached older hook commands before an upgrade should " +
+	"be restarted (or have /hooks re-trusted in Codex) to pick up updated hooks. On --uninstall, Grid " +
 	"unsubscribes (`gig hooks unsubscribe --by grid`) and leaves gig's shared relay " +
-	"hooks intact for other subscribed tools. Also installs the tmux guard shim " +
-	"and a marker-owned PATH block in shell startup files so `tmux kill-server` without " +
-	"an explicit -L/-S socket is blocked via `grid mux guard`. The same startup block " +
-	"sets BROWSER=grid-browser and installs grid-browser plus xdg-open on Linux to route " +
-	"links through `grid browse`. Also installs the /grid-operator skill at " +
+	"hooks intact for other subscribed tools. Also installs the browser shims " +
+	"(`grid-browser` and `xdg-open` on Linux) and a marker-owned PATH block in shell " +
+	"startup files setting BROWSER=grid-browser to route links through `grid present open` " +
+	"(retiring any legacy Grid tmux shim). Also installs the /grid-operator skill at " +
 	"~/.agents/skills/grid-operator/SKILL.md, plus a per-CLI copy wherever an " +
 	"installed CLI's skill directories (`gig skills dirs`) do not already include " +
 	"~/.agents/skills — a pointer to `grid skill operator` that `grid operator` " +
@@ -674,7 +672,8 @@ func agentInstallStep(sink outputSink, reader *bufio.Reader, home, hookBin strin
 		subPending = !found || !slices.Equal(sub.Argv, wantArgv) || !sub.Runnable
 	}
 
-	pending := relayPending || subPending
+	directLegacyFiles := findGridDirectAgentHookFiles(home)
+	pending := relayPending || subPending || len(directLegacyFiles) > 0
 	out := cons.diffWriter(sink)
 	if !pending {
 		sink.Notef("agent hooks already installed — nothing to do.\n")
@@ -692,6 +691,9 @@ func agentInstallStep(sink outputSink, reader *bufio.Reader, home, hookBin strin
 	}
 	if subPending {
 		fmt.Fprintf(out, "agent hooks: will subscribe grid (`%s`)\n", gigSubscribeCommandLine(hookBin))
+	}
+	for _, p := range directLegacyFiles {
+		fmt.Fprintf(out, "agent hooks: will migrate legacy Grid `agent-hook` entries in %s to `grid agent hook`\n", p)
 	}
 	ok, err := cons.authorizeWrite(sink.data, reader, "agent hooks: dry run — no changes written.", "\nWrite these changes? [y/N] ")
 	// The preview's failures are diagnostics already obtained; they travel
@@ -735,6 +737,11 @@ func agentInstallStep(sink outputSink, reader *bufio.Reader, home, hookBin strin
 			failures = append(failures, "subscribe: "+subErr.Error())
 		} else {
 			sink.Notef("grid: subscribed (%s).\n", subRes.Path)
+		}
+	}
+	if len(directLegacyFiles) > 0 {
+		if migrated := migrateGridDirectHookFiles(sink, home); len(migrated) > 0 {
+			sink.Notef("Note: running agent sessions cache hook commands at startup — restart running sessions (or run /hooks in Codex) to pick up updated `grid agent hook` entries.\n")
 		}
 	}
 	return hooksFailure(failures)
@@ -1288,7 +1295,7 @@ const guiPointerShellPath = `"$HOME/` + rkBinRelDir + `/` + selfpath.LauncherNam
 // redirection to swallow the shell's exec-failure message; stderr is
 // discarded so an off/unreachable GUI stays silent.
 const guiDisplayBlock = guiDisplayBlockBegin + "\n" +
-	`[ -n "$TMUX_PANE" ] && [ -z "${DISPLAY-}" ] && [ -x ` + guiPointerShellPath + ` ] && eval "$(` + guiPointerShellPath + ` gui env 2>/dev/null)"` + "\n" +
+	`[ -n "${GMUX_TERMINAL_ID-}" ] && [ -z "${DISPLAY-}" ] && [ -x ` + guiPointerShellPath + ` ] && eval "$(` + guiPointerShellPath + ` gui env 2>/dev/null)"` + "\n" +
 	guiDisplayBlockEnd + "\n"
 
 // guiPointerPath is the per-machine pointer: a symlink at
@@ -1642,7 +1649,7 @@ func buildShllEnvDropIn(includeShims, includeGui bool) string {
 		b.WriteString("export BROWSER=" + browserShimName + "\n")
 	}
 	if includeGui {
-		b.WriteString(`[ -n "${TMUX_PANE-}" ] && [ -z "${DISPLAY-}" ] && [ -x ` + guiPointerShellPath + ` ] && eval "$(` + guiPointerShellPath + ` gui env 2>/dev/null)" || true` + "\n")
+		b.WriteString(`[ -n "${GMUX_TERMINAL_ID-}" ] && [ -z "${DISPLAY-}" ] && [ -x ` + guiPointerShellPath + ` ] && eval "$(` + guiPointerShellPath + ` gui env 2>/dev/null)" || true` + "\n")
 	}
 	return b.String()
 }

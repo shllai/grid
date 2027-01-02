@@ -365,8 +365,8 @@ func TestEnsureGUIDaemonDown(t *testing.T) {
 	rec := withGUISeams(t, false)
 
 	_, err := EnsureGUI()
-	if err == nil || !strings.Contains(err.Error(), "grid serve -d") {
-		t.Errorf("err = %v, want an operational error naming `grid serve -d`", err)
+	if err == nil || !strings.Contains(err.Error(), "grid daemon start") {
+		t.Errorf("err = %v, want an operational error naming `grid daemon start`", err)
 	}
 	if rec.existsProbes != 0 || len(rec.spawnArgs) != 0 {
 		t.Errorf("seams touched (probes=%d spawns=%d) with the daemon down — the gate must fire first", rec.existsProbes, len(rec.spawnArgs))
@@ -397,7 +397,7 @@ func TestRestartGUIRefusesWhenDisabled(t *testing.T) {
 	rec := withGUISeams(t, false)
 
 	err := RestartGUI()
-	if err == nil || !strings.Contains(err.Error(), "gui is off — turn it on with 'xk gui on'") {
+	if err == nil || !strings.Contains(err.Error(), "gui is off — turn it on with 'grid gui on'") {
 		t.Errorf("err = %v, want the off refusal", err)
 	}
 	if len(rec.killArgs) != 0 || len(rec.spawnArgs) != 0 {

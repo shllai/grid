@@ -3,632 +3,374 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"grid/internal/hosts"
+	"grid/api"
+	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/present"
-	"grid/internal/tmux"
 )
 
-// presentTestEnv installs the present command's seams with fakes and returns
-// observers for the faked tmux/notify interactions. The default fake session
-// is pane %3 on window @7 of server "dev" (socket /tmp/tmux-1000/dev).
-type presentFake struct {
-	displayArgs [][]string
-	webAdds     []presentWebAdd
-	family      tmux.WebTabFamily
-	createdID   []presentCreatedID
-	showAdds    []presentWebAdd
-	notified    []string
-	notifyURLs  []string
-	probed      []int
-	wakes       []string
-}
-
-type presentWebAdd struct {
-	windowID, server, url, root string
-	index                       int
-	existed                     bool
-}
-
-type presentCreatedID struct {
-	session, name, server string
-	ops                   []tmux.WindowOptionOp
-}
-
-func installPresentFakes(t *testing.T) *presentFake {
+func startPresentTestServer(t *testing.T) (*httptest.Server, *gridpages.Service, string, string) {
 	t.Helper()
-	f := &presentFake{}
+	dir := t.TempDir()
+	store := gridpages.NewIntegratedStore(dir, gridpages.StoreOptions{
+		DefaultName: "present-test-host",
+	})
+	t.Cleanup(func() { _ = store.Close() })
+	ws, err := store.ReadWorkspace(t.Context())
+	if err != nil {
+		t.Fatalf("ReadWorkspace: %v", err)
+	}
 
-	ownTabOriginalTMUXFn = func() string { return "/tmp/tmux-1000/dev,123,0" }
-	ownTabRunOutputFn = func(_ context.Context, args []string) ([]byte, error) {
-		f.displayArgs = append(f.displayArgs, args)
-		joined := strings.Join(args, " ")
-		switch {
-		case strings.Contains(joined, "#{window_id}"):
-			return []byte("@7\n"), nil
-		case strings.Contains(joined, "#{session_name}"):
-			return []byte("work\n"), nil
-		}
-		return nil, fmt.Errorf("unexpected tmux read: %s", joined)
+	router, srv := api.NewTestRouterAndServerWithOptions(
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		nil,
+		nil,
+		"present-test-host",
+		api.RouterOptions{ServerMode: api.ServerModeHeadless},
+	)
+	svc := gridpages.NewService(store, nil, gridpages.ServiceOptions{})
+	srv.SetGridService(svc)
+	ts := httptest.NewServer(router)
+	t.Cleanup(ts.Close)
+	return ts, svc, dir, ws.HostID
+}
+
+func runPresentCLI(t *testing.T, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	origHostsPath := hostsPathFn
+	hostsPathFn = func() (string, error) { return filepath.Join(t.TempDir(), "hosts.yaml"), nil }
+	t.Cleanup(func() { hostsPathFn = origHostsPath })
+
+	root := newRootCmd()
+	var outBuf, errBuf bytes.Buffer
+	root.SetOut(&outBuf)
+	root.SetErr(&errBuf)
+	root.SetArgs(args)
+	err = root.Execute()
+	return outBuf.String(), errBuf.String(), err
+}
+
+func stubPresentEnv(t *testing.T, origin string) {
+	t.Helper()
+	u := strings.TrimPrefix(origin, "http://")
+	host, port, _ := strings.Cut(u, ":")
+	t.Setenv("GRID_HOST", host)
+	t.Setenv("GRID_PORT", port)
+	origNow := presentNowFn
+	presentNowFn = func() int64 { return 1700000000 }
+	t.Cleanup(func() { presentNowFn = origNow })
+}
+
+func TestPresentFileDirPortAndURL(t *testing.T) {
+	ts, svc, _, hostID := startPresentTestServer(t)
+	stubPresentEnv(t, ts.URL)
+
+	origProbe := presentProbeFn
+	presentProbeFn = func(context.Context, int) error { return nil }
+	t.Cleanup(func() { presentProbeFn = origProbe })
+
+	// Seed an initial Page so implicit placement has a target Page.
+	pgResp, err := svc.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: 1,
+		Title:       "Work",
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabWebview, Title: "Seed", Webview: &gridv2.WebviewTabSpec{URL: "https://seed.example"}},
+	})
+	if err != nil {
+		t.Fatalf("CreatePage: %v", err)
 	}
-	// The fake WebAdd honors the contract the production tmux.WebAdd owns: the
-	// slot is len(family)+1 on a fresh append (an empty family lands slot 1 and
-	// arms _active), and an identical stored URL is an idempotent hit on its
-	// existing slot. Tests assert the (windowID, server, url, root) it was
-	// driven with — the invariants themselves are tmux.WebAdd's (webtabs_test).
-	presentWebAddFn = func(_ context.Context, windowID, server, url, root string) (int, bool, error) {
-		for i, tab := range f.family.Tabs {
-			if tab == url {
-				f.webAdds = append(f.webAdds, presentWebAdd{windowID, server, url, root, i + 1, true})
-				return i + 1, true, nil
-			}
-		}
-		n := len(f.family.Tabs) + 1
-		f.webAdds = append(f.webAdds, presentWebAdd{windowID, server, url, root, n, false})
-		return n, false, nil
+
+	// 1. Present a local HTML file — attaches webview Tab with PresentRoot and
+	// serves the file live over GET /present/<host_id>/<hash>/<file>.
+	fileDir := t.TempDir()
+	htmlPath := filepath.Join(fileDir, "report.html")
+	if err := os.WriteFile(htmlPath, []byte("<html>report-body</html>"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	presentCreateWindowIDFn = func(session, name, cwd, server string, ops []tmux.WindowOptionOp) (string, error) {
-		f.createdID = append(f.createdID, presentCreatedID{session, name, server, ops})
-		return "@42", nil
+	stdout, stderr, err := runPresentCLI(t, "present", htmlPath)
+	if err != nil {
+		t.Fatalf("present file: %v (stderr=%s)", err, stderr)
 	}
-	tabCreateWindowIDFn = presentCreateWindowIDFn
-	presentWebAddShowFn = func(ctx context.Context, windowID, server, url, root string) (int, bool, error) {
-		n, existed, err := presentWebAddFn(ctx, windowID, server, url, root)
-		f.showAdds = append(f.showAdds, presentWebAdd{windowID, server, url, root, n, existed})
-		return n, existed, err
+	gotURL := strings.TrimSpace(stdout)
+	wantPrefix := "/present/" + hostID + "/" + present.RootHash(fileDir) + "/report.html?v=1700000000"
+	if gotURL != wantPrefix {
+		t.Fatalf("present file stdout = %q, want %q", gotURL, wantPrefix)
 	}
-	presentProbeFn = func(_ context.Context, port int) error {
-		f.probed = append(f.probed, port)
-		return nil
+	// Verify the live /present/* HTTP route serves the file using PresentRoot!
+	httpResp, err := http.Get(ts.URL + gotURL)
+	if err != nil {
+		t.Fatalf("GET %s: %v", gotURL, err)
 	}
-	presentNotifyFn = func(_ context.Context, title, body, deepLinkURL string) bool {
-		f.notified = append(f.notified, body)
-		f.notifyURLs = append(f.notifyURLs, deepLinkURL)
+	body, _ := io.ReadAll(httpResp.Body)
+	httpResp.Body.Close()
+	if httpResp.StatusCode != http.StatusOK || !strings.Contains(string(body), "report-body") {
+		t.Fatalf("GET /present/* = %d %q, want 200 report-body", httpResp.StatusCode, string(body))
+	}
+
+	// 2. Re-presenting the exact same file on the same Page reuses the webview Tab
+	// idempotently instead of creating a duplicate.
+	stdout, stderr, err = runPresentCLI(t, "present", htmlPath, "--json")
+	if err != nil {
+		t.Fatalf("re-present file --json: %v (stderr=%s)", err, stderr)
+	}
+	var env struct {
+		OK     bool           `json:"ok"`
+		Result presentReceipt `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
+		t.Fatalf("decode present JSON: %v (raw=%s)", err, stdout)
+	}
+	if !env.OK || !env.Result.Reused || env.Result.PageID != pgResp.Page.ID || env.Result.HostID != hostID {
+		t.Fatalf("unexpected re-present receipt: %+v", env)
+	}
+
+	// 3. Present a local port (:5173) -> /proxy/5173/
+	stdout, stderr, err = runPresentCLI(t, "present", ":5173")
+	if err != nil {
+		t.Fatalf("present :5173: %v (stderr=%s)", err, stderr)
+	}
+	if got := strings.TrimSpace(stdout); got != "/proxy/5173/" {
+		t.Fatalf("present :5173 stdout = %q, want /proxy/5173/", got)
+	}
+
+	// 4. Present an external URL with --solo -> creates a new Page, never reuses Work.
+	stdout, stderr, err = runPresentCLI(t, "present", "https://example.com/docs", "--solo", "--title", "Docs", "--json")
+	if err != nil {
+		t.Fatalf("present --solo: %v (stderr=%s)", err, stderr)
+	}
+	env = struct {
+		OK     bool           `json:"ok"`
+		Result presentReceipt `json:"result"`
+	}{}
+	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
+		t.Fatalf("decode solo JSON: %v", err)
+	}
+	if !env.OK || env.Result.Reused || env.Result.PageID == pgResp.Page.ID || env.Result.URL != "https://example.com/docs" {
+		t.Fatalf("unexpected solo receipt: %+v", env)
+	}
+
+	// 5. --notify sends Web Push (fail-silent) with default message.
+	var notifyMsg, notifyLink string
+	origNotify := presentNotifyFn
+	presentNotifyFn = func(_ context.Context, _, msg, link string) bool {
+		notifyMsg, notifyLink = msg, link
 		return true
 	}
-	tabWakeFn = func(_ context.Context, server string) {
-		f.wakes = append(f.wakes, server)
-	}
-	presentNowFn = func() int64 { return 1700000000 }
-	origSelfHealth := targetSelfHealthFn
-	targetSelfHealthFn = func(context.Context, string) (hosts.HealthInfo, bool) {
-		return hosts.HealthInfo{}, false
-	}
+	t.Cleanup(func() { presentNotifyFn = origNotify })
 
-	t.Cleanup(func() {
-		targetSelfHealthFn = origSelfHealth
-		ownTabOriginalTMUXFn = func() string { return tmux.OriginalTMUX }
-		ownTabRunOutputFn = func(ctx context.Context, args []string) ([]byte, error) {
-			return tmux.RunOutput(ctx, args, tmux.RunOpts{})
-		}
-		presentWebAddFn = func(ctx context.Context, windowID, server, url, root string) (int, bool, error) {
-			return tmux.WebAdd(ctx, windowID, server, url, root)
-		}
-		presentCreateWindowIDFn = func(session, name, cwd, server string, ops []tmux.WindowOptionOp) (string, error) {
-			return tmux.CreateWindowWithOptionsID(session, name, cwd, server, ops)
-		}
-		tabCreateWindowIDFn = presentCreateWindowIDFn
-		presentWebAddShowFn = tmux.WebAddShow
-		presentProbeFn = func(ctx context.Context, port int) error { return present.ProbePort(ctx, port) }
-		presentNotifyFn = sendNotifyWithURL
-		tabWakeFn = wakeTabHub
-		presentNowFn = func() int64 { return time.Now().Unix() }
+	if _, stderr, err = runPresentCLI(t, "present", "https://notify.example", "--notify"); err != nil {
+		t.Fatalf("present --notify: %v (stderr=%s)", err, stderr)
+	}
+	if notifyMsg != "presenting notify.example" || !strings.HasPrefix(notifyLink, "/tab_") {
+		t.Fatalf("notify = (%q, %q), want (presenting notify.example, /tab_...)", notifyMsg, notifyLink)
+	}
+}
+
+func TestPresentPlacementCallerPageAndCrossHostIsolation(t *testing.T) {
+	// Local host has 2 Pages: Page A (selected) and Page B (caller's live terminal Tab).
+	localTS, _, localSvc, localMux, _ := startTestGridAPIServer(t)
+	stubPresentEnv(t, localTS.URL)
+
+	pageA, err := localSvc.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: 1,
+		Title:       "Page A",
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabWebview, Title: "A", Webview: &gridv2.WebviewTabSpec{URL: "https://a.example"}},
 	})
-	return f
-}
-
-// runPresentCmd drives `rk present <args...>` through the real cobra Execute()
-// seam (the skill_test.go runSkill pattern) so arg/flag validation and exit
-// classification run exactly as in production. Present's local flags and the
-// root persistent --quiet are reset before and after so no state bleeds.
-func runPresentCmd(t *testing.T, args ...string) (string, string, error) {
-	t.Helper()
-	var stdout, stderr bytes.Buffer
-	root := newRootCmd()
-	root.SetOut(&stdout)
-	root.SetErr(&stderr)
-	root.SetArgs(append([]string{"present"}, args...))
-	err := root.Execute()
-	return stdout.String(), stderr.String(), err
-}
-
-func resetPresentFlagState(t *testing.T) {
-	t.Helper()
-}
-
-// opValue finds a set op (non-nil Value) by key.
-func opValue(ops []tmux.WindowOptionOp, key string) (string, bool) {
-	for _, op := range ops {
-		if op.Key == key && op.Value != nil {
-			return *op.Value, true
-		}
+	if err != nil {
+		t.Fatal(err)
 	}
-	return "", false
-}
+	pageBID, _, termID, sockPath := bindRealTerminalForCallerTest(t, localSvc, localMux, "Page B", "Caller")
 
-func TestPresentHelpDocumentsSameOriginTarget(t *testing.T) {
-	presentCmd := newPresentCmd()
-	for _, want := range []string{"$(grid url)/path", "same-origin /path targets"} {
-		if !strings.Contains(presentCmd.Long, want) {
-			t.Errorf("present help missing %q", want)
-		}
+	// Select Page A so SelectedPageID != caller Page B!
+	wsDoc, err := localSvc.Store().ReadWorkspace(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestPresentUsageErrorsExitTwo(t *testing.T) {
-	installPresentFakes(t)
-	t.Setenv("TMUX_PANE", "%3")
-
-	stdout, stderr, err := runPresentCmd(t) // no target
-	if err == nil || exitCode(err) != exitUsage {
-		t.Errorf("no target: err = %v (code %d), want usage exit 2", err, exitCode(err))
-	}
-	if stdout != "" {
-		t.Errorf("no target wrote to stdout: %q", stdout)
-	}
-	if stderr == "" {
-		t.Error("no target wrote nothing to stderr, want usage diagnostic")
-	}
-
-	if _, _, err := runPresentCmd(t, ":5173", "--bogus"); err == nil || exitCode(err) != exitUsage {
-		t.Errorf("unknown flag: err = %v (code %d), want usage exit 2", err, exitCode(err))
-	}
-}
-
-func TestPresentOutsideTmuxExitsOne(t *testing.T) {
-	installPresentFakes(t)
-	t.Setenv("TMUX_PANE", "") // not in a pane; no --window
-
-	dir := t.TempDir()
-	file := filepath.Join(dir, "mock.html")
-	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+	if _, err := localSvc.Select(t.Context(), gridv2.SelectReq{
+		ExpectedRev: wsDoc.Rev,
+		PageID:      pageA.Page.ID,
+		TabID:       pageA.Tab.ID,
+	}); err != nil {
 		t.Fatal(err)
 	}
 
-	stdout, _, err := runPresentCmd(t, file)
-	if err == nil || exitCode(err) != 1 {
-		t.Errorf("err = %v (code %d), want operational exit 1", err, exitCode(err))
-	}
-	if stdout != "" {
-		t.Errorf("stdout = %q, want empty on failure", stdout)
-	}
-}
+	stubCallerSeams(t, termID, sockPath, sockPath, localSvc.Store())
 
-func TestPresentUnreachablePortExitsOne(t *testing.T) {
-	f := installPresentFakes(t)
-	t.Setenv("TMUX_PANE", "%3")
-	presentProbeFn = func(_ context.Context, port int) error {
-		f.probed = append(f.probed, port)
-		return fmt.Errorf("nothing is listening on port %d (127.0.0.1): connection refused", port)
+	// 1. Implicit local present lands on caller Page B (NOT selected Page A).
+	stdout, stderr, err := runPresentCLI(t, "present", "https://caller-page.example", "--json")
+	if err != nil {
+		t.Fatalf("local present: %v (stderr=%s)", err, stderr)
+	}
+	var env struct {
+		OK     bool           `json:"ok"`
+		Result presentReceipt `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
+		t.Fatalf("decode local JSON: %v", err)
+	}
+	if env.Result.PageID != pageBID {
+		t.Fatalf("implicit local present PageID = %q, want caller Page %q", env.Result.PageID, pageBID)
 	}
 
-	stdout, _, err := runPresentCmd(t, ":59999")
-	if err == nil || exitCode(err) != 1 {
-		t.Errorf("err = %v (code %d), want operational exit 1", err, exitCode(err))
+	// 2. Explicit --page Page A overrides caller Page B.
+	stdout, stderr, err = runPresentCLI(t, "present", "https://explicit-page.example", "--page", pageA.Page.ID, "--json")
+	if err != nil {
+		t.Fatalf("explicit --page present: %v (stderr=%s)", err, stderr)
 	}
-	if !strings.Contains(err.Error(), "59999") {
-		t.Errorf("diagnostic %q does not name the unreachable port", err)
+	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
+		t.Fatalf("decode explicit JSON: %v", err)
 	}
-	if stdout != "" {
-		t.Errorf("stdout = %q, want empty on failure", stdout)
+	if env.Result.PageID != pageA.Page.ID {
+		t.Fatalf("explicit --page PageID = %q, want %q", env.Result.PageID, pageA.Page.ID)
 	}
-	if len(f.webAdds) != 0 {
-		t.Error("unreachable port still added a web tab")
-	}
-}
 
-// TestPresentAttachComposition pins the default arm's WebAdd call per target
-// kind: file/dir targets pass the slot URL + the serve root; port/URL targets
-// pass root "" (WebAdd clears any stale serve root from a previous file/dir
-// present). stdout carries exactly the URL of the slot WebAdd returned. The
-// family invariants (_active arming, dense append, ?v= refresh) are
-// tmux.WebAdd's, pinned in webtabs_test — here only the arm's contract.
-func TestPresentAttachComposition(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "mock.html")
-	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+	// 3. Remote --host target NEVER leaks local caller Page B across hosts!
+	remoteTS, remoteSvc, _, remoteHostID := startPresentTestServer(t)
+	remotePage, err := remoteSvc.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: 1,
+		Title:       "Remote Page",
+		Tab:         gridv2.NewTabSpec{Kind: gridv2.TabWebview, Title: "R", Webview: &gridv2.WebviewTabSpec{URL: "https://r.example"}},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	tests := []struct {
-		name      string
-		arg       string
-		wantURL   string
-		wantRoot  string // "" = root cleared (non-file/dir kind)
-		wantProbe bool
-	}{
-		{"file", file, "/present/dev/" + present.RootHash(dir) + "/mock.html?v=1700000000", dir, false},
-		{"dir", dir, "/present/dev/" + present.RootHash(dir) + "/?v=1700000000", dir, false},
-		{"port", ":5173", "/proxy/5173/", "", true},
-		{"local URL", "http://localhost:8080/docs?x=1", "/proxy/8080/docs?x=1", "", true},
-		{"external URL", "https://staging.example.com/app", "https://staging.example.com/app", "", false},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			f := installPresentFakes(t)
-			t.Setenv("TMUX_PANE", "%3")
-
-			stdout, _, err := runPresentCmd(t, tc.arg)
-			if err != nil {
-				t.Fatalf("runPresent: %v", err)
-			}
-			if stdout != tc.wantURL+"\n" {
-				t.Errorf("stdout = %q, want exactly %q", stdout, tc.wantURL+"\n")
-			}
-			if len(f.webAdds) != 1 {
-				t.Fatalf("WebAdd calls = %d, want 1", len(f.webAdds))
-			}
-			add := f.webAdds[0]
-			if add.windowID != "@7" || add.server != "dev" {
-				t.Errorf("attach target = (%q, %q), want (@7, dev)", add.windowID, add.server)
-			}
-			if add.url != tc.wantURL {
-				t.Errorf("WebAdd url = %q, want %q", add.url, tc.wantURL)
-			}
-			if add.root != tc.wantRoot {
-				t.Errorf("WebAdd root = %q, want %q", add.root, tc.wantRoot)
-			}
-			// Empty family ⇒ the fresh append lands slot 1 (and production
-			// WebAdd arms _active=1 — its own invariant).
-			if add.index != 1 || add.existed {
-				t.Errorf("WebAdd returned (index=%d, existed=%v), want (1, false)", add.index, add.existed)
-			}
-			if tc.wantProbe && len(f.probed) == 0 {
-				t.Error("expected a reachability probe, got none")
-			}
-			if !tc.wantProbe && len(f.probed) != 0 {
-				t.Errorf("unexpected probes: %v", f.probed)
-			}
-			// URL targets carry no cache-buster.
-			if tc.wantRoot == "" && strings.Contains(tc.wantURL, "v=") {
-				t.Errorf("URL target %q carries a buster, want none", tc.wantURL)
-			}
-		})
-	}
-}
-
-// TestPresentAttachNonEmptyFamily pins the dense-append contract: on a window
-// already holding two tabs the default arm appends at slot 3 (it never evicts
-// tab 1), and the printed URL carries the new slot.
-func TestPresentAttachNonEmptyFamily(t *testing.T) {
-	f := installPresentFakes(t)
-	t.Setenv("TMUX_PANE", "%3")
-	f.family = tmux.WebTabFamily{Tabs: []string{"/proxy/3000/", "/proxy/3001/"}, Active: 1}
-
-	stdout, _, err := runPresentCmd(t, ":5173")
+	stdout, stderr, err = runPresentCLI(t, "present", "https://remote-target.example", "--host", remoteTS.URL, "--json")
 	if err != nil {
-		t.Fatalf("runPresent: %v", err)
+		t.Fatalf("remote --host present: %v (stderr=%s)", err, stderr)
 	}
-	if stdout != "/proxy/5173/\n" {
-		t.Errorf("stdout = %q, want /proxy/5173/", stdout)
+	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
+		t.Fatalf("decode remote JSON: %v", err)
 	}
-	if len(f.webAdds) != 1 || f.webAdds[0].index != 3 || f.webAdds[0].existed {
-		t.Errorf("WebAdd = %+v, want one call landing slot 3 (dense append, tab 1 untouched)", f.webAdds)
+	if env.Result.HostID != remoteHostID || env.Result.PageID != remotePage.Page.ID {
+		t.Fatalf("remote present landed on (%q, %q), want (%q, %q)", env.Result.HostID, env.Result.PageID, remoteHostID, remotePage.Page.ID)
 	}
 }
 
-func TestPresentAndTabWebAddUseRunKitOrigin(t *testing.T) {
-	const target = "http://0.0.0.0:3000/tutorial/ch1-orientation.html?chapter=1"
-	const wantURL = "/tutorial/ch1-orientation.html?chapter=1"
-	t.Setenv("GRID_HOST", "0.0.0.0")
-	t.Setenv("GRID_PORT", "3000")
-	t.Setenv("TMUX_PANE", "%3")
+func TestPresentOpenRefusesUnsafeSchemes(t *testing.T) {
+	origExec := browseExec
+	browseExec = func(string, []string, []string) error {
+		t.Fatal("unsafe scheme must never reach platform opener")
+		return nil
+	}
+	t.Cleanup(func() { browseExec = origExec })
 
-	t.Run("present", func(t *testing.T) {
-		f := installPresentFakes(t)
-		stdout, _, err := runPresentCmd(t, target)
-		if err != nil {
-			t.Fatalf("present: %v", err)
+	for _, args := range [][]string{
+		{"present", "open", "javascript:alert(1)"},
+		{"present", "open", " \tJaVa\nScRiPt:alert(1)"},
+		{"present", "open", "data:text/html,<h1>x</h1>"},
+		{"present", "open", "-a", "Safari", "javascript:alert(1)"},
+	} {
+		if _, _, err := runPresentCLI(t, args...); err == nil {
+			t.Errorf("present open %v succeeded, want scheme refusal", args)
 		}
-		if stdout != wantURL+"\n" {
-			t.Errorf("stdout = %q, want %q", stdout, wantURL+"\n")
-		}
-		if len(f.webAdds) != 1 || f.webAdds[0].url != wantURL {
-			t.Errorf("WebAdd calls = %+v, want one call with %q", f.webAdds, wantURL)
-		}
-		if len(f.probed) != 0 {
-			t.Errorf("same-origin target probes = %v, want none", f.probed)
-		}
-	})
+	}
 }
 
-func TestPresentURLStillPrintsUnderQuiet(t *testing.T) {
-	installPresentFakes(t)
-	t.Setenv("TMUX_PANE", "%3")
+func TestPresentOpenInVerifiedTerminalAndFallback(t *testing.T) {
+	ts, _, svc, muxMgr, _ := startTestGridAPIServer(t)
+	stubPresentEnv(t, ts.URL)
 
-	stdout, _, err := runPresentCmd(t, "--quiet", ":5173")
+	pageID, _, termID, sockPath := bindRealTerminalForCallerTest(t, svc, muxMgr, "Work", "Shell")
+
+	// 1. Inside a verified Grid terminal -> attaches webview Tab on caller Page!
+	stubCallerSeams(t, termID, sockPath, sockPath, svc.Store())
+
+	var execCalled bool
+	origExec := browseExec
+	browseExec = func(string, []string, []string) error {
+		execCalled = true
+		return nil
+	}
+	t.Cleanup(func() { browseExec = origExec })
+
+	if _, stderr, err := runPresentCLI(t, "present", "open", "https://opened-in-grid.example/path"); err != nil {
+		t.Fatalf("present open in verified terminal: %v (stderr=%s)", err, stderr)
+	}
+	if execCalled {
+		t.Fatal("present open unexpectedly fell back to platform opener inside verified terminal")
+	}
+	ws, err := svc.Store().ReadWorkspace(t.Context())
 	if err != nil {
-		t.Fatalf("runPresent: %v", err)
-	}
-	if stdout != "/proxy/5173/\n" {
-		t.Errorf("stdout = %q, want the URL even under --quiet (stdout is data)", stdout)
-	}
-}
-
-func TestPresentNotifyDefaultMessage(t *testing.T) {
-	f := installPresentFakes(t)
-	t.Setenv("TMUX_PANE", "%3")
-
-	dir := t.TempDir()
-	file := filepath.Join(dir, "mock.html")
-	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	if _, _, err := runPresentCmd(t, "--notify", file); err != nil {
-		t.Fatalf("runPresent --notify: %v", err)
+	foundWeb := false
+	for _, tab := range ws.Tabs {
+		if tab.Kind == gridv2.TabWebview && tab.PageID == pageID && tab.Webview != nil && tab.Webview.URL == "https://opened-in-grid.example/path" {
+			foundWeb = true
+		}
 	}
-	if len(f.notified) != 1 || f.notified[0] != "presenting mock.html" {
-		t.Errorf("notified = %v, want [presenting mock.html]", f.notified)
-	}
-	if len(f.notifyURLs) != 1 || f.notifyURLs[0] != "/dev/7" {
-		t.Errorf("notifyURLs = %v, want [/dev/7]", f.notifyURLs)
-	}
-
-	resetPresentFlagState(t)
-	if _, _, err := runPresentCmd(t, file, "--notify=look at this"); err != nil {
-		t.Fatalf("runPresent --notify=msg: %v", err)
-	}
-	if len(f.notified) != 2 || f.notified[1] != "look at this" {
-		t.Errorf("notified = %v, want second message \"look at this\"", f.notified)
-	}
-	if len(f.notifyURLs) != 2 || f.notifyURLs[1] != "/dev/7" {
-		t.Errorf("notifyURLs = %v, want second deep link /dev/7", f.notifyURLs)
+	if !foundWeb {
+		t.Fatalf("webview Tab not created on caller Page %s; tabs=%+v", pageID, ws.Tabs)
 	}
 
-	// --window --notify sends the newly created window's deep link.
-	resetPresentFlagState(t)
-	if _, _, err := runPresentCmd(t, "--window", "--notify", file); err != nil {
-		t.Fatalf("runPresent --window --notify: %v", err)
-	}
-	if len(f.notifyURLs) != 3 || f.notifyURLs[2] != "/dev/42" {
-		t.Errorf("notifyURLs = %v, want third deep link /dev/42", f.notifyURLs)
+	// 2. Outside a Grid terminal -> falls back to platform opener with BROWSER stripped.
+	stubCallerSeams(t, 0, "", sockPath, svc.Store())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := rkShimsDir(home)
+	moved := t.TempDir()
+	realDir := t.TempDir()
+	writeStub(t, dir, xdgOpenName, browserShimScript("/bin/grid", xdgOpenMarker, false), 0o755)
+	writeStub(t, moved, xdgOpenName, browserShimScript("/bin/grid", browserMarker, false), 0o755)
+	realXdg := writeStub(t, realDir, xdgOpenName, "#!/bin/sh\n", 0o755)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+moved+string(os.PathListSeparator)+realDir)
+	t.Setenv("BROWSER", browserShimName)
+
+	var gotPath string
+	var gotArgv, gotEnv []string
+	browseExec = func(path string, argv, env []string) error {
+		gotPath, gotArgv, gotEnv = path, argv, env
+		return nil
 	}
 
-	// Without the flag, nothing is sent.
-	resetPresentFlagState(t)
-	if _, _, err := runPresentCmd(t, file); err != nil {
-		t.Fatalf("runPresent: %v", err)
+	if _, _, err := runPresentCLI(t, "present", "open", "https://fallback.example"); err != nil {
+		t.Fatalf("present open fallback: %v", err)
 	}
-	if len(f.notified) != 3 {
-		t.Errorf("notify sent without the flag: %v", f.notified)
+	wantPath := realXdg
+	if runtime.GOOS == "darwin" {
+		wantPath = macOpener
+	}
+	if gotPath != wantPath || !slices.Equal(gotArgv, []string{wantPath, "https://fallback.example"}) {
+		t.Fatalf("fallback exec = (%q, %v), want (%q, [%q https://fallback.example])", gotPath, gotArgv, wantPath, wantPath)
+	}
+	if slices.Contains(gotEnv, "BROWSER="+browserShimName) {
+		t.Fatalf("fallback env still contains BROWSER=%s", browserShimName)
+	}
+
+	// 3. Multi-arg / flag browser invocation passes straight through to platform opener.
+	gotPath, gotArgv = "", nil
+	stubCallerSeams(t, termID, sockPath, sockPath, svc.Store())
+	if _, _, err := runPresentCLI(t, "present", "open", "--new-window", "https://multi.example"); err != nil {
+		t.Fatalf("present open multi-arg: %v", err)
+	}
+	if !slices.Equal(gotArgv, []string{wantPath, "--new-window", "https://multi.example"}) {
+		t.Fatalf("multi-arg fallback = %v, want [%s --new-window https://multi.example]", gotArgv, wantPath)
 	}
 }
 
-func TestPresentWindowExternalURL(t *testing.T) {
-	f := installPresentFakes(t)
-	t.Setenv("TMUX_PANE", "%3")
-
-	stdout, _, err := runPresentCmd(t, "--window", "https://staging.example.com")
-	if err != nil {
-		t.Fatalf("runPresent --window: %v", err)
+func TestPresentOpenErrorPropagates(t *testing.T) {
+	stubCallerContext(t, "", "", "", "")
+	origExec := browseExec
+	browseExec = func(string, []string, []string) error { return errors.New("exec boom") }
+	t.Cleanup(func() { browseExec = origExec })
+	if runtime.GOOS != "darwin" {
+		realDir := t.TempDir()
+		writeStub(t, realDir, xdgOpenName, "#!/bin/sh\n", 0o755)
+		t.Setenv("PATH", realDir)
 	}
-	if stdout != "https://staging.example.com\n" {
-		t.Errorf("stdout = %q, want the verbatim URL", stdout)
+	if _, _, err := runPresentCLI(t, "present", "open", "https://example.com"); err == nil || !strings.Contains(err.Error(), "exec boom") {
+		t.Fatalf("present open error = %v, want exec boom", err)
 	}
-	if len(f.createdID) != 1 {
-		t.Fatalf("CreateWindowWithOptionsID calls = %d, want 1", len(f.createdID))
-	}
-	c := f.createdID[0]
-	if c.session != "work" || c.server != "dev" {
-		t.Errorf("created in (%q, %q), want (work, dev)", c.session, c.server)
-	}
-	if c.name != "staging-example-com" {
-		t.Errorf("window name = %q, want sanitized host staging-example-com", c.name)
-	}
-	// Creation carries the layout alone; the URL lands via WebAdd on the new
-	// window's empty family (slot 1 + _active=1, WebAdd's invariant).
-	if tp, ok := opValue(c.ops, tmux.LayoutOption); !ok || tp != "web" {
-		t.Errorf("@rk_win_layout = %q (set=%v), want web", tp, ok)
-	}
-	if len(c.ops) != 1 {
-		t.Errorf("creation ops = %+v, want @rk_win_layout alone (the URL follows via WebAdd)", c.ops)
-	}
-	if len(f.webAdds) != 1 {
-		t.Fatalf("WebAdd calls = %d, want 1", len(f.webAdds))
-	}
-	if f.webAdds[0].url != "https://staging.example.com" {
-		t.Errorf("WebAdd url = %q, want the verbatim URL", f.webAdds[0].url)
-	}
-	if f.webAdds[0].windowID != "@42" {
-		t.Errorf("WebAdd window = %q, want @42 (the id creation returned — never a session:name re-resolution)", f.webAdds[0].windowID)
-	}
-	if f.webAdds[0].index != 1 || f.webAdds[0].existed {
-		t.Errorf("WebAdd returned (index=%d, existed=%v), want (1, false)", f.webAdds[0].index, f.webAdds[0].existed)
-	}
-}
-
-// TestPresentWindowFileTwoStep pins the file/dir --window flow: the /present/
-// URL embeds the NEW window's id, so creation sets @rk_win_layout alone and
-// WebAdd adds the id-addressed URL + serve root on the returned id's empty
-// family (slot 1).
-func TestPresentWindowFileTwoStep(t *testing.T) {
-	f := installPresentFakes(t)
-	t.Setenv("TMUX_PANE", "%3")
-
-	dir := t.TempDir()
-	file := filepath.Join(dir, "mock.report.html")
-	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	stdout, _, err := runPresentCmd(t, "--window", file)
-	if err != nil {
-		t.Fatalf("runPresent --window file: %v", err)
-	}
-	wantURL := "/present/dev/" + present.RootHash(dir) + "/mock.report.html?v=1700000000"
-	if stdout != wantURL+"\n" {
-		t.Errorf("stdout = %q, want %q (new window's id in the URL)", stdout, wantURL)
-	}
-	if len(f.createdID) != 1 {
-		t.Fatalf("CreateWindowWithOptionsID calls = %d, want 1", len(f.createdID))
-	}
-	c := f.createdID[0]
-	if c.name != "mock-report-html" {
-		t.Errorf("window name = %q, want mock-report-html (periods sanitized)", c.name)
-	}
-	if len(c.ops) != 1 {
-		t.Errorf("creation ops = %+v, want @rk_win_layout alone (URL needs the new id)", c.ops)
-	}
-	if len(f.webAdds) != 1 {
-		t.Fatalf("WebAdd calls = %d, want 1", len(f.webAdds))
-	}
-	add := f.webAdds[0]
-	if add.windowID != "@42" {
-		t.Errorf("WebAdd window = %q, want @42 (the new window)", add.windowID)
-	}
-	if add.url != wantURL {
-		t.Errorf("WebAdd url = %q, want %q", add.url, wantURL)
-	}
-	if add.root != dir {
-		t.Errorf("WebAdd root = %q, want %q", add.root, dir)
-	}
-	if add.index != 1 || add.existed {
-		t.Errorf("WebAdd returned (index=%d, existed=%v), want (1, false)", add.index, add.existed)
-	}
-}
-
-func TestPresentWindowExplicitNameAndOutsideTmux(t *testing.T) {
-	installPresentFakes(t)
-	t.Setenv("TMUX_PANE", "%3")
-
-	if _, _, err := runPresentCmd(t, "--window=my mock", ":5173"); err == nil {
-		t.Fatal("--window with a space in the explicit name: err = nil, want ValidateNewName rejection")
-	}
-}
-
-func TestPresentDaemonWindowRefused_AttachAllowed(t *testing.T) {
-	t.Run("present --window inside grid-daemon refuses before window creation", func(t *testing.T) {
-		f := installPresentFakes(t)
-		ownTabOriginalTMUXFn = func() string { return "/tmp/tmux-1000/grid-daemon,123,0" }
-		t.Setenv("TMUX_PANE", "%3")
-
-		_, _, err := runPresentCmd(t, "--window", ":5173")
-		if err == nil {
-			t.Fatal("expected error for present --window inside grid-daemon, got nil")
-		}
-		if !strings.Contains(err.Error(), "system workspace") {
-			t.Errorf("err = %v, want system workspace message", err)
-		}
-		if len(f.createdID) != 0 {
-			t.Errorf("CreateWindowWithOptionsID called: %+v", f.createdID)
-		}
-	})
-
-	t.Run("present without --window inside grid-daemon remains allowed", func(t *testing.T) {
-		f := installPresentFakes(t)
-		ownTabOriginalTMUXFn = func() string { return "/tmp/tmux-1000/grid-daemon,123,0" }
-		t.Setenv("TMUX_PANE", "%3")
-
-		stdout, _, err := runPresentCmd(t, ":5173")
-		if err != nil {
-			t.Fatalf("present attach on grid-daemon failed: %v", err)
-		}
-		if stdout != "/proxy/5173/\n" {
-			t.Errorf("stdout = %q, want /proxy/5173/", stdout)
-		}
-		if len(f.webAdds) != 1 {
-			t.Errorf("WebAdd calls = %d, want 1", len(f.webAdds))
-		}
-	})
-}
-
-func TestPresentSelfOriginCanonicalAndLoopbackRewrites(t *testing.T) {
-	t.Run("self canonical tailscale URL rewrites to same-origin path with query and fragment", func(t *testing.T) {
-		f := installPresentFakes(t)
-		stubLocalSelfIdentity(t, "http://127.0.0.1:6123", hosts.HealthInfo{
-			CanonicalURL: "https://hk-mac-mini.bat-ordinal.ts.net",
-		}, true, "mac-mini", "")
-		t.Setenv("TMUX_PANE", "%3")
-
-		stdout, _, err := runPresentCmd(t, "https://hk-mac-mini.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28")
-		if err != nil {
-			t.Fatalf("present canonical URL: %v", err)
-		}
-		const want = "/plan/7ecdbd410aff?tab=graph#SHL-28"
-		if stdout != want+"\n" {
-			t.Errorf("stdout = %q, want %q", stdout, want+"\n")
-		}
-		if len(f.probed) != 0 {
-			t.Errorf("probed = %v, want no port probe for self canonical URL", f.probed)
-		}
-		if len(f.webAdds) != 1 || f.webAdds[0].url != want || f.webAdds[0].root != "" {
-			t.Errorf("webAdds = %+v, want one add with url=%q root=\"\"", f.webAdds, want)
-		}
-	})
-
-	t.Run("loopback self origin and localhost alias rewrite when daemon offline", func(t *testing.T) {
-		for _, raw := range []string{
-			"http://127.0.0.1:6123/plan/7ecdbd410aff?x=1#top",
-			"http://localhost:6123/plan/7ecdbd410aff?x=1#top",
-		} {
-			f := installPresentFakes(t)
-			stubLocalSelfIdentity(t, "http://127.0.0.1:6123", hosts.HealthInfo{}, false, "mac-mini", "")
-			t.Setenv("TMUX_PANE", "%3")
-
-			stdout, _, err := runPresentCmd(t, raw)
-			if err != nil {
-				t.Fatalf("present(%q): %v", raw, err)
-			}
-			const want = "/plan/7ecdbd410aff?x=1#top"
-			if stdout != want+"\n" {
-				t.Errorf("present(%q) stdout = %q, want %q", raw, stdout, want+"\n")
-			}
-			if len(f.probed) != 0 {
-				t.Errorf("present(%q) probed = %v, want no port probe", raw, f.probed)
-			}
-		}
-	})
-
-	t.Run("remote peer tailscale URL remains verbatim external", func(t *testing.T) {
-		f := installPresentFakes(t)
-		stubLocalSelfIdentity(t, "http://127.0.0.1:6123", hosts.HealthInfo{
-			CanonicalURL: "https://hk-mac-mini.bat-ordinal.ts.net",
-		}, true, "mac-mini", "")
-		t.Setenv("TMUX_PANE", "%3")
-
-		const peer = "https://hk-peer.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28"
-		stdout, _, err := runPresentCmd(t, peer)
-		if err != nil {
-			t.Fatalf("present peer URL: %v", err)
-		}
-		if stdout != peer+"\n" {
-			t.Errorf("stdout = %q, want verbatim %q", stdout, peer+"\n")
-		}
-		if len(f.webAdds) != 1 || f.webAdds[0].url != peer {
-			t.Errorf("webAdds = %+v, want verbatim %q", f.webAdds, peer)
-		}
-	})
-
-	t.Run("non-URL targets skip daemon health probe", func(t *testing.T) {
-		installPresentFakes(t)
-		probes := 0
-		orig := targetSelfHealthFn
-		targetSelfHealthFn = func(context.Context, string) (hosts.HealthInfo, bool) {
-			probes++
-			return hosts.HealthInfo{}, false
-		}
-		t.Cleanup(func() { targetSelfHealthFn = orig })
-		t.Setenv("TMUX_PANE", "%3")
-
-		if _, _, err := runPresentCmd(t, ":5173"); err != nil {
-			t.Fatalf("present :5173: %v", err)
-		}
-		tmpFile := filepath.Join(t.TempDir(), "report.html")
-		if err := os.WriteFile(tmpFile, []byte("ok"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := runPresentCmd(t, tmpFile); err != nil {
-			t.Fatalf("present file: %v", err)
-		}
-		if probes != 0 {
-			t.Errorf("health probes = %d, want 0 for non-URL targets", probes)
-		}
-	})
 }

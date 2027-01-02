@@ -54,7 +54,7 @@ func readMCPEnvelope(t *testing.T, output string, code int) mcpTestEnvelope {
 func TestMCPCallRoundTrip(t *testing.T) {
 	_, host := serveMCPCommands(t, `
 case "$*" in
-	"status --json") echo '{"ok":true,"result":{"sessions":[]}}' ;;
+	"gui status --json") echo '{"ok":true,"result":{"state":"off"}}' ;;
 	"term list --page pg_3mx8k4qp9w2d --json") echo '{"ok":true,"result":[{"page_id":"pg_3mx8k4qp9w2d"}]}' ;;
 	"term capture tab_7kf3m9x2qp4d --json") echo '{"ok":false,"error":{"code":"usage","message":"bad target","hint":"retry","reason":"bad_target"}}'; exit 2 ;;
 	*) echo "unexpected argv: $*" >&2; exit 1 ;;
@@ -68,7 +68,7 @@ esac
 		result string
 		doc    *envelopeError
 	}{
-		{tool: "status", result: `{"sessions":[]}`},
+		{tool: "gui_status", result: `{"state":"off"}`},
 		{tool: "panes", flags: []string{"--input", "-"}, stdin: " \t\r\n{\"page\":\"pg_3mx8k4qp9w2d\"}\n", result: `[{"page_id":"pg_3mx8k4qp9w2d"}]`},
 		{tool: "capture", flags: []string{"--input", `{"target":"tab_7kf3m9x2qp4d"}`}, code: 2,
 			doc: &envelopeError{Code: "usage", Message: "bad target", Hint: "retry", Reason: "bad_target"}},

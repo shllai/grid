@@ -1481,7 +1481,7 @@ func TestDefaultLookShllForUpdate_SiblingFallback(t *testing.T) {
 func TestUpdate_PostSwap_DaemonRunningRepointsAndRestartsStable(t *testing.T) {
 	resetSkipFlag(t)
 	withNoCodeServerLeg(t)
-	withFakeAutostart(t, &fakeAutostart{})
+	withFakeAutostart(t, &fakeLegacyAutostart{})
 
 	resolved := "/home/u/.local/share/shll/libexec/grid/4.0.0/hexokit"
 	withResolveExe(t, resolved, nil)
@@ -1533,7 +1533,7 @@ func TestUpdate_PostSwap_DaemonStoppedSkipsRestart(t *testing.T) {
 	resetSkipFlag(t)
 	withNoCodeServerLeg(t)
 	withNoDesktopLeg(t)
-	withFakeAutostart(t, &fakeAutostart{})
+	withFakeAutostart(t, &fakeLegacyAutostart{})
 	withResolveExe(t, "/home/u/.local/share/shll/libexec/grid/4.0.0/hexokit", nil)
 	withUpdateDaemonRunning(t, false)
 
@@ -1555,7 +1555,7 @@ func TestUpdate_PostSwap_DaemonStoppedSkipsRestart(t *testing.T) {
 func TestUpdate_PostSwap_FailIndependentRestartAndDesktopErrors(t *testing.T) {
 	resetSkipFlag(t)
 	withNoCodeServerLeg(t)
-	withFakeAutostart(t, &fakeAutostart{})
+	withFakeAutostart(t, &fakeLegacyAutostart{})
 	withResolveExe(t, "/home/u/.local/share/shll/libexec/grid/4.0.0/hexokit", nil)
 	withUpdateDaemonRunning(t, true)
 
@@ -1589,7 +1589,7 @@ func TestUpdate_PostSwap_FailIndependentRestartAndDesktopErrors(t *testing.T) {
 func TestUpdate_PostSwap_CodeServerLegFailureWarnsWithoutFailing(t *testing.T) {
 	resetSkipFlag(t)
 	withNoDesktopLeg(t)
-	withFakeAutostart(t, &fakeAutostart{})
+	withFakeAutostart(t, &fakeLegacyAutostart{})
 	withResolveExe(t, "/home/u/.local/share/shll/libexec/grid/4.0.0/hexokit", nil)
 	withUpdateDaemonRunning(t, false)
 
@@ -1611,34 +1611,24 @@ func TestUpdate_PostSwap_CodeServerLegFailureWarnsWithoutFailing(t *testing.T) {
 	}
 }
 
-type postSwapAutostartStub struct {
-	status    autostart.Status
-	statusErr error
-	onErr     error
-	onOpts    []autostart.OnOptions
+func withFakeAutostart(t *testing.T, f *fakeLegacyAutostart) {
+	t.Helper()
+	orig := autostartBackendFn
+	autostartBackendFn = func() (autostart.Backend, error) { return f, nil }
+	t.Cleanup(func() { autostartBackendFn = orig })
 }
 
-func (s *postSwapAutostartStub) On(_ context.Context, opts autostart.OnOptions) (autostart.Result, error) {
-	s.onOpts = append(s.onOpts, opts)
-	return autostart.Result{Changed: true}, s.onErr
-}
-func (s *postSwapAutostartStub) Off(context.Context) (autostart.Result, error) {
-	return autostart.Result{}, nil
-}
-func (s *postSwapAutostartStub) Status(context.Context) (autostart.Status, error) {
-	return s.status, s.statusErr
-}
-
-func TestUpdate_PostSwap_RefreshesStaleActiveAutostart(t *testing.T) {
+func TestUpdate_PostSwap_MigratesLegacyAutostartToSupervise(t *testing.T) {
 	lingerOn := true
 	cases := []struct {
 		name   string
 		status autostart.Status
 	}{
 		{
-			name: "linux boot active and stale",
+			name: "linux boot active legacy autostart",
 			status: autostart.Status{
 				Platform:   "linux",
+				Name:       "grid-daemon.service",
 				Registered: true,
 				Enabled:    true,
 				StartsAt:   autostart.StartsAtBoot,
@@ -1647,9 +1637,10 @@ func TestUpdate_PostSwap_RefreshesStaleActiveAutostart(t *testing.T) {
 			},
 		},
 		{
-			name: "macos login active and stale",
+			name: "macos login active legacy autostart",
 			status: autostart.Status{
 				Platform:   "darwin",
+				Name:       "ai.shll.grid.daemon",
 				Registered: true,
 				Enabled:    true,
 				StartsAt:   autostart.StartsAtLogin,
@@ -1662,52 +1653,45 @@ func TestUpdate_PostSwap_RefreshesStaleActiveAutostart(t *testing.T) {
 			resetSkipFlag(t)
 			withNoCodeServerLeg(t)
 			withNoDesktopLeg(t)
-			withResolveExe(t, "/home/u/.local/share/shll/libexec/grid/4.0.6/hexokit", nil)
+			withResolveExe(t, "/home/u/.local/share/shll/libexec/grid/4.0.6/grid", nil)
 			withUpdateDaemonRunning(t, false)
 			stubServeLauncherSeams(t, &serveLauncherSeams{lstatErr: os.ErrNotExist})
+			origHome := migrateUserHomeDirFn
+			migrateUserHomeDirFn = func() (string, error) { return t.TempDir(), nil }
+			t.Cleanup(func() { migrateUserHomeDirFn = origHome })
 
-			fake := &fakeAutostart{status: tc.status}
+			fake := &fakeLegacyAutostart{st: tc.status}
 			withFakeAutostart(t, fake)
+			sup := &fakeMigrateSupervisor{
+				st: autostart.SuperviseStatus{Platform: tc.status.Platform, Name: "gridd.service", Registered: false},
+			}
+			origSup := superviseBackendFn
+			superviseBackendFn = func() (autostart.SupervisorBackend, error) { return sup, nil }
+			t.Cleanup(func() { superviseBackendFn = origSup })
 
 			var stdout, stderr bytes.Buffer
 			if err := execUpdateTest(t, updateOpts{postSwap: true}, false, &stdout, &stderr); err != nil {
 				t.Fatalf("update --post-swap error: %v", err)
 			}
-			if len(fake.onOpts) != 1 {
-				t.Fatalf("autostart.On calls = %d, want 1", len(fake.onOpts))
+			if fake.offCnt != 1 || sup.installCnt != 1 {
+				t.Fatalf("migration counts = (off=%d, install=%d), want (1, 1)", fake.offCnt, sup.installCnt)
 			}
-			wantOpts := autostart.OnOptions{Now: false, NonInteractive: true}
-			if fake.onOpts[0] != wantOpts {
-				t.Errorf("autostart.On opts = %+v, want %+v", fake.onOpts[0], wantOpts)
-			}
-			if !strings.Contains(stderr.String(), "Refreshed daemon autostart registration.") {
-				t.Errorf("stderr = %q, want refresh note", stderr.String())
+			if !strings.Contains(stderr.String(), "Migrated Grid startup service to `grid daemon supervise`") {
+				t.Errorf("stderr = %q, want migration note", stderr.String())
 			}
 		})
 	}
 }
 
-func TestUpdate_PostSwap_SkipsAutostartWhenInactiveOrFresh(t *testing.T) {
-	lingerOn := true
+func TestUpdate_PostSwap_SkipsAutostartWhenUnregisteredOrUnsupported(t *testing.T) {
 	cases := []struct {
-		name        string
-		backendErr  error
-		status      autostart.Status
+		name       string
+		backendErr error
+		status     autostart.Status
 	}{
 		{
-			name:   "off and stale",
-			status: autostart.Status{Platform: "linux", Registered: false, Stale: true},
-		},
-		{
-			name: "active and not stale",
-			status: autostart.Status{
-				Platform:   "linux",
-				Registered: true,
-				Enabled:    true,
-				StartsAt:   autostart.StartsAtBoot,
-				Linger:     &lingerOn,
-				Stale:      false,
-			},
+			name:   "unregistered",
+			status: autostart.Status{Platform: "linux", Registered: false},
 		},
 		{
 			name:       "unsupported platform",
@@ -1719,11 +1703,14 @@ func TestUpdate_PostSwap_SkipsAutostartWhenInactiveOrFresh(t *testing.T) {
 			resetSkipFlag(t)
 			withNoCodeServerLeg(t)
 			withNoDesktopLeg(t)
-			withResolveExe(t, "/home/u/.local/share/shll/libexec/grid/4.0.6/hexokit", nil)
+			withResolveExe(t, "/home/u/.local/share/shll/libexec/grid/4.0.6/grid", nil)
 			withUpdateDaemonRunning(t, false)
 			stubServeLauncherSeams(t, &serveLauncherSeams{lstatErr: os.ErrNotExist})
+			origHome := migrateUserHomeDirFn
+			migrateUserHomeDirFn = func() (string, error) { return t.TempDir(), nil }
+			t.Cleanup(func() { migrateUserHomeDirFn = origHome })
 
-			fake := &fakeAutostart{status: tc.status}
+			fake := &fakeLegacyAutostart{st: tc.status}
 			orig := autostartBackendFn
 			autostartBackendFn = func() (autostart.Backend, error) {
 				if tc.backendErr != nil {
@@ -1737,8 +1724,8 @@ func TestUpdate_PostSwap_SkipsAutostartWhenInactiveOrFresh(t *testing.T) {
 			if err := execUpdateTest(t, updateOpts{postSwap: true}, false, &stdout, &stderr); err != nil {
 				t.Fatalf("update --post-swap error: %v", err)
 			}
-			if len(fake.onOpts) != 0 {
-				t.Errorf("autostart.On calls = %d, want 0", len(fake.onOpts))
+			if fake.offCnt != 0 {
+				t.Errorf("autostart.Off calls = %d, want 0", fake.offCnt)
 			}
 			if strings.Contains(stderr.String(), "warning:") {
 				t.Errorf("stderr = %q, want no warnings", stderr.String())
@@ -1751,6 +1738,7 @@ func TestUpdate_PostSwap_AutostartErrorsWarnWithoutFailing(t *testing.T) {
 	lingerOn := true
 	staleActive := autostart.Status{
 		Platform:   "linux",
+		Name:       "grid-daemon.service",
 		Registered: true,
 		Enabled:    true,
 		StartsAt:   autostart.StartsAtBoot,
@@ -1762,49 +1750,51 @@ func TestUpdate_PostSwap_AutostartErrorsWarnWithoutFailing(t *testing.T) {
 		resetSkipFlag(t)
 		withNoCodeServerLeg(t)
 		withNoDesktopLeg(t)
-		withResolveExe(t, "/home/u/.local/share/shll/libexec/grid/4.0.6/hexokit", nil)
+		withResolveExe(t, "/home/u/.local/share/shll/libexec/grid/4.0.6/grid", nil)
 		withUpdateDaemonRunning(t, false)
 		stubServeLauncherSeams(t, &serveLauncherSeams{lstatErr: os.ErrNotExist})
+		origHome := migrateUserHomeDirFn
+		migrateUserHomeDirFn = func() (string, error) { return t.TempDir(), nil }
+		t.Cleanup(func() { migrateUserHomeDirFn = origHome })
 
-		stub := &postSwapAutostartStub{statusErr: errors.New("systemctl unavailable")}
-		orig := autostartBackendFn
-		autostartBackendFn = func() (autostart.Backend, error) { return stub, nil }
-		t.Cleanup(func() { autostartBackendFn = orig })
+		stub := &fakeLegacyAutostart{statErr: errors.New("systemctl unavailable")}
+		withFakeAutostart(t, stub)
 
 		var stdout, stderr bytes.Buffer
 		if err := execUpdateTest(t, updateOpts{postSwap: true}, false, &stdout, &stderr); err != nil {
 			t.Fatalf("update --post-swap = %v, want nil", err)
 		}
-		if !strings.Contains(stderr.String(), "warning: could not check daemon autostart status") {
+		if !strings.Contains(stderr.String(), "warning: could not check legacy daemon autostart status") {
 			t.Errorf("stderr = %q, want status warning", stderr.String())
 		}
-		if len(stub.onOpts) != 0 {
-			t.Errorf("On called %d times after Status error, want 0", len(stub.onOpts))
+		if stub.offCnt != 0 {
+			t.Errorf("Off called %d times after Status error, want 0", stub.offCnt)
 		}
 	})
 
-	t.Run("on error warns and exits 0", func(t *testing.T) {
+	t.Run("off error warns and exits 0", func(t *testing.T) {
 		resetSkipFlag(t)
 		withNoCodeServerLeg(t)
 		withNoDesktopLeg(t)
-		withResolveExe(t, "/home/u/.local/share/shll/libexec/grid/4.0.6/hexokit", nil)
+		withResolveExe(t, "/home/u/.local/share/shll/libexec/grid/4.0.6/grid", nil)
 		withUpdateDaemonRunning(t, false)
 		stubServeLauncherSeams(t, &serveLauncherSeams{lstatErr: os.ErrNotExist})
+		origHome := migrateUserHomeDirFn
+		migrateUserHomeDirFn = func() (string, error) { return t.TempDir(), nil }
+		t.Cleanup(func() { migrateUserHomeDirFn = origHome })
 
-		stub := &postSwapAutostartStub{status: staleActive, onErr: errors.New("permission denied")}
-		orig := autostartBackendFn
-		autostartBackendFn = func() (autostart.Backend, error) { return stub, nil }
-		t.Cleanup(func() { autostartBackendFn = orig })
+		stub := &fakeLegacyAutostart{st: staleActive, offErr: errors.New("permission denied")}
+		withFakeAutostart(t, stub)
 
 		var stdout, stderr bytes.Buffer
 		if err := execUpdateTest(t, updateOpts{postSwap: true}, false, &stdout, &stderr); err != nil {
 			t.Fatalf("update --post-swap = %v, want nil", err)
 		}
-		if !strings.Contains(stderr.String(), "warning: could not refresh stale daemon autostart registration") {
-			t.Errorf("stderr = %q, want refresh warning", stderr.String())
+		if !strings.Contains(stderr.String(), "warning: could not remove legacy daemon autostart registration") {
+			t.Errorf("stderr = %q, want remove warning", stderr.String())
 		}
-		if len(stub.onOpts) != 1 {
-			t.Errorf("On called %d times, want 1", len(stub.onOpts))
+		if stub.offCnt != 1 {
+			t.Errorf("Off called %d times, want 1", stub.offCnt)
 		}
 	})
 }

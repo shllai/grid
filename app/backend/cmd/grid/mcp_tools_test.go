@@ -64,7 +64,7 @@ func TestMCPToolsListing(t *testing.T) {
 		want []string
 	}{
 		{"full", nil, server.Tools()},
-		{"filtered", []string{"status", "capture"}, []string{"capture", "status"}},
+		{"filtered", []string{"gui_status", "capture"}, []string{"capture", "gui_status"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			out, _, err := runMCPCmd(t, "", append([]string{"tools", "--host", host, "--json"}, tt.args...)...)
@@ -123,7 +123,7 @@ func TestMCPToolsUnknownFilter(t *testing.T) {
 	_, host := serveMCPCommands(t, "exit 99")
 	out, stderr, err := runMCPCmd(t, "", "tools", "nope", "--host", host)
 	if exitCode(err) != exitUsage || out != "" || !strings.Contains(stderr, `unknown tool "nope" — available tools:`) ||
-		!strings.Contains(stderr, "capture") || !strings.Contains(stderr, "status") {
+		!strings.Contains(stderr, "capture") || !strings.Contains(stderr, "gui_status") {
 		t.Errorf("unexpected filter error: stdout=%q stderr=%q err=%v", out, stderr, err)
 	}
 	out, _, err = runMCPCmd(t, "", "tools", "nope", "--json", "--host", host)
@@ -192,13 +192,13 @@ func TestMCPClientUsesLocalDaemonWithoutHost(t *testing.T) {
 	_, endpoint := serveMCPCommands(t, "printf '%s\\n' '{\"ok\":true,\"result\":{\"local\":true}}'")
 	pointConfigAt(t, endpoint)
 	t.Run("tools", func(t *testing.T) {
-		out, _, err := runMCPCmd(t, "", "tools", "status", "--json")
+		out, _, err := runMCPCmd(t, "", "tools", "gui_status", "--json")
 		if err != nil || !strings.Contains(string(readMCPEnvelope(t, out, 0).Result), endpoint+"/mcp") {
 			t.Fatalf("local listing = %q, %v", out, err)
 		}
 	})
 	t.Run("call", func(t *testing.T) {
-		out, _, err := runMCPCmd(t, "", "call", "status")
+		out, _, err := runMCPCmd(t, "", "call", "gui_status")
 		if err != nil {
 			t.Fatalf("local call = %q, %v", out, err)
 		}

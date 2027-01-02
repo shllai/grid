@@ -176,7 +176,7 @@ export function SystemCard({
                 ? `unavailable — ${autostart.error}`
                 : "unavailable"
               : autostart.summary.startsWith(AUTOSTART_OFF_PREFIX)
-                ? `${autostart.summary} — xk daemon autostart on`
+                ? `${autostart.summary} — grid daemon supervise on`
                 : autostart.summary}
           </span>
         </div>

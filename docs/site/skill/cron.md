@@ -76,15 +76,13 @@ The fields always appear in this order. `prs` is a comma-separated list of up
 to 20 URLs or `none`. Extra URLs are counted in a final `prs_omitted=<n>` field.
 `server` names the entry's server, where the plan completed.
 
-## Targets: auto-capture down the ladder
+## Targets
 
-Run inside a tmux pane, the target defaults down a ladder — your window's role when it carries any `@rk_win_role`, else your pane's agent session, else your own pane — and the creator is auto-captured (`$TMUX_PANE` + now). Explicit flags override (mutually exclusive):
+Pass exactly one explicit target flag (mutually exclusive):
 
-- `--role <role>` — a server role (the `@rk_win_role` value, e.g. `operator`)
+- `--role <role>` — a server role (e.g. `operator`)
 - `--session <ref>` — an agent session ref
 - `--pane %N` — a pane id
-
-**Outside tmux an explicit target flag is required** — a typed command must not guess a target.
 
 ### Deliver to an agent on another tmux server
 

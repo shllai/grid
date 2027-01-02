@@ -51,19 +51,22 @@ func TestBuildArgvSeededNewRows(t *testing.T) {
 	}
 }
 
-// Directory paths and server labels remain literal argv tokens.
+// Directory paths remain literal argv tokens.
 func TestChangeBootstrapArgs(t *testing.T) {
 	row := findRow(t, "operator")
-	args, err := ValidateArgs(row, json.RawMessage(`{"server":"change-payments","dir":"/tmp/repo with spaces","workers":"codex"}`))
+	args, err := ValidateArgs(row, json.RawMessage(`{"dir":"/tmp/repo with spaces","workers":"codex"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"operator", "-L", "change-payments", "--workers", "codex", "--dir", "/tmp/repo with spaces", "--json"}
+	want := []string{"operator", "--workers", "codex", "--dir", "/tmp/repo with spaces", "--json"}
 	if got := BuildArgv(row, args); !reflect.DeepEqual(got, want) {
 		t.Errorf("operator argv=%v want=%v", got, want)
 	}
-	if _, err := ValidateArgs(row, json.RawMessage(`{"server":"change-payments","dir":"relative/repo"}`)); err == nil {
+	if _, err := ValidateArgs(row, json.RawMessage(`{"dir":"relative/repo"}`)); err == nil {
 		t.Error("operator accepted relative dir")
+	}
+	if _, err := ValidateArgs(row, json.RawMessage(`{"server":"change-payments"}`)); err == nil {
+		t.Error("operator accepted retired server arg")
 	}
 }
 
@@ -322,8 +325,8 @@ func TestBuildArgvW2cRows(t *testing.T) {
 		},
 		{
 			"riff", "riff",
-			map[string]any{"server": "s", "repo": "/r", "session": "=boot", "riff_preset": "ship", "skill": []any{"/a", "/b"}},
-			[]string{"riff", "-L", "s", "--repo", "/r", "--session", "=boot", "ship", "--skill", "/a", "--skill", "/b", "--json"},
+			map[string]any{"page": "pg_3mx8k4qp9w2d", "repo": "/r", "riff_preset": "ship", "skill": []any{"/a", "/b"}},
+			[]string{"riff", "--page", "pg_3mx8k4qp9w2d", "--repo", "/r", "ship", "--skill", "/a", "--skill", "/b", "--json"},
 		},
 		{
 			"cron_mute lease", "cron_mute",
@@ -346,13 +349,13 @@ func TestBuildArgvW2cRows(t *testing.T) {
 // rejects it before anything execs.
 func TestRiffPresetArgRenamed(t *testing.T) {
 	row := findRow(t, "riff")
-	base := `"server":"s","repo":"/r"`
+	base := `"page":"pg_3mx8k4qp9w2d","repo":"/r"`
 
 	args, err := ValidateArgs(row, json.RawMessage(`{`+base+`,"riff_preset":"discuss"}`))
 	if err != nil {
 		t.Fatalf("riff_preset rejected: %v", err)
 	}
-	want := []string{"riff", "-L", "s", "--repo", "/r", "discuss", "--json"}
+	want := []string{"riff", "--page", "pg_3mx8k4qp9w2d", "--repo", "/r", "discuss", "--json"}
 	if got := BuildArgv(row, args); !reflect.DeepEqual(got, want) {
 		t.Errorf("argv = %v, want %v", got, want)
 	}
@@ -360,6 +363,10 @@ func TestRiffPresetArgRenamed(t *testing.T) {
 	_, err = ValidateArgs(row, json.RawMessage(`{`+base+`,"preset":"discuss"}`))
 	if err == nil || !strings.Contains(err.Error(), `unknown argument "preset"`) {
 		t.Errorf("legacy preset argument: err = %v, want unknown argument \"preset\"", err)
+	}
+	_, err = ValidateArgs(row, json.RawMessage(`{"server":"s","repo":"/r"}`))
+	if err == nil || !strings.Contains(err.Error(), `unknown argument "server"`) {
+		t.Errorf("legacy server argument: err = %v, want unknown argument \"server\"", err)
 	}
 }
 

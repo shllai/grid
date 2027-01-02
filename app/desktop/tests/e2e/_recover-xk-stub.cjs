@@ -59,10 +59,10 @@ const execFileStub = (file, args, options, callback) => {
   if (args[0] === "daemon" && args[1] === "start") {
     return startDaemon(process.env.GRID_E2E_DEAD_ORIGIN).then(() => answer(null, ""), answer);
   }
-  if (args[0] === "daemon" && args[1] === "autostart" && args[2] === "on") {
-    const stderr = "daemon autostart: could not enable lingering for parallels; nothing was installed.\n" +
-      "Run this, then re-run 'grid daemon autostart on':\n  sudo loginctl enable-linger parallels";
-    const error = new Error("Command failed: grid daemon autostart on");
+  if (args[0] === "daemon" && args[1] === "supervise" && args[2] === "on") {
+    const stderr = "daemon supervise: could not enable lingering for parallels; nothing was installed.\n" +
+      "Run this, then re-run 'grid daemon supervise on':\n  sudo loginctl enable-linger parallels";
+    const error = new Error("Command failed: grid daemon supervise on");
     error.stderr = stderr;
     return answer(error, "", stderr);
   }

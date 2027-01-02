@@ -1,19 +1,19 @@
 # Grid skill: display
 
-Depth for one job: **putting visual content in front of the user** — a generated HTML report, a diagram, a dev server — from inside a workspace Grid manages. This is a static topic page (`grid skill display`); the [core bundle](../skill.md) covers when to reach for Grid at all. Everything here is byte-identical on every invocation; live values are symbolic — resolve the server URL at use-time with `grid url`.
+Depth for one job: **putting visual content in front of the user** — a generated HTML report, a diagram, a dev server — in a Grid Pages v2 webview Tab. This is a static topic page (`grid skill display`); the [core bundle](../skill.md) covers when to reach for Grid at all. Everything here is byte-identical on every invocation; live values are symbolic — resolve the server URL at use-time with `grid url`.
 
 Gate first, as always — Grid is optional and may be absent:
 
 ```sh
-command -v grid >/dev/null 2>&1 && [ -n "$TMUX_PANE" ] || exit 0
+command -v grid >/dev/null 2>&1 && [ -n "${GMUX_TERMINAL_ID-}" ] || exit 0
 ```
 
 ## `grid present` — the primary recipe
 
-One verb resolves the target, serves it if needed, and attaches it to the web tile of YOUR OWN window:
+One verb resolves the target, serves it if needed, and opens it as a Grid v2 webview Tab on your calling Page (or the explicitly targeted Page):
 
 ```sh
-grid present ./mock.html              # a file — served live, attached
+grid present ./mock.html              # a file — served live via /present/<host_id>/<hash>/mock.html
 grid present ./dist/                  # a directory (index.html default)
 grid present :5173                    # a port already serving → /proxy/5173/
 grid present http://localhost:8080/x  # same, rewritten to /proxy/8080/x
@@ -22,58 +22,49 @@ grid present "$(grid whoami -q)/path" # same canonical Tailscale origin → /pat
 grid present https://example.com/app  # external URL — attached verbatim
 ```
 
-The resolved URL prints to stdout (relative for `/present` and `/proxy` targets, absolute for external URLs); diagnostics go to stderr. Exit codes: `0` success, `1` operational failure (not in tmux, file missing, port not listening), `2` usage.
+The resolved URL prints to stdout (relative for `/present`, `/proxy`, and same-origin `/path` targets, absolute for external URLs); pass `--json` for `{url, tab_id, page_id, host_id, canonical_url, reused}`. Diagnostics go to stderr. Exit codes: `0` success, `1` operational failure (file missing, port not listening, daemon unreachable), `2` usage.
 
-**`grid present` now opens the tile for the user** — it is an alias of `grid tab web add <target> --show`: the web surface is added to the tab's `@rk_win_layout` when absent (a full 3-tile layout yields its last slot) and the added tab is selected. When the user may be away, nudge them additionally:
+When the user may be away, nudge them additionally:
 
 ```sh
 grid present ./mock.html --notify            # message: "presenting mock.html"
-grid present ./mock.html --notify "report ready"
+grid present ./mock.html --notify="report ready"
 ```
 
-The notify send is fail-silent (like `grid notify`) — never branch on it. On tailnet hosts where `canonicalUrl` is ready (explicit `canonical_origin` or embedded `tsnet`), `grid present --notify` and agent-link push notifications carry the canonical HTTPS Tab URL (`https://<fqdn>[:port]/tab_<12>` for Grid Pages, or `<canonicalUrl>/{server}/{N}` for optional tmux tabs) so they open cleanly on phones and tailnet devices.
+The notify send is fail-silent (like `grid notify`) — never branch on it. On tailnet hosts where `canonicalUrl` is ready (explicit `canonical_origin` or embedded `tsnet`), `grid present --notify` carries the canonical HTTPS Tab URL (`https://<fqdn>[:port]/tab_<12>`) so it opens cleanly on phones and tailnet devices.
 
-## Browser opens from agent panes
+## Host-aware placement
 
-Use `grid browse https://example.com/report` to open a link in your own tab's web
-strip. The tile shows the selected URL immediately. The viewer can select
-**Show** in the toast or **Link: Show last agent link** in the command palette
-to jump to your tab. With no viewer subscribed to the tmux server, the daemon
-sends a push that links back to the tab.
+- Explicit placement flags are always respected:
+  - `--page <pg_id>` places the webview Tab on that Page on the resolved host Workspace.
+  - `--solo` opens the webview Tab on a brand-new solo Page (`--title <name>` sets the Page/Tab title).
+  - `--anchor <tab_id>` places the webview Tab in the Pane containing `<tab_id>`.
+- When no placement flag is given, Grid uses the verified caller Page on the local host (from `$GMUX_SOCKET` and `$GMUX_TERMINAL_ID`), else the target Workspace's selected or first Page (or a new solo Page when empty). A Page is **never** reused across hosts (including when `--host <remote>` is set).
+- Re-running `grid present` on the same target within the same Page refreshes and focuses the existing webview Tab idempotently (bumping `?v=` for `/present/` targets) without duplicating Tabs.
+
+```sh
+grid present --solo https://staging.example.com             # new solo Page (name from host)
+grid present --solo --title report ./dist/                  # new solo Page with explicit title
+grid present --page pg_3mx8k4qp9w2d https://example.com/app # explicit Page placement
+```
+
+## Browser opens from agent terminals (`grid present open`)
 
 `grid agent setup` installs `grid-browser` and sets `BROWSER=grid-browser` for new
 shells. It also installs an `xdg-open` shim on Linux. Tools that honor `BROWSER`
-or call the Linux shim route HTTP, HTTPS and local `file://` URLs through
-`grid browse`. Plaintext loopback URLs and `:PORT` use the existing port proxy.
-Bare paths, opener flags and other schemes go to the platform opener, as do
-opens outside covered panes or when the daemon cannot be reached. JavaScript
-and data URLs are refused. On macOS, tools that call `/usr/bin/open` directly
-still open on the host.
+or call the Linux shim invoke the hidden `grid present open` entry point, which
+shares `grid present`'s webview-Tab attach logic: HTTP, HTTPS, local `file://`
+URLs, and `:PORT` targets open as a webview Tab in the calling Grid Page.
 
-The browser tile offers **Open in browser** when a site refuses iframe
-embedding. The desktop app's default Chromium engine renders the page in the
-tile. A full strip keeps its existing tabs and sends a notification with the
-link. The full target also prints to the agent's stderr so it remains available
-when a push preview is shortened.
+Bare paths, opener flags, multi-argument invocations, and other schemes fall
+through to the platform opener, as do opens outside a verified Grid terminal or
+when `gridd` is unreachable. `javascript:` and `data:` URLs are always refused.
+On macOS, tools that call `/usr/bin/open` directly still open on the host.
 
 ## Iteration
 
-- **Re-present is the refresh verb** — re-running `grid present` on the same file/dir target bumps a cache-buster in the attached URL, so an open web tile re-navigates.
-- File/dir targets serve from the LIVE filesystem — a plain browser reload already sees your edits; re-present only when the tile must re-navigate.
-
-## Attach vs. standalone window
-
-Default attaches to your own window — a window's web content is an indexed family (`@rk_win_web_1` first), so `grid present` appends a new tab when the window already has one. Use `--window` for the residual cases:
-
-- an **external URL with no owning pane** (you are presenting something unrelated to your work),
-- content that deserves its own **standalone tab identity**.
-
-```sh
-grid present --window https://staging.example.com   # name from the host
-grid present --window=report ./dist/                # explicit name
-```
-
-`--window` spawns a new tmux window in your session carrying `@rk_win_layout=web` (the web tile leads) with the target as `@rk_win_web_1`.
+- **Re-present is the refresh verb** — re-running `grid present` on the same file/dir target bumps the `?v=` cache-buster in the webview Tab's URL, so the tile re-navigates.
+- File/dir targets serve from the LIVE filesystem — a plain reload already sees your edits; re-present only when the tile must re-navigate.
 
 ## Follow-up moves — `grid tab`
 
@@ -97,34 +88,3 @@ Reach a local service through `gridd` using the proxy path (and `/code/*`, `/pre
 ```
 
 A service on port 8080 is available at `/proxy/8080/`. The **relative** form works from the frontend against whatever origin the user is on — packaged `Grid.app` (`grid-app://ui/` bound to the host origin) or a dev browser — so never compose an absolute `{server_url}/proxy/...`; hand the frontend the relative path and let it resolve. `grid present :8080` and `grid present http://localhost:8080/...` derive this form for you.
-
-## Conventions
-
-### Tmux user options
-
-- `@rk_win_web_<n>` — the window's web-tab family (n = 1..16, dense): the attached web content the web tile shows; `@rk_win_web_active` is the 1-based tab the tile renders.
-- `@rk_win_web_<n>_root` — the absolute serve root for a file/dir target held in slot n, resolved by the content-keyed `/present/<server>/<roothash>/...` route (the legacy `/present/<windowId>/<n>/...` form keeps serving for compat); set by `grid present` for file/dir targets. The URL survives slot renumbering and window kill while any window on the server still declares the root.
-- `@rk_win_layout` — the surface layout tree (e.g. `web`, `h(tty,web)`; legacy `<shape>:<surface,...>` strings still parse); empty renders the default terminal. `grid present --window` sets `web` on the new window; `grid present` on your own window adds `web` to the layout when absent (`--show` semantics).
-
-The retired `@rk_win_url` / `@rk_win_lens` / `@rk_win_present_root` are accepted only via compat (translated onto the family). Legacy option names (`@rk_type`, `@rk_url`, `@rk_note`) are still read for now.
-
-### SSE reactivity
-
-Changes to tmux window options are picked up automatically by `gridd` via state socket polling — no manual refresh, no API call.
-
-### Window lifecycle
-
-Killing a tmux window kills the backing process. No separate cleanup step is needed.
-
-## Appendix: the manual recipe (older installs)
-
-On an install too old to have `present`, spawn an iframe window by hand. Serve the content yourself (e.g. `python3 -m http.server --bind 127.0.0.1 <port> -d <dir> &`), then:
-
-```sh
-tmux new-window -n <name>
-tmux set-option -w @rk_win_layout web
-tmux set-option -w @rk_win_web_1 /proxy/<port>/<filename>
-tmux set-option -w @rk_win_web_active 1
-```
-
-Change the page later by re-setting `@rk_win_web_1`. Every step SHALL fail silently if its prerequisite is unavailable (Grid missing, port in use, server fails to start) — skip the remaining steps without surfacing an error.

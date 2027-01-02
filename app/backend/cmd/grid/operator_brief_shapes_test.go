@@ -77,7 +77,7 @@ func TestRenderedBriefCommandShapesAcceptServerFlag(t *testing.T) {
 	shapes := renderedBriefShapes(t)
 	for _, want := range []string{
 		"operator track add", "operator track update", "operator track rm", "operator track list",
-		"operator track show", "riff",
+		"operator track show",
 		"operator track note", "operator track pause", "operator track observe",
 		"operator brief", "operator autopilot queue", "operator autopilot step", "operator autopilot status",
 	} {
@@ -87,7 +87,7 @@ func TestRenderedBriefCommandShapesAcceptServerFlag(t *testing.T) {
 	}
 	// Verify Grid Pages v2 commands referenced by the rendered brief resolve cleanly without -L.
 	brief := operator.RenderBrief(operator.BriefInput{Server: briefShapeServer, Now: time.Now()})
-	for _, wantGridCmd := range []string{"term capture", "term send", "term list", "tab show"} {
+	for _, wantGridCmd := range []string{"term capture", "term send", "term list", "tab show", "riff"} {
 		if !strings.Contains(brief, "grid "+wantGridCmd) && !strings.Contains(brief, "grid term capture|send|list") {
 			t.Errorf("rendered brief missing %q", wantGridCmd)
 		}

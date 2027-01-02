@@ -119,12 +119,9 @@ var neverTools = []string{
 	"update",
 	"agent setup",
 	"agent hook",
-	"tmux-guard",
 	"completion",
 	"shell-init",
 	"help-dump",
-	"role",
-	"tutorial",
 	"cron tick",
 	"gui supervise",
 	"gui env",
@@ -154,10 +151,6 @@ var (
 )
 
 func intPtr(n int) *int { return &n }
-
-// statusDescription overrides `status`'s Cobra help because the verb
-// hard-codes the runkit server and its help does not say so.
-const statusDescription = "Session summary of the `runkit` tmux server only (the verb takes no server flag); use `grid_workspace` or `panes` to inspect Grid Pages v2 terminal Tabs."
 
 // sendDescription overrides `term send`'s Cobra help for the model: it names
 // the receipt's fields and keeps the load-bearing caveat — `delivered` is
@@ -218,7 +211,7 @@ const goDurationPattern = `^[0-9]+(ns|us|µs|ms|s|m|h)([0-9]+(ns|us|µs|ms|s|m|h
 // Tool description overrides where terminal-oriented Cobra help would mislead a model.
 const (
 	notifyDescription   = "Send a Web Push notification to the daemon's subscribed devices. Fail-silent by contract: the exit code is always 0, so the receipt's `delivered` field is the verdict — delivered:false (daemon unreachable, non-2xx, timeout) is NOT a tool error."
-	riffDescription     = "Spawn a worktree + Grid terminal Tab set (optionally a named riff preset — built-ins `discuss`, `incognito`, `blank`, plus user additions in ~/.config/grid/config.yaml). Over MCP `server` and `repo` are REQUIRED: `repo` is an absolute path that must be the git toplevel. `skill` items are slash commands (e.g. /fab-discuss) rendered for the resolved provider; repeatable, one pane per item in order. `--cmd` (shell panes) is NOT available over MCP."
+	riffDescription     = "Spawn a worktree + Grid terminal Tab set (optionally a named riff preset — built-ins `discuss`, `incognito`, `blank`, plus user additions in ~/.config/grid/config.yaml). Over MCP `repo` is REQUIRED: `repo` is an absolute path that must be the git toplevel. Pass `page` (pg_<12>) to target a specific Page on the host Workspace. `skill` items are slash commands (e.g. /fab-discuss) rendered for the resolved provider; repeatable, one pane per item in order. `--cmd` (shell panes) is NOT available over MCP."
 	operatorDescription = "Start or locate the host's role-based Host Operator terminal Tab (host_operator_tab_id, tab_<12>) — an optional orchestrator terminal Tab (0 or 1 per host) covering workspace lifecycle, Plan Machine coordination, and ad-hoc workspace triage. Idempotent: `created:false` means a Host Operator Tab is already bound on the host (nothing is duplicated or relocated). `dir` is an absolute existing directory for a newly created Host Operator Tab (default: <state home>/operator/chat). `workers` sets FAB_AGENT_WORKERS for the launched agent. Use `grid operator assign --tab <tab_id> | --clear` to promote an existing terminal Tab or clear the role."
 	cronAddDescription  = "Schedule a prompt for an agent. The prompt is TEXT TYPED INTO AN AGENT at fire time, never a command. Exactly ONE schedule input (every | idle_every | backoff | cron | in | at | once) and exactly ONE of role / pane / session are required (the verb enforces both and rejects a bad combination). Set target_server to resolve and deliver the target on another server on the same machine. `in` and `at` make a one-shot: it fires once (late rather than never if its time passed while the daemon was down), then the entry is removed; its first logged outcome is final, and its deliver policy defaults to when-idle. With once:true and wake_on:plan-done, the prompt fires when every item of group finishes its pipeline (PRs ready for review, not merged). The receipt carries {id, name, schedule, target} — the id feeds cron_mute/cron_rm."
 	guiExecDescription  = "Start a GUI program on the Grid desktop's display. ALWAYS detached: the receipt is the started {pid, display}, not the command's output. `command` is resolved on PATH; `args` are its argv (dash-prefixed values are safe — they follow a literal `--`). Pair with gui_status (is the desktop up?) and gui_shot (screenshot) to observe the result."
@@ -246,13 +239,6 @@ var Table = []Row{
 		},
 		Result:      ResultJSON,
 		Annotations: readOnlyAnn,
-	},
-	{
-		Tool: "status", Path: "status",
-		Args:        []Arg{jsonLiteral},
-		Result:      ResultJSON,
-		Annotations: readOnlyAnn,
-		Description: statusDescription,
 	},
 	{
 		Tool: "cron_list", Path: "cron list",
@@ -375,25 +361,21 @@ var Table = []Row{
 		Description: notifyDescription,
 	},
 	{
-		// server and repo are required over MCP: the executor strips $TMUX and
-		// its cwd is not the repo, so the verb's own defaults are unreachable
-		// (docs/specs/mcp.md § Target rule). No --cmd — a pane shell command is
-		// a shell string.
+		// repo is required over MCP: the executor's cwd is not the repo. No
+		// --cmd — a pane shell command is a shell string.
 		Tool: "riff", Path: "riff",
 		Args: []Arg{
-			{Name: "server", Flag: "-L", Type: ArgString, Required: true, Pattern: `^[A-Za-z0-9_-]+$`,
-				Description: "The target workspace/server label to spawn on"},
+			{Name: "page", Flag: "--page", Type: ArgString, Pattern: gridPageIDPattern,
+				Description: "Target Page ID (pg_<12>) on the host Workspace"},
 			{Name: "repo", Flag: "--repo", Type: ArgString, Required: true,
 				Description: "Absolute path of the repo to spawn from; must be the git toplevel"},
-			{Name: "session", Flag: "--session", Type: ArgString, Pattern: `^=.+$`,
-				Description: "Session the window is created in (=S exact form; default: the server's current session)"},
 			{Name: "riff_preset", Positional: 1, Type: ArgString,
 				Description: "Named riff preset from Grid's riff_presets (built-ins: discuss, incognito, blank, plus user additions/overrides in ~/.config/grid/config.yaml)"},
 			{Name: "skill", Flag: "--skill", Type: ArgStringArray,
 				Description: "Slash command for a pane (repeatable, one pane per item in order; a bare item launches a blank agent)"},
 			{Name: "layout", Flag: "--layout", Type: ArgString},
 			{Name: "count", Flag: "-N", Type: ArgInteger, Minimum: intPtr(1), Maximum: intPtr(8),
-				Description: "Spawn N worktree/tab pairs in parallel"},
+				Description: "Spawn N worktree/Tab sets in parallel"},
 			jsonLiteral,
 		},
 		Result:      ResultJSON,
@@ -403,8 +385,6 @@ var Table = []Row{
 	{
 		Tool: "operator", Path: "operator",
 		Args: []Arg{
-			{Name: "server", Flag: "-L", Type: ArgString, Pattern: `^[A-Za-z0-9_-]+$`,
-				Description: "Optional workspace context (accepted and validated; always targets the singleton Host Operator)"},
 			{Name: "workers", Flag: "--workers", Type: ArgString, Pattern: `^[A-Za-z0-9_-]+$`},
 			{Name: "dir", Flag: "--dir", Type: ArgString, Pattern: `^/`,
 				Description: "Absolute existing directory for a new Host Operator; does not relocate an existing singleton"},
@@ -470,7 +450,6 @@ var Table = []Row{
 			{Name: "args", Positional: 2, Type: ArgStringArray,
 				Description: "The command's arguments (JSON literals as strings, each one argv element)"},
 			{Name: "editor", Flag: "--editor", Type: ArgString},
-			{Name: "tab", Flag: "--tab", Type: ArgString, Pattern: `^@\d+$`},
 			{Name: "folder", Flag: "--folder", Type: ArgString},
 			{Name: "timeout", Flag: "--timeout", Type: ArgString, Pattern: goDurationPattern},
 			{Name: "all", Flag: "--all", Type: ArgBoolean},

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,8 +9,86 @@ import (
 	"path/filepath"
 	"strings"
 
+	"grid/internal/selfpath"
 	"grid/internal/tmux"
 )
+
+const (
+	browserShimName = "grid-browser"
+	xdgOpenName     = "xdg-open"
+	macOpener       = "/usr/bin/open"
+	browserMarker   = "managed-by: grid agent-setup (browser shim)"
+	xdgOpenMarker   = "managed-by: grid agent-setup (xdg-open shim)"
+
+	// Legacy tmux-guard shim marker (retained strictly for ownership-checked
+	// retirement/cleanup of previously installed Grid tmux shims).
+	tmuxShimMarker     = tmux.ShimMarker
+	tmuxShimSniffLimit = tmux.ShimSniffLimit
+
+	shimProbeAttempts = 15
+	shimProbeInterval = "0.2"
+
+	rkShimsRelDir = tmux.ShimsRelDir
+	rkBinRelDir   = selfpath.LauncherRelDir
+)
+
+const shimNormPathFunc = `# Normalize a path for comparison into $_rk_np: collapse repeated slashes and
+# drop a trailing one, so ".../shims", ".../shims/", and "...//shims" all
+# compare equal (what filepath.Clean gives the Go-side exclusion).
+_rk_normpath() {
+	_rk_np="$1"
+	while :; do
+		case "$_rk_np" in
+		*//*) _rk_np="${_rk_np%%//*}/${_rk_np#*//}" ;;
+		*) break ;;
+		esac
+	done
+	case "$_rk_np" in
+	/) ;;
+	*/) _rk_np="${_rk_np%/}" ;;
+	esac
+}`
+
+// tmuxShimExecTarget extracts the absolute grid path embedded in an installed
+// shim script: the value between the first double-quote pair on its FIRST
+// `exec` line.
+func tmuxShimExecTarget(content string) string {
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "exec ") {
+			continue
+		}
+		first := strings.IndexByte(line, '"')
+		if first < 0 {
+			continue
+		}
+		rest := line[first+1:]
+		second := strings.IndexByte(rest, '"')
+		if second < 0 {
+			continue
+		}
+		return rest[:second]
+	}
+	return ""
+}
+
+// rkShimsDir is the directory `grid agent setup` installs PATH shims into.
+func rkShimsDir(home string) string {
+	return filepath.Join(home, filepath.FromSlash(rkShimsRelDir))
+}
+
+// rkBinDir is the per-machine pointer directory for a given home.
+func rkBinDir(home string) string {
+	return filepath.Dir(selfpath.LauncherFor(home))
+}
+
+func findRealTmux(pathEnv, shimDir string) (string, error) {
+	bin, err := tmux.FindRealBinary(pathEnv, shimDir)
+	if err != nil {
+		return "", fmt.Errorf("grid: %w", err)
+	}
+	return bin, nil
+}
 
 const browserShimTemplate = `#!/bin/sh
 # %[1]s
@@ -30,10 +107,10 @@ done
 # Doctor reads the first exec line's literal path.
 if [ -x "$_rk_path" ]; then
 	_rk_scrub
-	exec "%[2]s" browse "$@"
+	exec "%[2]s" present open "$@"
 fi
 
-# The fallback must enforce the same scheme refusal while rk is unavailable.
+# The fallback must enforce the same scheme refusal while grid is unavailable.
 for _rk_a do
 	case "$_rk_a" in
 	*:*)
@@ -49,7 +126,7 @@ for _rk_a do
 		done
 		case "$_rk_scheme" in
 		[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Dd][Aa][Tt][Aa])
-			echo "grid browse: javascript and data URLs are refused." >&2
+			echo "grid present open: javascript and data URLs are refused." >&2
 			exit 1
 			;;
 		esac
@@ -61,7 +138,7 @@ done
 
 if [ -n "$_rk_real" ]; then
 	set -- "$_rk_real" "$@"
-	echo "grid browse: $_rk_path is not executable (Grid may be mid-upgrade) — using the platform opener." >&2
+	echo "grid present open: $_rk_path is not executable (Grid may be mid-upgrade) — using the platform opener." >&2
 	# xdg-open may itself consult BROWSER.
 	if [ "${BROWSER-}" = "%[6]s" ]; then
 		unset BROWSER
@@ -69,7 +146,7 @@ if [ -n "$_rk_real" ]; then
 	_rk_scrub
 	exec "$@"
 fi
-echo "grid browse: no platform opener found — install xdg-utils or fix PATH ordering." >&2
+echo "grid present open: no platform opener found — install xdg-utils or fix PATH ordering." >&2
 exit 1
 `
 
@@ -101,27 +178,11 @@ fi
 set +f`
 
 func browserShimScript(rkPath, marker string, darwin bool) string {
-	fallback := fmt.Sprintf(browserShimPathWalk, tmuxShimNormPathFunc, rkShimsRelDir, xdgOpenName, browserMarker, xdgOpenMarker)
+	fallback := fmt.Sprintf(browserShimPathWalk, shimNormPathFunc, rkShimsRelDir, xdgOpenName, browserMarker, xdgOpenMarker)
 	if darwin {
 		fallback = fmt.Sprintf("_rk_real=\nif [ -x %q ]; then _rk_real=%q; fi", macOpener, macOpener)
 	}
-	return fmt.Sprintf(browserShimTemplate, marker, rkPath, tmuxShimProbeAttempts, tmuxShimProbeInterval, fallback, browserShimName)
-}
-
-// probeRealTmuxVersionFn probes the resolved real tmux binary (skipping the rk
-// shims dir) so `xk agent setup` can retire ~/.local/share/rk/shims/tmux when
-// the host runs a guarded sahil87/tmux (>= 3.8a-hk4). Injectable for unit
-// tests.
-var probeRealTmuxVersionFn = defaultProbeRealTmuxVersion
-
-func defaultProbeRealTmuxVersion(home string) (tmux.Version, bool) {
-	realBin, err := findRealTmux(os.Getenv("PATH"), rkShimsDir(home))
-	if err != nil {
-		return tmux.Version{}, false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), tmux.TmuxTimeout)
-	defer cancel()
-	return tmux.VersionOfBinary(ctx, realBin)
+	return fmt.Sprintf(browserShimTemplate, marker, rkPath, shimProbeAttempts, shimProbeInterval, fallback, browserShimName)
 }
 
 type managedShim struct {
@@ -129,22 +190,13 @@ type managedShim struct {
 }
 
 func applyManagedShimsFiles(sink outputSink, reader *bufio.Reader, home, rkPath string, uninstall bool, cons consent, goos string) (bool, error) {
-	var shims []managedShim
-	retired := false
-	if !uninstall {
-		if ver, ok := probeRealTmuxVersionFn(home); ok && ver.HasBuiltinKillServerGuard() {
-			if err := retireRedundantTmuxShim(sink, reader, tmuxShimPath(home), ver.Raw, cons); err != nil {
-				return false, err
-			}
-			retired = true
-		}
+	// Always retire any Grid-owned legacy tmux-guard shim (tmux-guard is retired).
+	if err := retireLegacyTmuxShim(sink, reader, tmuxShimPath(home), cons); err != nil {
+		return false, err
 	}
-	if !retired {
-		shims = append(shims, managedShim{"tmux", "tmux guard", tmuxShimMarker, tmuxShimScript(rkPath)})
+	shims := []managedShim{
+		{browserShimName, "browser opener", browserMarker, browserShimScript(rkPath, browserMarker, goos == "darwin")},
 	}
-	shims = append(shims, managedShim{
-		browserShimName, "browser opener", browserMarker, browserShimScript(rkPath, browserMarker, goos == "darwin"),
-	})
 	if goos == "linux" || uninstall {
 		shims = append(shims, managedShim{
 			xdgOpenName, "browser opener", xdgOpenMarker, browserShimScript(rkPath, xdgOpenMarker, false),
@@ -174,48 +226,56 @@ func applyManagedShims(sink outputSink, reader *bufio.Reader, home, zdotdir, rkP
 		return err
 	}
 	if !inPlace {
-		sink.Notef("xk agent setup: skipping the PATH block (a managed shim is not in place).\n")
+		sink.Notef("grid agent setup: skipping the PATH block (a managed shim is not in place).\n")
 		return nil
 	}
 	return applyTmuxGuardPathBlocks(sink, reader, home, zdotdir, uninstall, cons)
 }
 
-// retireRedundantTmuxShim handles ~/.local/share/rk/shims/tmux when the host's
-// resolved real tmux already ships the built-in bare-kill-server guard
-// (sahil87/tmux >= 3.8a-hk4): skip installing the shim, and if an rk-owned
-// regular-file shim already exists at shimPath, remove it through the standard
-// consent flow while leaving browser shims and the shared PATH block intact.
-func retireRedundantTmuxShim(sink outputSink, reader *bufio.Reader, shimPath, ver string, cons consent) error {
+// isGridOwnedTmuxShim reports whether content at a regular-file shimPath is a
+// Grid-managed legacy tmux-guard shim (never matching user scripts or separate
+// HexoKit shims).
+func isGridOwnedTmuxShim(content string) bool {
+	if hasShimOwnership(content, tmuxShimMarker) {
+		return true
+	}
+	target := tmuxShimExecTarget(content)
+	base := filepath.Base(target)
+	return (base == "grid") && strings.Contains(content, "tmux-guard")
+}
+
+// retireLegacyTmuxShim removes a Grid-owned regular-file tmux shim at
+// ~/.local/share/grid/shims/tmux through the standard consent flow while
+// leaving non-Grid files, symlinks, and browser shims intact.
+func retireLegacyTmuxShim(sink outputSink, reader *bufio.Reader, shimPath string, cons consent) error {
 	current, info, err := readShimEntry(shimPath)
 	if err != nil {
-		sink.Notef("tmux guard: built into tmux %s — cannot read %s (%v); leaving it untouched.\n", ver, shimPath, err)
+		sink.Notef("tmux shim: cannot read %s (%v); leaving it untouched.\n", shimPath, err)
 		return nil
 	}
 	if info == nil {
-		sink.Notef("tmux guard: built into tmux %s — redundant shim already absent.\n", ver)
 		return nil
 	}
-	isOwned := info.Mode().IsRegular() && (hasShimOwnership(current, tmuxShimMarker) || tmux.SniffsAsShim(shimPath))
-	if !isOwned {
-		sink.Notef("tmux guard: built into tmux %s — leaving non-HexoKit file at %s untouched.\n", ver, shimPath)
+	if !info.Mode().IsRegular() || !isGridOwnedTmuxShim(current) {
+		sink.Notef("tmux shim: leaving non-Grid file at %s untouched.\n", shimPath)
 		return nil
 	}
-	dryMsg := fmt.Sprintf("tmux guard: built into tmux %s — dry run — would remove redundant shim at %s.", ver, shimPath)
-	prompt := fmt.Sprintf("Remove redundant tmux shim at %s? [y/N] ", shimPath)
+	dryMsg := fmt.Sprintf("tmux shim: dry run — would remove retired Grid tmux shim at %s.", shimPath)
+	prompt := fmt.Sprintf("Remove retired Grid tmux shim at %s? [y/N] ", shimPath)
 	ok, err := cons.authorizeWrite(sink.data, reader, dryMsg, prompt)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		if !cons.dryRun {
-			sink.Notef("tmux guard: built into tmux %s — redundant shim left in place at %s.\n", ver, shimPath)
+			sink.Notef("tmux shim: retired shim left in place at %s.\n", shimPath)
 		}
 		return nil
 	}
 	if err := os.Remove(shimPath); err != nil {
-		return fmt.Errorf("tmux guard: remove %s: %w", shimPath, err)
+		return fmt.Errorf("tmux shim: remove %s: %w", shimPath, err)
 	}
-	sink.Notef("tmux guard: built into tmux %s — removed redundant shim at %s.\n", ver, shimPath)
+	sink.Notef("tmux shim: removed retired Grid tmux shim at %s.\n", shimPath)
 	return nil
 }
 

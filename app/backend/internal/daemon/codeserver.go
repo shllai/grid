@@ -178,7 +178,7 @@ const (
 
 // errCodeServerMissing is the CLI-posture missing-binary error — a sentinel so
 // RestartCodeServer can branch into the install job instead of failing.
-var errCodeServerMissing = errors.New("code-server binary not found — install it with `xk code-server install`")
+var errCodeServerMissing = errors.New("code-server binary not found — install it with `grid code-server install`")
 
 // ensureCodeServerCore is the shared ensure path behind the daemon's
 // ensureCodeServer (cli=false) and the CLI-posture StartCodeServer and
@@ -296,8 +296,8 @@ func spawnCodeServerInstallJob(ctx context.Context) error {
 	target, started, err := codeServerRunJob(ctx, CodeServerInstallJobWindow, argv)
 	switch {
 	case err != nil:
-		slog.Warn("code-server binary not found and the install job failed to start — run `xk code-server install` manually", "err", err)
-		return fmt.Errorf("code-server binary not found and the install job failed to start — run `xk code-server install`: %w", err)
+		slog.Warn("code-server binary not found and the install job failed to start — run `grid code-server install` manually", "err", err)
+		return fmt.Errorf("code-server binary not found and the install job failed to start — run `grid code-server install`: %w", err)
 	case !started:
 		slog.Info("code-server binary not found; the install job is already running", "window", target.Window)
 	default:
@@ -362,7 +362,7 @@ func StartCodeServer() (EnsureOutcome, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
 	defer cancel()
 	if !jobDaemonRunning(ctx) {
-		return EnsureAlreadyRunning, fmt.Errorf("Grid daemon is not running — start it with `grid serve -d`")
+		return EnsureAlreadyRunning, fmt.Errorf("Grid daemon is not running — start it with `grid daemon start`")
 	}
 	return ensureCodeServerCore(true)
 }
@@ -491,7 +491,7 @@ func RestartCodeServer() (EnsureOutcome, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
 	defer cancel()
 	if !jobDaemonRunning(ctx) {
-		return EnsureAlreadyRunning, fmt.Errorf("Grid daemon is not running — start it with `grid serve -d`")
+		return EnsureAlreadyRunning, fmt.Errorf("Grid daemon is not running — start it with `grid daemon start`")
 	}
 	if _, err := KillCodeServerSession(); err != nil {
 		return EnsureAlreadyRunning, err
@@ -513,7 +513,7 @@ func RestartCodeServer() (EnsureOutcome, error) {
 	deadline := time.Now().Add(codeServerPortUpTimeout)
 	for !codeServerPortBusy() {
 		if time.Now().After(deadline) {
-			return outcome, fmt.Errorf("code-server did not come up within %s — attach the %s tmux session or run `xk doctor`", codeServerPortUpTimeout, CodeServerSessionName)
+			return outcome, fmt.Errorf("code-server did not come up within %s — attach the %s tmux session or run `grid doctor`", codeServerPortUpTimeout, CodeServerSessionName)
 		}
 		time.Sleep(codeServerPortFreePoll)
 	}

@@ -81,20 +81,13 @@ func stubCronDir(t *testing.T) string {
 	return dir
 }
 
-// stubCronTMUX points the $TMUX seam at a fake socket whose basename is the
-// fake server slug ("work"), as if the caller sat in a pane on that server.
+// stubCronTMUX is retained as a no-op helper for legacy cron test fixtures.
 func stubCronTMUX(t *testing.T) {
 	t.Helper()
-	orig := cronOriginalTMUXFn
-	cronOriginalTMUXFn = func() string { return "/tmp/tmux-1001/work,12,0" }
-	t.Cleanup(func() { cronOriginalTMUXFn = orig })
 }
 
-// TestCronServerResolution pins the -L > $TMUX-derived > default precedence.
+// TestCronServerResolution pins the -L > default precedence.
 func TestCronServerResolution(t *testing.T) {
-	origTMUX := cronOriginalTMUXFn
-	t.Cleanup(func() { cronOriginalTMUXFn = origTMUX })
-
 	newCronLeaf := func(serverFlag string) *cobra.Command {
 		root := newRootCmd()
 		leaf := findSubcmd(t, root, "cron", "list")
@@ -106,33 +99,18 @@ func TestCronServerResolution(t *testing.T) {
 		return leaf
 	}
 
-	cronOriginalTMUXFn = func() string { return "/tmp/tmux-1000/work,12,0" }
-	if got := cronServer(newCronLeaf("")); got != "work" {
-		t.Errorf("cronServer() = %q, want %q (socket basename)", got, "work")
+	if got := cronServer(newCronLeaf("")); got != "default" {
+		t.Errorf("cronServer() = %q, want %q", got, "default")
 	}
 
 	if got := cronServer(newCronLeaf("other")); got != "other" {
 		t.Errorf("cronServer() = %q, want -L to win", got)
 	}
-
-	cronOriginalTMUXFn = func() string { return "" }
-	if got := cronServer(newCronLeaf("")); got != "default" {
-		t.Errorf("cronServer() = %q, want %q outside tmux", got, "default")
-	}
-
-	cronOriginalTMUXFn = func() string { return ",," }
-	if got := cronServer(newCronLeaf("")); got != "default" {
-		t.Errorf("cronServer() = %q, want %q for a malformed $TMUX", got, "default")
-	}
 }
 
 // TestCronSlugValidation: the resolved name must pass cron.ValidSlug before
-// any path is built — a crafted socket basename or -L value errors instead of
-// reaching the state dir.
+// any path is built — a crafted -L value errors instead of reaching the state dir.
 func TestCronSlugValidation(t *testing.T) {
-	origTMUX := cronOriginalTMUXFn
-	t.Cleanup(func() { cronOriginalTMUXFn = origTMUX })
-
 	newCronLeaf := func(serverFlag string) *cobra.Command {
 		root := newRootCmd()
 		leaf := findSubcmd(t, root, "cron", "list")
@@ -147,12 +125,10 @@ func TestCronSlugValidation(t *testing.T) {
 	if _, err := cronSlug(newCronLeaf("../escape")); err == nil || !strings.Contains(err.Error(), "invalid server slug") {
 		t.Errorf("cronSlug() error = %v, want an invalid-slug error", err)
 	}
-	cronOriginalTMUXFn = func() string { return "/tmp/tmux-1001/bad.name,0,0" }
-	if _, err := cronSlug(newCronLeaf("")); err == nil {
-		t.Error("cronSlug() = nil error for a derived slug with a dot, want invalid")
+	if _, err := cronSlug(newCronLeaf("bad.name")); err == nil {
+		t.Error("cronSlug() = nil error for a slug with a dot, want invalid")
 	}
-	cronOriginalTMUXFn = func() string { return "/tmp/tmux-1001/work_1-a,0,0" }
-	if slug, err := cronSlug(newCronLeaf("")); err != nil || slug != "work_1-a" {
+	if slug, err := cronSlug(newCronLeaf("work_1-a")); err != nil || slug != "work_1-a" {
 		t.Errorf("cronSlug() = %q, %v, want work_1-a, nil", slug, err)
 	}
 }
@@ -210,12 +186,12 @@ func TestCronTargetServerHelp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"--target-server ops", "{server} is the target's tmux server", "tmux server the target lives on at fire time"} {
+	for _, want := range []string{"--target-server ops", "{server} is the target's server"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("add help missing %q", want)
 		}
 	}
-	if !strings.Contains(newCronCmd().Long, "{server} is the tmux server the target lives on") {
+	if !strings.Contains(newCronCmd().Long, "{server} is the server the target lives on") {
 		t.Errorf("family help missing the target server meaning of {server}")
 	}
 }

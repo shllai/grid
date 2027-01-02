@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"grid/internal/codebridge"
-	"grid/internal/tmux"
 
 	"github.com/spf13/cobra"
 )
@@ -52,7 +51,6 @@ const (
 type codeExecOpts struct {
 	folder  string
 	editor  string
-	tab     string
 	all     bool
 	timeout time.Duration
 	asJSON  bool
@@ -61,7 +59,6 @@ type codeExecOpts struct {
 type codeCommandsOpts struct {
 	folder string
 	editor string
-	tab    string
 }
 
 func newCodeCmd() *cobra.Command {
@@ -102,16 +99,13 @@ is rewritten to a vscode.Uri by the extension), and anything that is not
 valid JSON is sent as a string, so bare words work. A literal '--' ends flag
 parsing, so negative numbers and dash-prefixed strings pass as args.
 
-Editor resolution: --editor wins; then --tab (a direct match on the tab identity,
-with the tab's @rk_win_code_root as the folder fallback; an empty root falls
-through to the cwd default with a note); then --folder (default: the caller's
-own tab when inside tmux, then the git toplevel of the cwd) matched exact,
-then longest-prefix, against the editors' folders; then a single live editor
-as fallback. --all fans out to every live editor (ignoring --tab).
+Editor resolution: --editor wins; then --folder (default: the git toplevel of
+the cwd) matched exact, then longest-prefix, against the editors' folders; then
+a single live editor as fallback. --all fans out to every live editor.
 
 Output: the result JSON on stdout ('null' prints null); --json wraps the
 bridge response envelope verbatim in the standard {"ok":true,"result":…}
-envelope — the outer ok is rk's, the inner the bridge's (with --all, a JSON
+envelope — the outer ok is grid's, the inner the bridge's (with --all, a JSON
 array of {hostId, folder, response}, ok:false when any editor failed).
 Exit codes: 0 ok; 1 operational (no editor, dial failure, timeout, threw,
 unknown-command, bad-request); 2 usage. On unknown-command the closest
@@ -128,9 +122,6 @@ matches from the editor's command list print as a did-you-mean list on stderr.`,
 		"Target the editor by workspace folder (default: git toplevel of the cwd)")
 	execCmd.Flags().StringVar(&execOpts.editor, "editor", "",
 		"Target the editor by id (see grid code editors)")
-	execCmd.Flags().StringVar(&execOpts.tab, "tab", "",
-		"Target the editor whose folder is the tab's @rk_win_code_root (bare --tab = the caller's own tab; pass @N for another; --all ignores it)")
-	execCmd.Flags().Lookup("tab").NoOptDefVal = presentFlagAuto
 	execCmd.Flags().BoolVar(&execOpts.all, "all", false,
 		"Fan out to every live editor")
 	execCmd.Flags().DurationVar(&execOpts.timeout, "timeout", codeDefaultTimeout,
@@ -138,17 +129,13 @@ matches from the editor's command list print as a did-you-mean list on stderr.`,
 	execCmd.Flags().BoolVar(&execOpts.asJSON, "json", false,
 		"Print the bridge response nested under result in the {\"ok\",\"result\"} envelope instead of the bare result")
 	execCmd.MarkFlagsMutuallyExclusive("editor", "folder")
-	execCmd.MarkFlagsMutuallyExclusive("tab", "editor")
-	execCmd.MarkFlagsMutuallyExclusive("tab", "folder")
 
 	var cmdsOpts codeCommandsOpts
 	commandsCmd := &cobra.Command{
 		Use:   "commands [--folder <path>]",
 		Short: "List the command ids an editor can execute",
 		Long: `Resolve an editor exactly like 'grid code exec' (--editor wins, then
---tab — a direct tab-identity match plus the tab's @rk_win_code_root — then
---folder or the default: the caller's own tab inside tmux, else the git
-toplevel of the cwd, then the single-editor fallback), ask
+--folder or the git toplevel of the cwd, then the single-editor fallback), ask
 it for the full vscode.commands.getCommands(true) list, and print one command
 id per line, sorted — a grep-able view of what the palette can do.`,
 		Args:         cobra.NoArgs,
@@ -161,12 +148,7 @@ id per line, sorted — a grep-able view of what the palette can do.`,
 		"Target the editor by workspace folder (default: git toplevel of the cwd)")
 	commandsCmd.Flags().StringVar(&cmdsOpts.editor, "editor", "",
 		"Target the editor by id (see grid code editors)")
-	commandsCmd.Flags().StringVar(&cmdsOpts.tab, "tab", "",
-		"Target the editor whose folder is the tab's @rk_win_code_root (bare --tab = the caller's own tab; pass @N for another)")
-	commandsCmd.Flags().Lookup("tab").NoOptDefVal = presentFlagAuto
 	commandsCmd.MarkFlagsMutuallyExclusive("editor", "folder")
-	commandsCmd.MarkFlagsMutuallyExclusive("tab", "editor")
-	commandsCmd.MarkFlagsMutuallyExclusive("tab", "folder")
 
 	cmd.AddCommand(
 		execCmd,
@@ -312,45 +294,17 @@ func codeSkewWarn(sink outputSink, host codebridge.HostRecord) {
 		return
 	}
 	if codebridge.OlderThan(host.ExtVersion, bundled) {
-		sink.Notef("code bridge extension v%s is older than the bundled v%s — run xk code-server update\n", host.ExtVersion, bundled)
+		sink.Notef("code bridge extension v%s is older than the bundled v%s — run grid code-server update\n", host.ExtVersion, bundled)
 	}
 }
 
-// codeGetWindowOptionFn is the @rk_win_code_root read seam behind the --tab
-// arm (the codeTargetFolderFn pattern) so tests drive the tab resolution
-// without a live server.
-var codeGetWindowOptionFn = func(ctx context.Context, windowID, server, option string) (string, error) {
-	return tmux.GetWindowOption(ctx, windowID, server, option)
-}
-
-// resolveCodeHost maps the --editor/--tab/--folder flags (and the own-tab /
-// git-toplevel defaults) onto codebridge.Resolve, renders the failure
-// classes, and applies the using-editor note (single-host fallback) and the
-// version-skew warning to the chosen host. Order: --editor wins; --tab sets the
-// tab-direct selector from the resolved address AND the tab's
-// @rk_win_code_root as the folder fallback (empty root falls through to the
-// cwd default with a note); an explicit --folder; with no flags at all, a
-// caller inside a tmux pane gets its own tab as the direct selector
-// (best-effort — outside tmux or on any error the step is skipped silently)
-// before the cwd-toplevel folder ladder. tab is "" when the flag is absent,
-// presentFlagAuto for a bare --tab (own tab), or an address.
-func resolveCodeHost(cmd *cobra.Command, sink outputSink, ctx context.Context, live []codebridge.HostRecord, hostID, folder, tab string) (codebridge.HostRecord, error) {
+// resolveCodeHost maps the --editor/--folder flags (and the git-toplevel
+// default) onto codebridge.Resolve, renders the failure classes, and applies
+// the using-editor note (single-host fallback) and the version-skew warning to
+// the chosen host. Order: --editor wins; then --folder (or cwd git toplevel);
+// then single-host fallback.
+func resolveCodeHost(cmd *cobra.Command, sink outputSink, ctx context.Context, live []codebridge.HostRecord, hostID, folder string) (codebridge.HostRecord, error) {
 	sel := codebridge.Selector{HostID: hostID, Folder: folder}
-	if sel.HostID == "" && tab != "" {
-		windowID, server, tabFolder, err := codeTabTarget(ctx, sink, tab)
-		if err != nil {
-			return codebridge.HostRecord{}, err
-		}
-		sel.Tab, sel.Server = windowID, server
-		if tabFolder != "" {
-			sel.Folder = tabFolder
-		}
-	}
-	if sel.HostID == "" && tab == "" && sel.Folder == "" {
-		if windowID, server, err := ownWindowID(ctx); err == nil {
-			sel.Tab, sel.Server = windowID, server
-		}
-	}
 	if sel.HostID == "" && sel.Folder == "" {
 		f, err := codeTargetFolderFn(ctx)
 		if err != nil {
@@ -367,27 +321,6 @@ func resolveCodeHost(cmd *cobra.Command, sink outputSink, ctx context.Context, l
 	}
 	codeSkewWarn(sink, host)
 	return host, nil
-}
-
-// codeTabTarget resolves the --tab address to the (windowID, server)
-// tab-direct key plus the tab's @rk_win_code_root ("" = fall through to the
-// cwd default, with a note). The address is @N, =session:window, or the
-// presentFlagAuto sentinel for the caller's own tab.
-func codeTabTarget(ctx context.Context, sink outputSink, tab string) (windowID, server, codeRoot string, err error) {
-	addrArg := tab
-	if tab == presentFlagAuto {
-		addrArg = ""
-	}
-	if _, windowID, server, err = resolveTabAddr(ctx, addrArg, ""); err != nil {
-		return "", "", "", err
-	}
-	if codeRoot, err = codeGetWindowOptionFn(ctx, windowID, server, tmux.CodeRootOption); err != nil {
-		return "", "", "", err
-	}
-	if codeRoot == "" {
-		sink.Notef("tab %s has no @rk_win_code_root — falling back to the cwd\n", windowID)
-	}
-	return windowID, server, codeRoot, nil
 }
 
 // codeResolutionError keeps the bridge error available for classification
@@ -412,7 +345,7 @@ func codeResolveError(cmd *cobra.Command, sel codebridge.Selector, err error) er
 		if sel.HostID != "" {
 			message = fmt.Sprintf("no editor with id %s", sel.HostID)
 		} else {
-			message = fmt.Sprintf("no live editor — open the code lens on %s (or check `xk doctor`)", sel.Folder)
+			message = fmt.Sprintf("no live editor — open the code lens on %s (or check `grid doctor`)", sel.Folder)
 		}
 	default:
 		return err
@@ -527,7 +460,7 @@ func runCodeExec(cmd *cobra.Command, args []string, opts codeExecOpts) error {
 		return runCodeExecAll(cmd, sink, ctx, live, args[0], codebridge.ParseArgs(args[1:]), opts)
 	}
 
-	host, err := resolveCodeHost(cmd, sink, ctx, live, opts.editor, opts.folder, opts.tab)
+	host, err := resolveCodeHost(cmd, sink, ctx, live, opts.editor, opts.folder)
 	if err != nil {
 		return err
 	}
@@ -666,7 +599,7 @@ func runCodeCommands(cmd *cobra.Command, _ []string, opts codeCommandsOpts) erro
 	if err != nil {
 		return err
 	}
-	host, err := resolveCodeHost(cmd, sink, ctx, live, opts.editor, opts.folder, opts.tab)
+	host, err := resolveCodeHost(cmd, sink, ctx, live, opts.editor, opts.folder)
 	if err != nil {
 		return err
 	}

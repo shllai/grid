@@ -29,8 +29,7 @@ type fakeRestore struct {
 	failLayout error
 	// failAgentPreset makes both agent-preset setters fail.
 	failAgentPreset error
-	// failPlanProject / failProtected make the corresponding server setters fail.
-	failPlanProject error
+	// failProtected makes the server protection setter fail.
 	failProtected   error
 	// missingDirs marks cwds that no longer exist.
 	missingDirs map[string]bool
@@ -144,13 +143,6 @@ func (f *fakeRestore) ops() restoreOps {
 				return f.failAgentPreset
 			}
 			f.calls = append(f.calls, fmt.Sprintf("server-agent-preset %s", name))
-			return nil
-		},
-		setPlanProject: func(ctx context.Context, server, slug string) error {
-			if f.failPlanProject != nil {
-				return f.failPlanProject
-			}
-			f.calls = append(f.calls, fmt.Sprintf("plan-project %s", slug))
 			return nil
 		},
 		markServerProtected: func(ctx context.Context, server string) error {
@@ -743,13 +735,12 @@ func TestRestoreHungServerDiagnostics(t *testing.T) {
 	})
 }
 
-func TestRestorePlanProjectProtectedAndPlanIssue(t *testing.T) {
-	t.Run("reapplies @rk_srv_plan_project, @rk_srv_protected, and @rk_win_plan_issue", func(t *testing.T) {
+func TestRestoreProtectedAndPlanIssue(t *testing.T) {
+	t.Run("reapplies @rk_srv_protected and @rk_win_plan_issue", func(t *testing.T) {
 		snap := &Snapshot{
-			Server:      "hexokit",
-			TakenAt:     time.Now().UTC(),
-			PlanProject: "a8be2eda5241",
-			Protected:   true,
+			Server:    "hexokit",
+			TakenAt:   time.Now().UTC(),
+			Protected: true,
 			Sessions: []Session{
 				{
 					Name: "plan",
@@ -775,7 +766,6 @@ func TestRestorePlanProjectProtectedAndPlanIssue(t *testing.T) {
 		}
 		trace := f.trace()
 		for _, want := range []string{
-			"plan-project a8be2eda5241",
 			"server-protected 1",
 			tmux.PlanIssueOption + "=SHL-97",
 		} {
@@ -796,7 +786,7 @@ func TestRestorePlanProjectProtectedAndPlanIssue(t *testing.T) {
 			t.Fatalf("restore: %v", err)
 		}
 		trace := f.trace()
-		for _, unwanted := range []string{"plan-project", "server-protected", tmux.PlanIssueOption} {
+		for _, unwanted := range []string{"server-protected", tmux.PlanIssueOption} {
 			if strings.Contains(trace, unwanted) {
 				t.Errorf("trace unexpectedly contained %q:\n%s", unwanted, trace)
 			}
@@ -805,25 +795,20 @@ func TestRestorePlanProjectProtectedAndPlanIssue(t *testing.T) {
 
 	t.Run("setter failures become non-fatal report notes", func(t *testing.T) {
 		snap := &Snapshot{
-			Server:      "hexokit",
-			PlanProject: "a8be2eda5241",
-			Protected:   true,
+			Server:    "hexokit",
+			Protected: true,
 			Sessions: []Session{
 				{Name: "s", Windows: []Window{{Index: 0, ID: "@1", Name: "w", Panes: []Pane{{ID: "%0", Index: 0, Cwd: "/proj"}}}}},
 			},
 		}
 		f := &fakeRestore{
-			failPlanProject: errors.New("plan err"),
-			failProtected:   errors.New("prot err"),
+			failProtected: errors.New("prot err"),
 		}
 		report, err := restore(context.Background(), "hexokit", snap, f.ops())
 		if err != nil {
 			t.Fatalf("restore should not fail on option errors: %v", err)
 		}
 		joined := strings.Join(report.Notes, "\n")
-		if !strings.Contains(joined, "plan project not reapplied: plan err") {
-			t.Errorf("missing plan project note in %v", report.Notes)
-		}
 		if !strings.Contains(joined, "server protection not reapplied: prot err") {
 			t.Errorf("missing server protection note in %v", report.Notes)
 		}

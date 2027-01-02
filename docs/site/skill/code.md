@@ -57,13 +57,11 @@ grid code exec vscode.diff '{"$uri":"file:///…/a.ts"}' '{"$uri":"file:///…/b
 ### Editor resolution
 
 - `--editor <id>` wins (ids come from `grid code editors`).
-- Else `--tab [@N]` matches an editor by its registered tab+server **directly** (bare `--tab` = your own tab). `--tab` takes a **local target** (`@N`, not a canonical URL — remote targets exit `2`; see [`grid skill address`](address.md)). The folder match (then the cwd default) remains the fallback for editors registered without a tab.
-- With no flags, a caller inside tmux tries its **own tab** first (skipped silently outside tmux), then the folder ladder below. An explicit `--folder` skips the own-tab step.
 - Else the target folder — `--folder <path>`, or by default the git toplevel of the cwd — is matched against each editor's folder: exact match first, then longest-prefix (path-component aware, so a worktree under a registered repo resolves to the repo's editor). An exact folder match must be unique. If several editors match, use `--editor <id>` to resolve the ambiguity.
 - No match and exactly one live editor → it is used, with a `using editor <id> (<folder>)` note on stderr. Several → exit 1 listing them. None → exit 1 with the open-the-lens hint.
-- `--all` fans out to every live editor (ignoring `--tab`): one `<hostId>\t<result JSON>` row per editor on stdout (`--json` → `{"ok":true,"result":[{hostId, folder, response}]}`). Exit is 1 when any editor errored, else 0 (under `--json` that failure reads `ok:false` with the per-editor array still carried in `result`).
+- `--all` fans out to every live editor: one `<hostId>\t<result JSON>` row per editor on stdout (`--json` → `{"ok":true,"result":[{hostId, folder, response}]}`). Exit is 1 when any editor errored, else 0 (under `--json` that failure reads `ok:false` with the per-editor array still carried in `result`).
 
-`--editor`, `--tab`, and `--folder` are mutually exclusive (usage error). `grid code commands` takes the same three flags.
+`--editor` and `--folder` are mutually exclusive (usage error). `grid code commands` takes the same flags.
 
 ### Exit codes
 

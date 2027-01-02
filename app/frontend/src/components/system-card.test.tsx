@@ -218,7 +218,7 @@ describe("SystemCard — autostart row", () => {
     const row = await screen.findByTestId("system-card-autostart");
     expect(row).toHaveTextContent("autostart");
     expect(row).toHaveTextContent("login only (not boot)");
-    expect(row).not.toHaveTextContent("xk daemon autostart on");
+    expect(row).not.toHaveTextContent("grid daemon supervise on");
   });
 
   it.each([
@@ -230,7 +230,7 @@ describe("SystemCard — autostart row", () => {
     getDaemonAutostartMock.mockResolvedValue({ supported: true, summary });
     renderCard();
     expect(await screen.findByTestId("system-card-autostart")).toHaveTextContent(
-      `${summary} — xk daemon autostart on`,
+      `${summary} — grid daemon supervise on`,
     );
   });
 

@@ -4,36 +4,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"grid/internal/buildid"
 
 	"github.com/spf13/cobra"
 )
 
-// shellInitBanner returns the leading comment block emitted at the top of
-// `rk shell-init <shell>` output. It mirrors the pattern used by `tu`, `hop`,
-// and `wt` — a one-line tagline, an install hint, and an explanatory note that
-// the snippet is intended for `eval` (not for `$fpath` autoload).
-//
-// hexokit does NOT define a shell function wrapper (unlike hop/wt) because it
-// has no bare-name dispatch, no tool-form sugar, and no verb dispatch — every
-// subcommand is reached the regular way via `hexokit <subcommand>` (or the
-// `rk`/`xk`/`run-kit` invocation names). Besides completion, the zsh/bash
-// output carries only shimPathReassert.
-func shellInitBanner(shell string, includeReassert bool) string {
+func shellInitBanner(shell string) string {
 	p := buildid.Current()
 	installRC := "~/.zshrc"
 	if shell == "bash" {
 		installRC = "~/.bashrc"
-	}
-	reassert := ""
-	if includeReassert {
-		reassert = fmt.Sprintf(`
-#
-# It also re-asserts the Grid tmux guard shim (~/.local/share/%[1]s/shims) at the
-# front of PATH when ~/.local/share/%[1]s/shims/tmux exists, so a PATH prepend that
-# ran earlier in startup (e.g. `+"`brew shellenv`"+` in ~/.zprofile) cannot shadow it.`, p.HomeName)
 	}
 	return fmt.Sprintf(`# %[1]s(1) %[2]s completion
 # Install:
@@ -42,92 +23,15 @@ func shellInitBanner(shell string, includeReassert bool) string {
 # This snippet is intended for `+"`eval`"+`, not for autoload via $fpath. It defines
 # the cobra-generated _%[1]s completion function and registers it with the shell's
 # completion system for the `+"`%[1]s`"+` command. %[1]s has no shell function wrapper —
-# every subcommand is reached via `+"`%[1]s <subcommand>`"+`.%[4]s
-`, p.BinaryName, shell, installRC, reassert)
-}
-
-// shimPathReassert keeps the tmux guard shims dir first on PATH when the
-// legacy ~/.local/share/rk/shims/tmux shim is installed. `rk agent setup`
-// prepends it in .zshenv/.bashrc, but zsh reads .zprofile afterwards, where
-// `brew shellenv` re-prepends Homebrew's bin ahead of it. shell-init is eval'd
-// from .zshrc/.bashrc, after those prepends, so it is the later of the two
-// assertions.
-//
-// Constraints: POSIX sh source valid in both zsh and bash (and under set -eu);
-// the shim test runs at eval time (`[ -e "$HOME/.local/share/rk/shims/tmux" ]`)
-// so a cached copy of this output becomes a no-op once the tmux shim is
-// retired; "$HOME/" + rkShimsRelDir must match the agent-setup block's path
-// exactly (pinned by a test); the quoted "$_rk_shims" inside the patterns makes
-// the match literal; every temporary is _rk_-prefixed and unset; repeated evals
-// converge on the same PATH.
-const shimPathReassert = `
-# Keep the Grid tmux guard shim first on PATH (idempotent: drops every
-# occurrence, then prepends it once).
-if [ -e "$HOME/.local/share/grid/shims/tmux" ]; then
-  _grid_shims="$HOME/.local/share/grid/shims"
-  _grid_path=":$PATH:"
-  while :; do
-    case "$_grid_path" in
-      *":$_grid_shims:"*) _grid_path="${_grid_path%%:"$_grid_shims":*}:${_grid_path#*:"$_grid_shims":}" ;;
-      *) break ;;
-    esac
-  done
-  _grid_path="${_grid_path#:}"
-  _grid_path="${_grid_path%:}"
-  export PATH="$_grid_shims${_grid_path:+:$_grid_path}"
-  unset _grid_shims _grid_path
-fi
-`
-
-// tmux tracks OSC 133 command boundaries even during silent commands.
-// Never replace prompt hooks, run a foreground probe or wrap a user's command.
-// PS0 runs after bash reads a complete command (4.4+). The PS1 marker is
-// nonprinting so readline still computes the prompt width correctly.
-const bashCommandMarkers = `
-if [[ $- == *i* && -n ${TMUX_PANE-} ]] && (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
-  case ${PS0-} in *'133;C'*) ;; *) PS0='\e]133;C\a'"${PS0-}" ;; esac
-  case ${PS1-} in *'133;D'*) ;; *) PS1='\[\e]133;D\a\]'"${PS1-}" ;; esac
-fi
-`
-
-const zshCommandMarkers = `
-if [[ -o interactive && -n ${TMUX_PANE-} ]]; then
-  autoload -Uz add-zsh-hook
-  _xk_command_start() { printf '\033]133;C\007' }
-  _xk_command_end() { printf '\033]133;D\007' }
-  add-zsh-hook preexec _xk_command_start
-  add-zsh-hook precmd _xk_command_end
-fi
-`
-
-// tmuxShimPresentFn reports whether the legacy ~/.local/share/rk/shims/tmux
-// shim exists on disk. `xk shell-init` omits shimPathReassert whenever the
-// tmux shim is absent (rk-browser and xdg-open never collide with shll/bin or
-// Homebrew). Injectable for unit tests.
-var tmuxShimPresentFn = defaultTmuxShimPresent
-
-func defaultTmuxShimPresent() bool {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return false
-	}
-	_, err = os.Lstat(tmuxShimPath(home))
-	return err == nil
-}
-
-// emitsShimPathReassert reports whether shell-init output for shell carries
-// shimPathReassert. Only zsh and bash, and only when the legacy tmux shim is
-// present on disk: guarded sahil87/tmux (>= 3.8a-hk4) retires the tmux shim,
-// and rk-browser/xdg-open do not collide with shll/bin or Homebrew.
-func emitsShimPathReassert(shell string) bool {
-	return (shell == "zsh" || shell == "bash") && tmuxShimPresentFn()
+# every subcommand is reached via `+"`%[1]s <subcommand>`"+`.
+`, p.BinaryName, shell, installRC)
 }
 
 // zshCompinitShim is prepended to the cobra-generated zsh completion so that
 // `compdef` is available even when the user's rc file hasn't already run
 // `compinit`. Without this, sourcing the eval'd output from a fresh shell
 // (or before compinit fires) fails with `compdef: command not found` and the
-// `_hexokit` function never registers.
+// `_grid` function never registers.
 const zshCompinitShim = `
 # Lazy-load compinit if the user hasn't already initialised the completion
 # system — ` + "`compdef`" + ` is provided by compinit and is required to register _grid
@@ -136,45 +40,25 @@ const zshCompinitShim = `
 
 `
 
-// newShellInitCmd returns the `rk shell-init <shell>` cobra command. It emits
-// shell-eval-safe content for the given shell, suitable for the user (or the
-// `shll` meta-CLI) to drop into their rc file as:
+// newShellInitCmd returns the `grid shell-init <shell>` cobra command. It emits
+// shell-eval-safe completion code for the given shell, suitable for the user
+// (or the `shll` meta-CLI) to drop into their rc file as:
 //
-//	eval "$(rk shell-init zsh)"
-//
-// Supported shells: zsh, bash, fish, powershell. zsh/bash are the documented
-// targets; fish/powershell are included because the underlying cobra delegation
-// is a single Gen*Completion call with no shell-specific wrapping required.
-//
-// Argument validation:
-//   - missing shell    → stderr "run-kit shell-init: missing shell. Supported: zsh, bash" exit 2
-//   - unsupported shell → stderr "run-kit shell-init: unsupported shell '<shell>'. Supported: zsh, bash" exit 2
-//
-// Exit-code translation is done locally (mirroring runRiffWithExitCode) so
-// main.execute() — shared with every other subcommand — doesn't need touching.
+//	eval "$(grid shell-init zsh)"
 func newShellInitCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "shell-init <shell>",
-		Short: "emit shell integration (completion, tmux guard PATH) for zsh or bash",
-		// Hidden: sourced from shell rc at eval time (machine-invoked), never
-		// typed by a human after installation — it stays fully functional but
-		// drops out of `rk -h` and the help-dump.
+		Use:    "shell-init <shell>",
+		Short:  "Emit shell completion integration for zsh or bash",
 		Hidden: true,
-		Long: `Emit shell-eval-safe integration code for the given shell.
+		Long: `Emit shell-eval-safe completion code for the given shell.
 
 The output is intended to be sourced via:
 
-  eval "$(xk shell-init zsh)"
+  eval "$(grid shell-init zsh)"
 
-hexokit has no shell function wrapper — the snippet registers the
-cobra-generated completion function for the hexokit command and the rk, xk,
-and run-kit invocation names. compinit is lazy-loaded for zsh so the snippet is
-safe to eval from a shell that hasn't yet run compinit.
-
-For zsh and bash, when the legacy tmux guard shim (~/.local/share/rk/shims/tmux)
-is present on disk, it also moves the shims directory to the front of PATH to
-undo any earlier prepend that shadowed it. When the tmux shim is absent (e.g.
-on guarded sahil87/tmux >= 3.8a-hk4), the PATH re-assert is omitted.`,
+grid has no shell function wrapper — the snippet registers the cobra-generated
+completion function for the grid command. compinit is lazy-loaded for zsh so the
+snippet is safe to eval from a shell that hasn't yet run compinit.`,
 		Args:          cobra.MaximumNArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -192,7 +76,7 @@ on guarded sahil87/tmux >= 3.8a-hk4), the PATH re-assert is omitted.`,
 	}
 }
 
-// runShellInit is the core of `rk shell-init`. Split out from the cobra RunE
+// runShellInit is the core of `grid shell-init`. Split out from the cobra RunE
 // so it's testable without the os.Exit side-effect that *exitCodeError
 // triggers in the wrapper.
 func runShellInit(cmd *cobra.Command, args []string) error {
@@ -209,8 +93,7 @@ func runShellInit(cmd *cobra.Command, args []string) error {
 	}
 
 	out := cmd.OutOrStdout()
-	includeReassert := emitsShimPathReassert(shell)
-	if _, err := io.WriteString(out, shellInitBanner(shell, includeReassert)); err != nil {
+	if _, err := io.WriteString(out, shellInitBanner(shell)); err != nil {
 		return fmt.Errorf("%s shell-init: write banner: %w", p.BinaryName, err)
 	}
 
@@ -223,17 +106,11 @@ func runShellInit(cmd *cobra.Command, args []string) error {
 		if err := root.GenZshCompletion(out); err != nil {
 			return fmt.Errorf("%s shell-init: zsh completion: %w", p.BinaryName, err)
 		}
-		if _, err := io.WriteString(out, zshCommandMarkers); err != nil {
-			return fmt.Errorf("%s shell-init: zsh command markers: %w", p.BinaryName, err)
-		}
 	case "bash":
 		// V2 emits a richer script (with descriptions support); the second arg
 		// enables completion descriptions.
 		if err := root.GenBashCompletionV2(out, true); err != nil {
 			return fmt.Errorf("%s shell-init: bash completion: %w", p.BinaryName, err)
-		}
-		if _, err := io.WriteString(out, bashCommandMarkers); err != nil {
-			return fmt.Errorf("%s shell-init: bash command markers: %w", p.BinaryName, err)
 		}
 	case "fish":
 		if err := root.GenFishCompletion(out, true); err != nil {
@@ -242,11 +119,6 @@ func runShellInit(cmd *cobra.Command, args []string) error {
 	case "powershell":
 		if err := root.GenPowerShellCompletionWithDesc(out); err != nil {
 			return fmt.Errorf("%s shell-init: powershell completion: %w", p.BinaryName, err)
-		}
-	}
-	if includeReassert {
-		if _, err := io.WriteString(out, shimPathReassert); err != nil {
-			return fmt.Errorf("xk shell-init: write tmux guard PATH re-assert: %w", err)
 		}
 	}
 	return nil

@@ -33,7 +33,7 @@ async function stubAutostart(
           status: 500,
           json: {
             error:
-              "daemon autostart: could not enable lingering for user\nRun this, then re-run 'xk daemon autostart on':\n  sudo loginctl enable-linger user",
+              "daemon supervise: could not enable lingering for user\nRun this, then re-run 'grid daemon supervise on':\n  sudo loginctl enable-linger user",
           },
         });
         return;

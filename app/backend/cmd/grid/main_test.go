@@ -46,8 +46,7 @@ import (
 // seams also keep unrelated tests off the host's gig binary and config.
 // fixtureGigDir is the fake gig on every child process's PATH (see TestMain).
 var (
-	fixtureGigDir         string
-	realLegacyOptionsScan = legacyOptionsScan
+	fixtureGigDir string
 )
 
 var (
@@ -101,8 +100,11 @@ func sharedTestBinary(t *testing.T) string {
 }
 
 func TestMain(m *testing.M) {
-	autostartStatusFn = func(context.Context) (autostart.Status, error) {
-		return autostart.Status{}, nil
+	autostartBackendFn = func() (autostart.Backend, error) {
+		return nil, errors.New("stubbed legacy autostart in TestMain")
+	}
+	migrateHooksStatusFn = func(context.Context) (gigfacts.HooksStatusResult, error) {
+		return gigfacts.HooksStatusResult{}, errors.New("stubbed migrate hooks in TestMain")
 	}
 	superviseStatusFn = func(context.Context) (autostart.SuperviseStatus, error) {
 		return autostart.SuperviseStatus{}, nil
@@ -129,13 +131,10 @@ func TestMain(m *testing.M) {
 		return hop.ListResult{Status: hop.StatusMissing}, nil
 	}
 	doctorHTTPGet = func(string) (int, string, error) { return 0, "", errors.New("stubbed daemon unreachable") }
-	ephemeralServersList = func(context.Context) ([]string, error) { return nil, nil }
-	legacyOptionsScan = func(context.Context) ([]legacyOptionsScanResult, error) { return nil, nil }
 	daemonGlobalEnv = func(context.Context) (map[string]string, error) { return nil, nil }
 	tmuxVersionProbe = func(context.Context) (tmux.Version, bool) {
 		return tmux.Version{Major: 3, Minor: 8, Fork: 5, Raw: "3.8a-hk5"}, true
 	}
-	tmuxServerList = func(context.Context) ([]string, error) { return nil, nil }
 	hooksDoctorProbeFn = func(context.Context) []daemon.GHHooksRepoStatus { return nil }
 	soleWriterPreflightFn = func(context.Context) gridpages.WriterPreflightReport {
 		return gridpages.WriterPreflightReport{
@@ -149,10 +148,6 @@ func TestMain(m *testing.M) {
 	// Keep update tests off the host's ambient shll binary; shll-delegation
 	// tests explicitly stub lookShllForUpdateFn.
 	lookShllForUpdateFn = func(string) (string, error) { return "", exec.ErrNotFound }
-	// Keep unrelated shim/shell-init tests off the host's pinned 3.8a-hk5 tmux
-	// and real $HOME; guarded-tmux and shell-init tests override these seams.
-	probeRealTmuxVersionFn = func(string) (tmux.Version, bool) { return tmux.Version{}, false }
-	tmuxShimPresentFn = func() bool { return false }
 	// gig facts: every verb test runs against the committed v0.5.3 facts, so no
 	// test reaches the host's gig. Tests of the loading paths override the seams.
 	facts, err := gigfacts.Parse(gigfactstest.ClisFullMain())

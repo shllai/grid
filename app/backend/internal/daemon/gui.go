@@ -224,7 +224,7 @@ func EnsureGUI() (GUIEnsureOutcome, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
 	defer cancel()
 	if !jobDaemonRunning(ctx) {
-		return GUIEnsureDisabled, fmt.Errorf("Grid daemon is not running — start it with `grid serve -d`")
+		return GUIEnsureDisabled, fmt.Errorf("Grid daemon is not running — start it with `grid daemon start`")
 	}
 	return ensureGUICore(true)
 }
@@ -276,7 +276,7 @@ func KillGUISession() (killed bool, err error) {
 // when the GUI is off — a restart must never flip the switch on.
 func RestartGUI() error {
 	if !settings.Load().GUIEnabled {
-		return fmt.Errorf("gui is off — turn it on with 'xk gui on'")
+		return fmt.Errorf("gui is off — turn it on with 'grid gui on'")
 	}
 	if _, err := KillGUISession(); err != nil {
 		return err

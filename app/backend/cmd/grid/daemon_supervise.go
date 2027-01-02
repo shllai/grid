@@ -326,6 +326,12 @@ func writeSuperviseStatusText(out io.Writer, rep autostart.DiagnoseReport) {
 	}
 }
 
+func writeAutostartHints(out io.Writer, hints []string) {
+	for _, h := range hints {
+		fmt.Fprintf(out, "  Hint:      %s\n", h)
+	}
+}
+
 func writeSuperviseDiagnoseText(out io.Writer, rep autostart.DiagnoseReport) {
 	fmt.Fprintf(out, "Classification: %s\n", rep.Classification)
 	fmt.Fprintf(out, "Summary:        %s\n", rep.Summary)

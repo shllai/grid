@@ -133,8 +133,6 @@ var (
 	getServerRank      = tmux.GetServerRank
 	// getServerAgentPreset reads @rk_srv_agent_preset (best-effort, like rank).
 	getServerAgentPreset = tmux.GetServerAgentPreset
-	// getPlanProject reads @rk_srv_plan_project (best-effort, like rank).
-	getPlanProject = tmux.GetPlanProject
 	// isProtectedServer reads @rk_srv_protected (best-effort, like rank).
 	isProtectedServer = tmux.IsProtectedServer
 	// Single-window variants for the kill-seam capture (CaptureWindow) — a kill
@@ -184,11 +182,6 @@ func CaptureServer(ctx context.Context, server string) (*Snapshot, error) {
 		slog.Debug("snapshot: server agent preset read failed", "server", server, "err", err)
 	} else {
 		snap.ServerAgentPreset = preset
-	}
-	if project, err := getPlanProject(ctx, server); err != nil {
-		slog.Debug("snapshot: server plan project read failed", "server", server, "err", err)
-	} else {
-		snap.PlanProject = project
 	}
 	if protected, err := isProtectedServer(ctx, server); err != nil {
 		slog.Debug("snapshot: server protected read failed", "server", server, "err", err)

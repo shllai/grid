@@ -5536,12 +5536,7 @@ function registerIpcHandlers(): void {
     let autostartError: string | null = null;
     const started = await startAndConnectLocal(win, async (origin, _hostname) => {
       if (autostart === true) {
-        const probe = await probeDaemonStatus();
-        const autostartArgs =
-          probe.ok && probe.status.installed && probe.status.mode === "supervised"
-            ? ["daemon", "supervise", "on", "--json"]
-            : ["daemon", "autostart", "on"];
-        const registered = await runRk(autostartArgs, GRID_DAEMON_TIMEOUT_MS);
+        const registered = await runRk(["daemon", "supervise", "on", "--json"], GRID_DAEMON_TIMEOUT_MS);
         if (!registered.ok) autostartError = registered.error;
       }
       const existing = findHostByOrigin(loadHosts(userDataDir()), origin);

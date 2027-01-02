@@ -221,22 +221,16 @@ func TestMCPConcurrentInProcess(t *testing.T) {
 // --host pivots with exit 2 and suppresses ambient $GMUX_* / $TMUX / $TMUX_PANE
 // across MCP-reachable readers.
 func TestMCPInProcessRunnerIsolation(t *testing.T) {
-	origCronTMUX := cronOriginalTMUXFn
-	origOwnTMUX := ownTabOriginalTMUXFn
 	origOpTMUX := operatorOriginalTMUXFn
 	origOriginTMUX := originOriginalTMUXFn
 	origTmuxOrig := tmux.OriginalTMUX
 	t.Cleanup(func() {
-		cronOriginalTMUXFn = origCronTMUX
-		ownTabOriginalTMUXFn = origOwnTMUX
 		operatorOriginalTMUXFn = origOpTMUX
 		originOriginalTMUXFn = origOriginTMUX
 		tmux.OriginalTMUX = origTmuxOrig
 	})
 
 	ambient := "/tmp/tmux-1000/ambient-srv,123,0"
-	cronOriginalTMUXFn = func() string { return ambient }
-	ownTabOriginalTMUXFn = func() string { return ambient }
 	operatorOriginalTMUXFn = func() string { return ambient }
 	originOriginalTMUXFn = func() string { return ambient }
 	tmux.OriginalTMUX = ambient
@@ -247,7 +241,7 @@ func TestMCPInProcessRunnerIsolation(t *testing.T) {
 	runner := inProcessMCPRunner{}
 
 	t.Run("host flag refused with exit 2", func(t *testing.T) {
-		out := runner.Run(context.Background(), []string{"status", "--host", "http://127.0.0.1:9999", "--json"}, "", 5*time.Second)
+		out := runner.Run(context.Background(), []string{"gui", "status", "--host", "http://127.0.0.1:9999", "--json"}, "", 5*time.Second)
 		if out.ExitCode != 2 {
 			t.Fatalf("exit = %d, want 2 (stdout=%s stderr=%s)", out.ExitCode, out.Stdout, out.Stderr)
 		}
@@ -275,8 +269,8 @@ func TestMCPInProcessRunnerIsolation(t *testing.T) {
 		if out.ExitCode != 2 {
 			t.Fatalf("exit = %d, want 2 (stdout=%s stderr=%s)", out.ExitCode, out.Stdout, out.Stderr)
 		}
-		if !strings.Contains(string(out.Stdout)+string(out.Stderr), "$TMUX_PANE is unset") {
-			t.Errorf("output = stdout=%s stderr=%s, want $TMUX_PANE unset error", out.Stdout, out.Stderr)
+		if !strings.Contains(string(out.Stdout)+string(out.Stderr), "pass --role, --pane, or --session") {
+			t.Errorf("output = stdout=%s stderr=%s, want target required error", out.Stdout, out.Stderr)
 		}
 	})
 

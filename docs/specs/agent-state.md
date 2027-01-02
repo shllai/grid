@@ -165,13 +165,21 @@ It keeps working: the writer reads the missing per-CLI facts from the seed cache
 (`gig-facts.json`, which `xk agent setup` or the daemon writes) and never runs
 gig on a fire.
 
-The old root form `xk agent-hook <state>` is a **permanent hidden alias** of
-`xk agent hook` (delegation rule 3 of
-[`cli-layering.md`](https://github.com/shllai/grid/blob/8521ff3c3e6855d7a679c7b6b1c7d853377ff46b/docs/specs/cli-layering.md)): installed hook lines frozen with the
-`agent-hook` literal keep working unmodified **forever** — the alias is never
-deprecated, never warns, and carries the same never-fail contract — while gig
-writes the `agent hook` family form going forward. Existing
-installs are not proactively migrated; they roll over on the next setup re-run.
+The legacy root alias `agent-hook` is **retired** (SHL-259): `grid agent hook`
+is the sole supported hook entry point. During `grid update --post-swap` and
+`grid agent setup`, Grid idempotently migrates previously installed Grid-managed
+`agent-hook` invocations (both the `grid` subscriber in `gig`'s relay and any
+direct Grid `agent-hook` entries in `~/.claude/settings.json`,
+`~/.codex/hooks.json`, `~/.gemini/settings.json`, `~/.copilot/hooks.json`,
+`~/.config/github-copilot/hooks.json`, and `~/.cursor/hooks.json`) to
+`grid agent hook`, while leaving unrelated settings, user-owned files/symlinks,
+and separate HexoKit (`xk`/`rk`/`hexokit`) installations untouched.
+
+**Refreshing running sessions:** Agent harnesses snapshot hook definitions at
+session startup. Any session that started before the upgrade continues invoking
+the cached command until refreshed — restart running Claude Code / Codex /
+Gemini sessions (and re-run `/hooks` in Codex if prompted to trust updated
+entries) to pick up `grid agent hook`.
 
 A line with no `--agent` is a **documented silent no-op**: every
 installer-generated line carries the flag (gig substitutes the CLI name into

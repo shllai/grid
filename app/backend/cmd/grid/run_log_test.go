@@ -161,7 +161,6 @@ func TestRunLog_SkipsAmbientHooks(t *testing.T) {
 		want bool
 	}{
 		{"agent hook", []string{"agent", "hook", "--agent", "pi", "--hook-format=1", "session_end"}, true},
-		{"agent-hook alias", []string{"agent-hook", "--agent", "pi", "session_start"}, true},
 		{"gig-context", []string{"gig-context"}, true},
 		{"notify", []string{"notify"}, false},
 	} {

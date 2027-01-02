@@ -59,7 +59,7 @@ func TestCronEditSchedule(t *testing.T) {
 	stubCronTMUX(t)
 	writeCronFixture(t, dir, "work", cronEditFixture)
 
-	stdout, _, err := runCronCmd(t, "edit", "a3f9", "--idle-every", "3m")
+	stdout, _, err := runCronCmd(t, "edit", "-L", "work", "a3f9", "--idle-every", "3m")
 	if err != nil {
 		t.Fatalf("edit: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestCronEditDeliverOnly(t *testing.T) {
 	stubCronTMUX(t)
 	writeCronFixture(t, dir, "work", cronEditFixture)
 
-	stdout, _, err := runCronCmd(t, "edit", "a3f9", "--deliver", "skip-if-busy")
+	stdout, _, err := runCronCmd(t, "edit", "-L", "work", "a3f9", "--deliver", "skip-if-busy")
 	if err != nil {
 		t.Fatalf("edit: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestCronEditNameOnlyNoLogLine(t *testing.T) {
 	stubCronTMUX(t)
 	writeCronFixture(t, dir, "work", cronEditFixture)
 
-	if _, _, err := runCronCmd(t, "edit", "a3f9", "--name", "renamed"); err != nil {
+	if _, _, err := runCronCmd(t, "edit", "-L", "work", "a3f9", "--name", "renamed"); err != nil {
 		t.Fatalf("edit: %v", err)
 	}
 	entries := loadCronEntries(t, dir, "work")
@@ -135,7 +135,7 @@ func TestCronEditTargetServer(t *testing.T) {
 			body := strings.Replace(cronEditFixture, "role: operator }", "role: operator, server: "+tc.server+" }", 1)
 			writeCronFixture(t, dir, "work", body)
 
-			out, _, err := runCronCmd(t, "edit", "b8k1", "--name", "renamed")
+			out, _, err := runCronCmd(t, "edit", "-L", "work", "b8k1", "--name", "renamed")
 			if err != nil || !strings.HasSuffix(strings.TrimSpace(out), " -> "+tc.want+"]") {
 				t.Fatalf("edit stdout = %q, err = %v", out, err)
 			}
@@ -153,7 +153,7 @@ func TestCronEditNoopNoLogLine(t *testing.T) {
 	stubCronTMUX(t)
 	writeCronFixture(t, dir, "work", cronEditFixture)
 
-	if _, _, err := runCronCmd(t, "edit", "a3f9", "--every", "1h"); err != nil {
+	if _, _, err := runCronCmd(t, "edit", "-L", "work", "a3f9", "--every", "1h"); err != nil {
 		t.Fatalf("edit: %v", err)
 	}
 	if lines := cronEditLogLines(t, dir, "work"); len(lines) != 0 {
@@ -202,7 +202,7 @@ func TestCronEditFlagMatrix(t *testing.T) {
 			writeCronFixture(t, dir, "work", cronEditFixture)
 			before, _ := os.ReadFile(filepath.Join(dir, "work.yaml"))
 
-			_, _, err := runCronCmd(t, tc.args...)
+			_, _, err := runCronCmd(t, append(append([]string{}, tc.args...), "-L", "work")...)
 			if err == nil || !strings.Contains(err.Error(), tc.wantInErr) {
 				t.Fatalf("%v: err = %v, want %q", tc.args, err, tc.wantInErr)
 			}
@@ -227,7 +227,7 @@ func TestCronEditUnknownID(t *testing.T) {
 	stubCronTMUX(t)
 	writeCronFixture(t, dir, "work", cronEditFixture)
 
-	_, _, err := runCronCmd(t, "edit", "zz9z", "--name", "x")
+	_, _, err := runCronCmd(t, "edit", "-L", "work", "zz9z", "--name", "x")
 	if err == nil || !strings.Contains(err.Error(), "no entry zz9z") {
 		t.Fatalf("err = %v, want no entry zz9z", err)
 	}
@@ -253,7 +253,7 @@ entries:
     respawn: [rk, operator]
 `)
 
-	if _, _, err := runCronCmd(t, "edit", "r5p1", "--if-absent", "skip"); err != nil {
+	if _, _, err := runCronCmd(t, "edit", "-L", "work", "r5p1", "--if-absent", "skip"); err != nil {
 		t.Fatalf("edit: %v", err)
 	}
 	entries := loadCronEntries(t, dir, "work")
@@ -288,7 +288,7 @@ entries:
     created_by: { session: 4fe2abc, pane: "%42", at: 1756999999 }
 `)
 
-	if _, _, err := runCronCmd(t, "edit", "a3f9", "--every", "30m"); err != nil {
+	if _, _, err := runCronCmd(t, "edit", "-L", "work", "a3f9", "--every", "30m"); err != nil {
 		t.Fatalf("edit: %v", err)
 	}
 	entries := loadCronEntries(t, dir, "work")
@@ -314,7 +314,7 @@ func TestCronEditWakeOnAdds(t *testing.T) {
 	stubCronTMUX(t)
 	writeCronFixture(t, dir, "work", cronEditFixture)
 
-	if _, _, err := runCronCmd(t, "edit", "a3f9", "--wake-on", "agent-state-change", "--wake-debounce", "2m"); err != nil {
+	if _, _, err := runCronCmd(t, "edit", "-L", "work", "a3f9", "--wake-on", "agent-state-change", "--wake-debounce", "2m"); err != nil {
 		t.Fatalf("edit: %v", err)
 	}
 	entries := loadCronEntries(t, dir, "work")
@@ -341,7 +341,7 @@ entries:
     payload: "tick"
 `)
 
-	if _, _, err := runCronCmd(t, "edit", "w8k2", "--wake-on", "agent-state-change"); err != nil {
+	if _, _, err := runCronCmd(t, "edit", "-L", "work", "w8k2", "--wake-on", "agent-state-change"); err != nil {
 		t.Fatalf("edit: %v", err)
 	}
 	entries := loadCronEntries(t, dir, "work")
@@ -370,7 +370,7 @@ entries:
     pinned: true
 `)
 
-			if _, _, err := runCronCmd(t, "edit", "w8k2", "--wake-on", clear); err != nil {
+			if _, _, err := runCronCmd(t, "edit", "-L", "work", "w8k2", "--wake-on", clear); err != nil {
 				t.Fatalf("edit --wake-on %s: %v", clear, err)
 			}
 			entries := loadCronEntries(t, dir, "work")
@@ -400,7 +400,7 @@ func TestCronEditWakeOnlyNoLogLine(t *testing.T) {
 	stubCronTMUX(t)
 	writeCronFixture(t, dir, "work", cronEditFixture)
 
-	if _, _, err := runCronCmd(t, "edit", "a3f9", "--wake-on", "agent-state-change"); err != nil {
+	if _, _, err := runCronCmd(t, "edit", "-L", "work", "a3f9", "--wake-on", "agent-state-change"); err != nil {
 		t.Fatalf("edit: %v", err)
 	}
 	entries := loadCronEntries(t, dir, "work")
@@ -472,7 +472,7 @@ func TestCronEditInReArms(t *testing.T) {
 	cronNowFn = func() time.Time { return time.Unix(cronAddFixedNow, 0) }
 	t.Cleanup(func() { cronNowFn = origNow })
 
-	stdout, _, err := runCronCmd(t, "edit", "a3f9", "--in", "45m")
+	stdout, _, err := runCronCmd(t, "edit", "-L", "work", "a3f9", "--in", "45m")
 	if err != nil {
 		t.Fatalf("edit: %v", err)
 	}
@@ -506,12 +506,12 @@ func TestCronEditPlanSubscription(t *testing.T) {
 	stubCronTMUX(t)
 	writeCronFixture(t, dir, "work", cronSubscriptionFixture)
 	for _, wake := range []string{"plan-done", "none"} {
-		_, _, err := runCronCmd(t, "edit", "p3x8", "--wake-on", wake)
+		_, _, err := runCronCmd(t, "edit", "-L", "work", "p3x8", "--wake-on", wake)
 		if err == nil || exitCode(err) != exitUsage {
 			t.Fatalf("edit %s = %v, want usage error", wake, err)
 		}
 	}
-	out, _, err := runCronCmd(t, "edit", "p3x8", "--name", "auth PRs", "--deliver", "immediate")
+	out, _, err := runCronCmd(t, "edit", "-L", "work", "p3x8", "--name", "auth PRs", "--deliver", "immediate")
 	if err != nil || !strings.Contains(out, "auth PRs [once on plan-done auth") {
 		t.Fatalf("edit = %q, %v", out, err)
 	}
@@ -520,7 +520,7 @@ func TestCronEditPlanSubscription(t *testing.T) {
 		t.Fatalf("edited entry = %+v", e)
 	}
 	wantRescheduledLine(t, dir, "work", e.ID)
-	if _, _, err := runCronCmd(t, "edit", e.ID, "--wake-on", "none", "--in", "20m"); err != nil {
+	if _, _, err := runCronCmd(t, "edit", "-L", "work", e.ID, "--wake-on", "none", "--in", "20m"); err != nil {
 		t.Fatal(err)
 	}
 	e = loadCronEntries(t, dir, "work")[0]
@@ -550,7 +550,7 @@ func TestCronEditFreshAfter(t *testing.T) {
 			writeCronFixture(t, dir, "work", `entries:
   - {id: f001, schedule: {kind: once, at: 1757000001}, target: {kind: role, role: conductor}, payload: x, if_absent: respawn, respawn: [rk], fresh_after: 1h}
 `)
-			_, _, err := runCronCmd(t, append([]string{"edit", "f001"}, tc.args...)...)
+			_, _, err := runCronCmd(t, append([]string{"edit", "-L", "work", "f001"}, tc.args...)...)
 			entries := loadCronEntries(t, dir, "work")
 			if tc.wantErr != "" {
 				if err == nil || exitCode(err) != exitUsage || !strings.Contains(err.Error(), tc.wantErr) ||
@@ -583,7 +583,7 @@ func TestCronEditFreshAfterNeedsRespawnPolicy(t *testing.T) {
 		{"--fresh-after", "1h"},
 		{"--fresh-after", "1h", "--if-absent", "notify"},
 	} {
-		_, _, err := runCronCmd(t, append([]string{"edit", "f001"}, args...)...)
+		_, _, err := runCronCmd(t, append([]string{"edit", "-L", "work", "f001"}, args...)...)
 		if err == nil || exitCode(err) != exitUsage ||
 			!strings.Contains(err.Error(), "fresh_after needs if_absent respawn with a respawn command") ||
 			strings.Contains(err.Error(), "--fresh-after 0") {

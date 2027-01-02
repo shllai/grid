@@ -38,7 +38,7 @@ func runContextSave(cmd *cobra.Command, name string, jsonOn bool) error {
 	}
 	in := cmd.InOrStdin()
 	if isTerminal(in) {
-		return usageError(fmt.Errorf("context save requires a Markdown summary on stdin. Use xk context save < note.md or a heredoc"))
+		return usageError(fmt.Errorf("context save requires a Markdown summary on stdin. Use grid context save < note.md or a heredoc"))
 	}
 	body, err := agentcontext.ReadBody(in)
 	var invalid agentcontext.InputError
@@ -49,7 +49,7 @@ func runContextSave(cmd *cobra.Command, name string, jsonOn bool) error {
 		return err
 	}
 	sink := newSink(cmd)
-	facts := saveContextFacts(cmd.Context(), sink)
+	facts := saveContextFacts(cmdContext(cmd), cmd, sink)
 	receipt, err := publishContext(cmd.Context(), name, body, facts)
 	if err != nil {
 		return err

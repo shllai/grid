@@ -471,17 +471,17 @@ func TestSoleWriterE2E_ExternalLinearEditPreservedAndOwnerHostFenced(t *testing.
 	t.Setenv("GRID_HOST", u.Hostname())
 	t.Setenv("GRID_PORT", u.Port())
 
-	// 1. Cross-host bind without --takeover fails closed (HTTP 409) without mutating binding or Linear.
+	// 1. Bare unqualified plan key fails closed without mutating state.db.
 	bindFailCmd := newRootCmd()
 	var out, errBuf bytes.Buffer
 	bindFailCmd.SetOut(&out)
 	bindFailCmd.SetErr(&errBuf)
-	bindFailCmd.SetArgs([]string{"plan", "bind", "e2e-plan", "--server", "plan-ws", "--json"})
+	bindFailCmd.SetArgs([]string{"plan", "bind", "e2e-plan", "--json"})
 	if err := bindFailCmd.Execute(); err == nil {
-		t.Fatalf("expected cross-host bind without --takeover to fail; stdout=%s", out.String())
+		t.Fatalf("expected unqualified bind to fail; stdout=%s", out.String())
 	}
 	if listed, _ := apiSrv.PlanBindingsService().List(context.Background()); len(listed.Bindings) != 0 {
-		t.Fatalf("cross-host bind mutated state.db: %+v", listed.Bindings)
+		t.Fatalf("unqualified bind mutated state.db: %+v", listed.Bindings)
 	}
 
 	// 2. Policy mutation via CLI preserves external Linear Goal edit.
@@ -501,15 +501,15 @@ func TestSoleWriterE2E_ExternalLinearEditPreservedAndOwnerHostFenced(t *testing.
 		t.Fatalf("policy mutation did not preserve external edit or update review_cap:\n%s", afterPolicy)
 	}
 
-	// 3. Bind with --takeover preserves external edit.
+	// 3. Qualified `grid plan bind <org:project>` binds cleanly on the host Workspace.
 	out.Reset()
 	errBuf.Reset()
 	bindOKCmd := newRootCmd()
 	bindOKCmd.SetOut(&out)
 	bindOKCmd.SetErr(&errBuf)
-	bindOKCmd.SetArgs([]string{"plan", "bind", "e2e-plan", "--server", "plan-ws", "--takeover", "--json"})
+	bindOKCmd.SetArgs([]string{"plan", "bind", "shllai:e2e-plan", "--json"})
 	if err := bindOKCmd.Execute(); err != nil {
-		t.Fatalf("plan bind --takeover failed: %v (stderr=%s)", err, errBuf.String())
+		t.Fatalf("plan bind failed: %v (stderr=%s)", err, errBuf.String())
 	}
 	if listed, err := apiSrv.PlanBindingsService().List(context.Background()); err != nil || len(listed.Bindings) != 1 || listed.Bindings[0].ProjectSlug != "e2e-plan" {
 		t.Fatalf("bound projects = %+v (err=%v), want e2e-plan", listed.Bindings, err)

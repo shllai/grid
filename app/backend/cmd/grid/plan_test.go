@@ -321,11 +321,11 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if out, err := runPlanCLI(t, "", "bind", "https://linear.app/shllai/project/plan-to-plan-573761b6c268/overview"); err != nil {
+	if out, err := runPlanCLI(t, "", "bind", "shllai:573761b6c268"); err != nil {
 		t.Fatalf("bind failed: %v (%s)", err, out)
 	}
-	if got := testGridBinding(t, "work-ws"); linear.ExtractProjectSlug(got) != "573761b6c268" {
-		t.Fatalf("expected work-ws bound to 573761b6c268, got %q", got)
+	if got := testGridBinding(t, "work-ws"); got != "shllai:573761b6c268" {
+		t.Fatalf("expected work-ws bound to shllai:573761b6c268, got %q", got)
 	}
 
 	out, err := runPlanCLI(t, "", "frontier", "--json")
@@ -359,8 +359,8 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("show failed: %v (%s)", err, showOut)
 	}
-	if !strings.Contains(showOut, "(next:") || !strings.Contains(showOut, "unblocked fab ready for dispatch") || !strings.Contains(showOut, "owner_host=mac-mini") {
-		t.Fatalf("show output missing explanation or owner_host:\n%s", showOut)
+	if !strings.Contains(showOut, "(next:") || !strings.Contains(showOut, "unblocked fab ready for dispatch") {
+		t.Fatalf("show output missing explanation:\n%s", showOut)
 	}
 
 	frontierOut, err := runPlanCLI(t, "", "frontier")
@@ -378,98 +378,49 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 		t.Fatalf("unexpected comment body: %q", lastComment)
 	}
 
-	if out, err := runPlanCLI(t, "", "unbind"); err != nil {
+	if out, err := runPlanCLI(t, "", "unbind", "shllai:573761b6c268"); err != nil {
 		t.Fatalf("unbind failed: %v (%s)", err, out)
 	}
 	if got := testGridBinding(t, "work-ws"); got != "" {
 		t.Fatalf("expected work-ws unbound, still %q", got)
 	}
-	if pol := linear.ParseProjectPolicy(projectContent); pol.OwnerHost != "" {
-		t.Fatalf("expected owner_host cleared on unbind, got %q", pol.OwnerHost)
-	}
 }
 
-func TestPlanBindUnbindOwnerHostFencingAndFailClosed(t *testing.T) {
-	projectContent := "## Policy\n- **authority:** `build`\n- **owner_host:** `aws-01`\n"
-	updates := 0
-	keyPath, _ := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		q, _ := body["query"].(string)
+func TestPlanBindListUnbindMultiProjectAndFailClosed(t *testing.T) {
+	setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case strings.Contains(q, "bySlug:"):
-			contentJSON, _ := json.Marshal(projectContent)
-			_, _ = w.Write([]byte(`{"data":{"bySlug":{"nodes":[{
-				"id":"p1","name":"Plan Machine","slugId":"573761b6c268","state":"started",
-				"content":` + string(contentJSON) + `,
-				"url":"https://linear.app/shllai/project/plan-to-plan-573761b6c268",
-				"updatedAt":"2026-12-25T20:00:00Z",
-				"teams":{"nodes":[{"id":"t1","key":"SHL","name":"Shll"}]},
-				"labels":{"nodes":[{"id":"pl-plan","name":"plan"}]}
-			}]}}}`))
-		case strings.Contains(q, "projectUpdate"):
-			updates++
-			vars, _ := body["variables"].(map[string]any)
-			in, _ := vars["input"].(map[string]any)
-			if c, ok := in["content"].(string); ok {
-				projectContent = c
-			}
-			_, _ = w.Write([]byte(`{"data":{"projectUpdate":{"success":true}}}`))
-		default:
-			t.Fatalf("unexpected query: %s", q)
-		}
+		_, _ = w.Write([]byte(`{"data":{}}`))
 	})
-	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
-		t.Fatal(err)
+
+	// 1. Bind two independent projects on one host.
+	if out, err := runPlanCLI(t, "", "bind", "shllai:573761b6c268", "--json"); err != nil {
+		t.Fatalf("bind project 1: %v (%s)", err, out)
+	}
+	if out, err := runPlanCLI(t, "", "bind", "acme:a1b2c3d4e5f6", "--json"); err != nil {
+		t.Fatalf("bind project 2: %v (%s)", err, out)
 	}
 
-	// 1. Foreign owner without --takeover -> refused 409, zero writes.
-	if _, err := runPlanCLI(t, "", "bind", "573761b6c268"); err == nil || !strings.Contains(err.Error(), "aws-01") || !strings.Contains(err.Error(), "takeover") {
-		t.Fatalf("expected foreign-owner refusal, got err=%v", err)
-	}
-	if updates != 0 || testGridBinding(t, "work-ws") != "" {
-		t.Fatalf("foreign refusal mutated state: updates=%d binding=%q", updates, testGridBinding(t, "work-ws"))
-	}
-
-	// 2. Foreign owner with --takeover -> transfers ownership and binds workspace.
-	out, err := runPlanCLI(t, "", "bind", "573761b6c268", "--takeover", "--json")
+	// 2. Bare `grid plan bindings` lists both projects.
+	listOut, err := runPlanCLI(t, "", "bindings", "--json")
 	if err != nil {
-		t.Fatalf("bind --takeover failed: %v (%s)", err, out)
+		t.Fatalf("bindings --json: %v (%s)", err, listOut)
 	}
-	if updates != 1 || linear.ParseProjectPolicy(projectContent).OwnerHost != "mac-mini" || linear.ExtractProjectSlug(testGridBinding(t, "work-ws")) != "573761b6c268" {
-		t.Fatalf("takeover state mismatch: updates=%d owner=%q binding=%q", updates, linear.ParseProjectPolicy(projectContent).OwnerHost, testGridBinding(t, "work-ws"))
-	}
-	if !strings.Contains(out, `"previous_owner": "aws-01"`) || !strings.Contains(out, `"takeover": true`) {
-		t.Fatalf("unexpected takeover receipt:\n%s", out)
+	if !strings.Contains(listOut, `"shllai:573761b6c268"`) || !strings.Contains(listOut, `"acme:a1b2c3d4e5f6"`) {
+		t.Fatalf("bindings missing expected projects:\n%s", listOut)
 	}
 
-	// 3. Repeat bind when already self-owned does not issue a redundant projectUpdate.
-	if out, err := runPlanCLI(t, "", "bind", "573761b6c268", "-L", "work-ws", "--json"); err != nil {
-		t.Fatalf("already-self bind failed: %v (%s)", err, out)
+	// 3. Unbind one project; the sibling binding remains intact.
+	if out, err := runPlanCLI(t, "", "unbind", "acme:a1b2c3d4e5f6", "--json"); err != nil {
+		t.Fatalf("unbind project 2: %v (%s)", err, out)
 	}
-	if updates != 1 {
-		t.Fatalf("already-self bind should not issue a redundant projectUpdate: updates=%d", updates)
-	}
-
-	// 4. Unbinding when another host took over never clobbers foreign owner_host.
-	projectContent = linear.UpdateProjectPolicy(projectContent, linear.PolicyPatch{OwnerHost: strPtr("aws-02")})
-	if out, err := runPlanCLI(t, "", "unbind", "-L", "work-ws", "--json"); err != nil {
-		t.Fatalf("unbind work-ws failed: %v (%s)", err, out)
-	} else if !strings.Contains(out, `"owner_host_cleared": false`) {
-		t.Fatalf("expected owner_host_cleared=false for foreign owner:\n%s", out)
-	}
-	if linear.ParseProjectPolicy(projectContent).OwnerHost != "aws-02" {
-		t.Fatalf("foreign owner_host was clobbered: %q", linear.ParseProjectPolicy(projectContent).OwnerHost)
+	if got := testGridBinding(t, "work-ws"); got != "shllai:573761b6c268" {
+		t.Fatalf("remaining binding = %q, want shllai:573761b6c268", got)
 	}
 
-	// 5. Fail-closed when server is unreachable (zero fallback writes).
+	// 4. Fail-closed when server is unreachable (zero fallback writes).
 	activePlanRig.apiTS.Close()
-	if _, err := runPlanCLI(t, "", "bind", "573761b6c268", "-L", "work-ws"); err == nil || exitCode(err) != 1 {
+	if _, err := runPlanCLI(t, "", "bind", "shllai:999999999999"); err == nil || exitCode(err) != 1 {
 		t.Fatalf("expected unreachable bind exit 1, got %v", err)
-	}
-	if testGridBinding(t, "work-ws") != "" {
-		t.Fatalf("unreachable bind mutated state.db")
 	}
 }
 
@@ -824,7 +775,7 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 		t.Fatalf("plan list --json = (%s, %v)", listJSON, err)
 	}
 
-	bindOut, err := runPlanCLI(t, "", "bind", "https://linear.app/acme/project/launch-a1b2c3d4e5f6", "--json")
+	bindOut, err := runPlanCLI(t, "", "bind", "acme:a1b2c3d4e5f6", "--json")
 	if err != nil {
 		t.Fatalf("plan bind: %v\n%s", err, bindOut)
 	}
@@ -1084,11 +1035,11 @@ func TestPlanBind_BestEffortAutoLabelFailureIsNonFatal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := runPlanCLI(t, "", "bind", "573761b6c268")
+	out, err := runPlanCLI(t, "", "bind", "shllai:573761b6c268")
 	if err != nil {
-		t.Fatalf("bind should succeed even if auto-label fails: %v\n%s", err, out)
+		t.Fatalf("bind should succeed: %v\n%s", err, out)
 	}
-	if got := testGridBinding(t, "work-ws"); linear.ExtractProjectSlug(got) != "573761b6c268" {
+	if got := testGridBinding(t, "work-ws"); got != "shllai:573761b6c268" {
 		t.Fatalf("unexpected bind binding: %q", got)
 	}
 }

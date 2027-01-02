@@ -12,7 +12,7 @@ import (
 // TestTableShape pins the seeded allowlist: every timeout within the cap, and
 // no row exposing a forbidden flag form.
 func TestTableShape(t *testing.T) {
-	want := []string{"panes", "capture", "status", "cron_list", "gui_status", "send", "operator_request", "answer", "await", "skill_topic", "gui_shot", "notify", "riff", "operator", "cron_add", "code_exec", "gui_exec", "kill", "cron_rm", "cron_mute", "grid_workspace", "grid_resolve", "grid_page_create", "grid_tab_create", "grid_tab_move", "grid_tab_close"}
+	want := []string{"panes", "capture", "cron_list", "gui_status", "send", "operator_request", "answer", "await", "skill_topic", "gui_shot", "notify", "riff", "operator", "cron_add", "code_exec", "gui_exec", "kill", "cron_rm", "cron_mute", "grid_workspace", "grid_resolve", "grid_page_create", "grid_tab_create", "grid_tab_move", "grid_tab_close"}
 	if len(Table) != len(want) {
 		t.Fatalf("Table has %d rows, want %d", len(Table), len(want))
 	}
@@ -265,14 +265,10 @@ func TestTableOperatorRow(t *testing.T) {
 	if row.Path != "operator" || row.Result != ResultJSON || !row.Annotations.Idempotent {
 		t.Errorf("operator row = %+v", row)
 	}
-	var serverArgFound *Arg
-	for i := range row.Args {
-		if row.Args[i].Name == "server" {
-			serverArgFound = &row.Args[i]
+	for _, arg := range row.Args {
+		if arg.Name == "server" || arg.Flag == "-L" {
+			t.Errorf("operator must not expose deprecated server/-L arg: %+v", arg)
 		}
-	}
-	if serverArgFound == nil || serverArgFound.Flag != "-L" || serverArgFound.Required {
-		t.Errorf("operator server arg = %+v, want optional -L flag", serverArgFound)
 	}
 	if !strings.Contains(row.Description, "host_operator_tab_id") {
 		t.Errorf("operator description missing host_operator_tab_id: %q", row.Description)
@@ -326,8 +322,8 @@ func TestReadOnlyAnnotations(t *testing.T) {
 			t.Errorf("row %q result = %v, want %v", row.Tool, row.Result, wantResult)
 		}
 	}
-	if seen != 10 {
-		t.Errorf("%d read-only rows, want 10 (including grid_workspace and grid_resolve)", seen)
+	if seen != 9 {
+		t.Errorf("%d read-only rows, want 9 (including grid_workspace and grid_resolve)", seen)
 	}
 }
 

@@ -595,8 +595,8 @@ func TestStartCodeServerDaemonDown(t *testing.T) {
 	withDaemonGate(t, false)
 
 	_, err := StartCodeServer()
-	if err == nil || !strings.Contains(err.Error(), "grid serve -d") {
-		t.Errorf("err = %v, want an operational error naming `grid serve -d`", err)
+	if err == nil || !strings.Contains(err.Error(), "grid daemon start") {
+		t.Errorf("err = %v, want an operational error naming `grid daemon start`", err)
 	}
 }
 
@@ -624,7 +624,7 @@ func TestStartCodeServerMissingBinaryIsOperationalError(t *testing.T) {
 	_, jobs, _ := withCodeServerSeams(t, false)
 
 	_, err := StartCodeServer()
-	if err == nil || !strings.Contains(err.Error(), "xk code-server install") {
+	if err == nil || !strings.Contains(err.Error(), "grid code-server install") {
 		t.Errorf("err = %v, want an operational error naming `rk code-server install`", err)
 	}
 	if len(*jobs) != 0 {

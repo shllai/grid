@@ -17,7 +17,6 @@ import (
 	"grid/internal/mcp"
 	"grid/internal/riff"
 	"grid/internal/tmux"
-	"grid/internal/validate"
 
 	"github.com/spf13/cobra"
 )
@@ -39,7 +38,6 @@ var operatorWorkersRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 type operatorOpts struct {
 	workers string
-	server  string
 	dir     string
 	asJSON  bool
 }
@@ -82,10 +80,23 @@ func operatorOriginalTMUXFor(ctx context.Context) string {
 	return operatorOriginalTMUXFn()
 }
 
+// cliServerLabel derives the tmux server label from a captured $TMUX value:
+// the socket basename, or "default" when empty.
+func cliServerLabel(originalTMUX string) string {
+	socket := originalTMUX
+	if i := strings.IndexByte(socket, ','); i >= 0 {
+		socket = socket[:i]
+	}
+	if socket == "" {
+		return "default"
+	}
+	return filepath.Base(socket)
+}
+
 func newOperatorCmd() *cobra.Command {
 	var opts operatorOpts
 	cmd := &cobra.Command{
-		Use:   "operator [--workers <provider>] [-L <workspace>] [--dir <path>] [--json]",
+		Use:   "operator [--workers <provider>] [--dir <path>] [--json]",
 		Short: "Start or locate the Host Operator terminal Tab on this host",
 		Long: `Start or locate the optional Host Operator terminal Tab (host_operator_tab_id)
 on the singleton host Workspace.
@@ -112,8 +123,6 @@ Examples:
 
 	cmd.Flags().StringVar(&opts.workers, "workers", "",
 		"set FAB_AGENT_WORKERS for the launched operator agent (letters, digits, '_' and '-' only)")
-	cmd.Flags().StringVarP(&opts.server, "server", "L", "",
-		"deprecated workspace context flag (validated for compatibility; routes through --host)")
 	cmd.Flags().StringVar(&opts.dir, "dir", "",
 		"pin the operator Tab's working directory (absolute path to an existing directory)")
 	cmd.Flags().BoolVar(&opts.asJSON, "json", false,
@@ -123,7 +132,6 @@ Examples:
 		newOperatorAssignCmd(),
 		newOperatorStatusCmd(),
 		newOperatorRequestCmd(),
-		newOperatorAdoptCmd(),
 		newOperatorAutopilotCmd(),
 		newOperatorBriefCmd(),
 		newOperatorCheckCmd(),
@@ -168,11 +176,6 @@ func runOperator(cmd *cobra.Command, opts operatorOpts) error {
 	if opts.dir != "" || cmd.Flags().Changed("dir") {
 		if err := validateOperatorDir(opts.dir); err != nil {
 			return usageError(err)
-		}
-	}
-	if opts.server != "" || cmd.Flags().Changed("server") {
-		if msg := validate.ValidateServerName(opts.server); msg != "" {
-			return usageError(errors.New(msg))
 		}
 	}
 

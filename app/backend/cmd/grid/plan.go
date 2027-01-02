@@ -255,7 +255,7 @@ func resolvePlanTargetWithClient(cmd *cobra.Command, argRef, serverFlag, workspa
 			}
 		}
 	}
-	return nil, "", ws, fmt.Errorf("no project specified and workspace %q has no bound plan (pass <project-id> or run `grid plan bind <project-id>`)", ws)
+	return nil, "", ws, fmt.Errorf("no project specified and workspace %q has no bound plan (pass <project-id> or run `grid plan bind <org:project>`)", ws)
 }
 
 func readTextOrStdin(cmd *cobra.Command, raw string) (string, error) {
@@ -1133,136 +1133,6 @@ func newPlanLinkMutationCmd(link bool) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
-	return cmd
-}
-
-// --- grid plan bind / unbind ---
-
-func newPlanBindCmd() *cobra.Command {
-	var serverFlag string
-	var workspaceFlag string
-	var accountFlag string
-	var takeover bool
-	var asJSON bool
-	cmd := &cobra.Command{
-		Use:   "bind <project-id-or-url>",
-		Short: "Bind a Grid workspace to a Linear Project",
-		Args:  usageArgs(cobra.ExactArgs(1)),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sink := newSink(cmd)
-			parsed := linear.ParseProjectRef(args[0])
-			slug := parsed.SlugID
-			if slug == "" {
-				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("project id or URL must not be empty")))
-			}
-			acct, err := validateAccountFlag(accountFlag)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			client, err := resolveGridClient(cmd)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			ws, err := resolvePlanWorkspaceWithClient(cmd.Context(), client, serverFlag, workspaceFlag, acct, false)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			res, err := client.BindPlan(cmd.Context(), linear.FormatBindingRef(parsed.OrgSlug, slug), ws, takeover, acct)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			bindTarget := linear.FormatBindingRef(res.OrgSlug, res.SlugID)
-			receipt := map[string]any{
-				"workspace":    res.Workspace,
-				"project_slug": res.SlugID,
-				"project_name": res.Name,
-				"store":        "grid_sqlite",
-			}
-			if res.OrgSlug != "" {
-				receipt["org_slug"] = res.OrgSlug
-			}
-			if res.OwnerHost != "" {
-				receipt["owner_host"] = res.OwnerHost
-			}
-			if res.PreviousOwner != "" {
-				receipt["previous_owner"] = res.PreviousOwner
-				receipt["takeover"] = true
-			}
-			if asJSON {
-				return sink.Envelope(receipt, nil)
-			}
-			ownerNote := ""
-			if res.PreviousOwner != "" {
-				ownerNote = fmt.Sprintf(" [owner_host=%s, transferred from %s]", res.OwnerHost, res.PreviousOwner)
-			} else if res.OwnerHost != "" {
-				ownerNote = fmt.Sprintf(" [owner_host=%s]", res.OwnerHost)
-			}
-			if res.Name != "" {
-				sink.Dataf("bound workspace %s -> %s (%s)%s\n", res.Workspace, bindTarget, res.Name, ownerNote)
-			} else {
-				sink.Dataf("bound workspace %s -> %s%s\n", res.Workspace, bindTarget, ownerNote)
-			}
-			return nil
-		},
-	}
-	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace (default: current workspace)")
-	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
-	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
-	cmd.Flags().BoolVar(&takeover, "takeover", false, "Transfer Linear ## Policy owner_host from another host to this host")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
-	return cmd
-}
-
-func newPlanUnbindCmd() *cobra.Command {
-	var serverFlag string
-	var workspaceFlag string
-	var accountFlag string
-	var asJSON bool
-	cmd := &cobra.Command{
-		Use:   "unbind",
-		Short: "Clear the Plan Machine project binding on the target workspace",
-		Args:  usageArgs(cobra.NoArgs),
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			sink := newSink(cmd)
-			acct, err := validateAccountFlag(accountFlag)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			client, err := resolveGridClient(cmd)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			ws, err := resolvePlanWorkspaceWithClient(cmd.Context(), client, serverFlag, workspaceFlag, acct, true)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			res, err := client.UnbindPlan(cmd.Context(), ws, acct)
-			if err != nil {
-				return finishPlanResult(sink, asJSON, nil, err)
-			}
-			if asJSON {
-				rec := map[string]any{
-					"workspace":          res.Workspace,
-					"unbound":            true,
-					"owner_host_cleared": res.OwnerCleared,
-				}
-				if res.Previous != "" {
-					rec["project_slug"] = res.Previous
-				}
-				return sink.Envelope(rec, nil)
-			}
-			if res.OwnerCleared {
-				sink.Dataf("unbound workspace %s (cleared owner_host)\n", res.Workspace)
-			} else {
-				sink.Dataf("unbound workspace %s\n", res.Workspace)
-			}
-			return nil
-		},
-	}
-	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace (default: current workspace)")
-	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
 	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd

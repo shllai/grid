@@ -15,40 +15,16 @@ import (
 )
 
 func newPlanBindingsCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "bindings",
-		Short: "Manage multi-plan host bindings and Operator Tabs (API v2)",
-		Long: "List, bind, unbind, and assign optional opaque Operator Tabs for multiple\n" +
-			"independent Linear plans on the singleton host Workspace using qualified\n" +
-			"<org_slug>:<project_slug> plan keys.",
-	}
-	cmd.AddCommand(newPlanBindingsListCmd())
-	cmd.AddCommand(newPlanBindingsBindCmd())
-	cmd.AddCommand(newPlanBindingsUnbindCmd())
-	cmd.AddCommand(newPlanBindingsOperatorCmd())
-	return cmd
-}
-
-func resolvePlanBindingExpectedRev(ctx context.Context, client *gridclient.Client, explicitRev int64) (int64, error) {
-	if explicitRev > 0 {
-		return explicitRev, nil
-	}
-	if explicitRev < 0 {
-		return 0, usageError(fmt.Errorf("--expected-rev must be >= 1 (got %d)", explicitRev))
-	}
-	cur, err := client.ListHostPlanBindings(ctx)
-	if err != nil {
-		return 0, err
-	}
-	return cur.Rev, nil
-}
-
-func newPlanBindingsListCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   "list",
-		Short: "List all bound plans and plan-scoped issue links on the target host",
-		Args:  usageArgs(cobra.NoArgs),
+		Use:   "bindings",
+		Short: "List bound plans on the target host (or manage per-plan Operator Tabs)",
+		Long: "List all bound Linear plans and plan-scoped issue links on the singleton\n" +
+			"host Workspace.\n\n" +
+			"Use 'grid plan bind <org:project>' and 'grid plan unbind <org:project>' to\n" +
+			"mutate host plan bindings, and 'grid plan bindings operator <org:project>'\n" +
+			"to assign, take over, or clear a plan's Operator Tab.",
+		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
 			client, err := resolveGridClient(cmd)
@@ -98,10 +74,25 @@ func newPlanBindingsListCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	cmd.AddCommand(newPlanBindingsOperatorCmd())
 	return cmd
 }
 
-func newPlanBindingsBindCmd() *cobra.Command {
+func resolvePlanBindingExpectedRev(ctx context.Context, client *gridclient.Client, explicitRev int64) (int64, error) {
+	if explicitRev > 0 {
+		return explicitRev, nil
+	}
+	if explicitRev < 0 {
+		return 0, usageError(fmt.Errorf("--expected-rev must be >= 1 (got %d)", explicitRev))
+	}
+	cur, err := client.ListHostPlanBindings(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return cur.Rev, nil
+}
+
+func newPlanBindCmd() *cobra.Command {
 	var operatorTabID string
 	var operatorRoot string
 	var expectedRev int64
@@ -166,7 +157,7 @@ func newPlanBindingsBindCmd() *cobra.Command {
 	return cmd
 }
 
-func newPlanBindingsUnbindCmd() *cobra.Command {
+func newPlanUnbindCmd() *cobra.Command {
 	var expectedRev int64
 	var opID string
 	var asJSON bool

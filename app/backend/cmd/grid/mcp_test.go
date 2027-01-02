@@ -35,7 +35,7 @@ func TestMCPTableResolves(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"answer", "await", "capture", "code_exec", "cron_add", "cron_list", "cron_mute", "cron_rm", "grid_page_create", "grid_resolve", "grid_tab_close", "grid_tab_create", "grid_tab_move", "grid_workspace", "gui_exec", "gui_shot", "gui_status", "kill", "notify", "operator", "operator_request", "panes", "riff", "send", "skill_topic", "status"}
+	want := []string{"answer", "await", "capture", "code_exec", "cron_add", "cron_list", "cron_mute", "cron_rm", "grid_page_create", "grid_resolve", "grid_tab_close", "grid_tab_create", "grid_tab_move", "grid_workspace", "gui_exec", "gui_shot", "gui_status", "kill", "notify", "operator", "operator_request", "panes", "riff", "send", "skill_topic"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Errorf("tool names = %v, want %v", names, want)
 	}

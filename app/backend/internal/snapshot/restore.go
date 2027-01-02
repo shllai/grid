@@ -42,7 +42,6 @@ type restoreOps struct {
 	// workspace agent presets.
 	setSessionAgentPreset func(session, name, server string) error
 	setServerAgentPreset  func(ctx context.Context, server, name string) error
-	setPlanProject        func(ctx context.Context, server, projectSlug string) error
 	markServerProtected   func(ctx context.Context, server string) error
 	setWindowOpts         func(ctx context.Context, windowID, server string, ops []tmux.WindowOptionOp) error
 	setSessionOrder       func(ctx context.Context, server string, order []string) error
@@ -79,7 +78,6 @@ func productionRestoreOps() restoreOps {
 		setSessionColor:        tmux.SetSessionColor,
 		setSessionAgentPreset:  tmux.SetSessionAgentPreset,
 		setServerAgentPreset:   tmux.SetServerAgentPreset,
-		setPlanProject:         tmux.SetPlanProject,
 		markServerProtected:    tmux.MarkServerProtected,
 		setWindowOpts:          tmux.SetWindowOptions,
 		setSessionOrder:        tmux.SetSessionOrder,
@@ -402,11 +400,6 @@ func restoreWithOptions(ctx context.Context, server string, snap *Snapshot, opts
 	if snap.ServerAgentPreset != "" {
 		if err := ops.setServerAgentPreset(ctx, server, snap.ServerAgentPreset); err != nil {
 			report.Notes = append(report.Notes, fmt.Sprintf("server agent preset not reapplied: %v", err))
-		}
-	}
-	if snap.PlanProject != "" && ops.setPlanProject != nil {
-		if err := ops.setPlanProject(ctx, server, snap.PlanProject); err != nil {
-			report.Notes = append(report.Notes, fmt.Sprintf("plan project not reapplied: %v", err))
 		}
 	}
 	if snap.Protected && ops.markServerProtected != nil {

@@ -58,7 +58,7 @@ func (t *runLogTee) record(argv []string, err error, code int) {
 // bury the launcher's own output in the run log and its failure tail.
 func skipRunLog(cmd *cobra.Command) bool {
 	switch subcommandPath(cmd) {
-	case "agent hook", "agent-hook", "gig-context":
+	case "agent hook", "gig-context":
 		return true
 	}
 	return false

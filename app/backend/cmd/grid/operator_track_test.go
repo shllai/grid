@@ -143,9 +143,11 @@ func TestOperatorTrackRegisteredUnderOperator(t *testing.T) {
 	operatorTrackCmd := findSubcmd(t, operatorCmd, "track")
 	operatorTrackAddCmd := findSubcmd(t, operatorTrackCmd, "add")
 	operatorTrackUpdateCmd := findSubcmd(t, operatorTrackCmd, "update")
-	operatorAdoptCmd := findSubcmd(t, operatorCmd, "adopt")
 	if operatorCmd.Args == nil || operatorCmd.RunE == nil {
 		t.Error("operatorCmd must keep its own Args validator and RunE")
+	}
+	if cmd, _, _ := operatorCmd.Find([]string{"adopt"}); cmd != operatorCmd {
+		t.Errorf("retired operator adopt unexpectedly resolved to %q", cmd.Name())
 	}
 
 	verbs := map[string]bool{}
@@ -170,7 +172,7 @@ func TestOperatorTrackRegisteredUnderOperator(t *testing.T) {
 			t.Errorf("track update still has --%s flag", name)
 		}
 	}
-	for _, c := range append(operatorTrackCmd.Commands(), operatorAdoptCmd) {
+	for _, c := range operatorTrackCmd.Commands() {
 		if f := c.Flags().Lookup("server"); f == nil && c.InheritedFlags().Lookup("server") == nil {
 			t.Errorf("%s has no -L/--server", c.Name())
 		}

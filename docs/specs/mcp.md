@@ -89,8 +89,8 @@ The MCP server has no pane, no `$TMUX`, no `$TMUX_PANE`. Therefore:
 - **Server selection.** Every tool whose verb accepts `-L` exposes an optional
   `server` string input mapped to `-L <server>` — optional *except* where the
   verb's own defaults are unsatisfiable under the executor (no `$TMUX`, no repo
-  cwd): `riff` marks `server` **and** `repo` required (an absolute git-toplevel
-  path the verb validates), and `operator` marks `server` required. Absent ⇒ the
+  cwd): `riff` marks `repo` required (an absolute git-toplevel
+  path the verb validates) and accepts optional `page` (`pg_<12>`). Absent ⇒ the
   verb's own rule applies, which with no `$TMUX` resolves to `default`, except
   `inventory`: omitted `server` discovers all live tmux servers. Start with
   `inventory` and pass each returned server name alongside its pane/window ids
@@ -100,8 +100,8 @@ The MCP server has no pane, no `$TMUX`, no `$TMUX_PANE`. Therefore:
 - No tool takes a shell string, a raw tmux target expression beyond the three forms
   above, or a filesystem path beyond what the verb already validates. `riff`'s
   `--cmd` (a pane shell command; its bare form drops into `$SHELL`) is therefore
-  **excluded** from the `riff` tool's inputs — the tool exposes `server`, `repo`,
-  `session`, `riff_preset`, `skill`, `layout`, and `count` only. The
+  **excluded** from the `riff` tool's inputs — the tool exposes `page`, `repo`,
+  `riff_preset`, `skill`, `layout`, and `count` only. The
   pre-rename argument `preset` is not aliased: the strict input schema rejects it
   as an unknown argument, and clients pick up the new name when they re-list tools.
   `code_exec` takes `editor` in place of `host` and the strict schema rejects `host` as an unknown argument.
@@ -282,9 +282,6 @@ Base allowlist (34 tools):
 | See | `inventory` | `mux inventory [--agents-only] [--limit N] --json` | ro | yes |
 | See | `capture` | `mux capture <target> --json` | ro | yes |
 | See | `process` | `mux process <target> --json` | ro | yes |
-| See | `status` | `status --json` | ro | yes |
-| See | `snapshot_list` | `mux snapshot list [server] --json` | ro | yes |
-| See | `snapshot_show` | `mux snapshot show <server> [--at <unix>]` | ro | no (text) |
 | See | `skill_topic` | `skill <topic>` (required closed enum) | ro | no (text: a markdown page) |
 | See | `cron_list` | `cron list --json` | ro | yes |
 | See | `gui_status` | `gui status --json` | ro | yes |
@@ -296,11 +293,8 @@ Base allowlist (34 tools):
 | Talk | `await` | `mux await <target> --until … --timeout ≤40` | ro | yes (envelope) |
 | Talk | `notify` | `notify <message> [--title]` | — | yes (`--json`) |
 | Talk | `operator_request` | `operator request <template> [--window @N] [--text] [--session] [--mode <m>]` | — | yes |
-| Spawn | `riff` | `riff [riff-preset] [--skill…] [--layout] [--count]` (no `--cmd`) | — | yes (`--json`; plus `-L`/`--session`/`--repo` targeting flags) |
-| Spawn | `new_server` | `mux new <name> [--ephemeral] --json` | — | yes (envelope; live collision refuses) |
-| Spawn | `new_window` | `tab new [--session =S] [--cwd] [--name] [--layout]` | — | yes (`--json`; a bare document until the envelope lands) |
-| Spawn | `operator` | `operator [--workers] [--dir /abs/path] [-L]` | idem | yes (`--json`) |
-| Spawn | `snapshot_restore` | `mux snapshot restore <server> [--at <unix>]` | — | no (text report) |
+| Spawn | `riff` | `riff [riff-preset] [--page <pg_id>] [--repo <path>] [--skill…] [--layout] [--count]` (no `--cmd`) | — | yes (`--json`) |
+| Spawn | `operator` | `operator [--workers] [--dir /abs/path]` | idem | yes (`--json`) |
 | Spawn | `cron_add` | `cron add <prompt> (--every\|--idle-every\|--backoff\|--cron\|--in\|--at\|--once --wake-on plan-done --group <name>) (--pane\|--session\|--role) [--target-server <name>]` | — | yes (`--json`) |
 | Steer UI | `tab_layout` | `tab layout @N [L \| --add S \| --rm S \| --promote S \| --cycle]` | — | yes (`--json`) |
 | Steer UI | `tab_web` | `tab web add\|rm\|select\|mv` (action enum) | — | yes (`--json`) |
@@ -560,10 +554,9 @@ its MCP endpoint. Use the same registered host name (`hosts.yaml`), remote name
 accepts a persistent flag, before any `--` passthrough separator. The command's
 inputs go to that endpoint.
 
-Commands that pass raw arguments to a local program (`xk browse`,
-`xk mux guard` and `xk tmux-guard`) pass `--host` through with the rest of
-their arguments. A command group with no action of its own, such as
-`HexoKit daemon`, displays its help.
+Commands that pass raw arguments to a local program (`grid present open`)
+pass `--host` through with the rest of their arguments. A command group with no
+action of its own, such as `grid daemon`, displays its help.
 
 After Cobra parses and validates the command line, the client finds a policy
 row by exact command path. If only the parent path has a row, its first

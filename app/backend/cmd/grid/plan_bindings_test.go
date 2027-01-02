@@ -60,7 +60,7 @@ func TestPlanBindingsCLI_EndToEnd(t *testing.T) {
 
 	// 1. Bind Plan A with Operator Tab (--json).
 	out, _, err := runCLIWithHost(t, ts.URL,
-		"plan", "bindings", "bind", "shllai:960a9fcf1722",
+		"plan", "bind", "shllai:960a9fcf1722",
 		"--operator", tab1,
 		"--operator-root", "/repo/grid",
 		"--json",
@@ -81,7 +81,7 @@ func TestPlanBindingsCLI_EndToEnd(t *testing.T) {
 
 	// 2. Bind Plan B without Operator Tab (human text output).
 	out, _, err = runCLIWithHost(t, ts.URL,
-		"plan", "bindings", "bind", "acme-eng:plan-alpha-2026",
+		"plan", "bind", "acme-eng:plan-alpha-2026",
 		"--operator-root", "/repo/alpha",
 	)
 	if err != nil {
@@ -91,8 +91,8 @@ func TestPlanBindingsCLI_EndToEnd(t *testing.T) {
 		t.Fatalf("unexpected bind text output: %q", out)
 	}
 
-	// 3. List both plans (--json and text).
-	out, _, err = runCLIWithHost(t, ts.URL, "plan", "bindings", "list", "--json")
+	// 3. Bare `grid plan bindings` lists both plans (--json and text).
+	out, _, err = runCLIWithHost(t, ts.URL, "plan", "bindings", "--json")
 	if err != nil {
 		t.Fatalf("list --json: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestPlanBindingsCLI_EndToEnd(t *testing.T) {
 
 	// 6. Scoped unbind of Plan B leaves Plan A intact.
 	out, _, err = runCLIWithHost(t, ts.URL,
-		"plan", "bindings", "unbind", "acme-eng:plan-alpha-2026",
+		"plan", "unbind", "acme-eng:plan-alpha-2026",
 		"--json",
 	)
 	if err != nil {
@@ -185,15 +185,25 @@ func TestPlanBindingsCLI_EndToEnd(t *testing.T) {
 		OK     bool                  `json:"ok"`
 		Result gridv2.UnbindPlanResp `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(out), &ubEnv); err != nil || !ubEnv.OK || ubEnv.Result.UnboundPlanKey != "acme-eng:plan-alpha-2026" || len(ubEnv.Result.Bindings) != 1 {
+	if err := json.Unmarshal([]byte(out), &ubEnv); err != nil || !ubEnv.OK || ubEnv.Result.UnboundPlanKey != "acme-eng:plan-alpha-2026" || len(ubEnv.Result.Bindings) != 1 || ubEnv.Result.Bindings[0].PlanKey != "shllai:960a9fcf1722" {
 		t.Fatalf("unexpected unbind env: %+v err=%v", ubEnv, err)
 	}
 
-	// 7. Validation rejects bare unqualified plan key and missing --tab/--clear.
-	if _, _, err := runCLIWithHost(t, ts.URL, "plan", "bindings", "bind", "960a9fcf1722"); err == nil {
+	// 7. Validation rejects bare unqualified plan key, missing --tab/--clear,
+	//    and removed duplicate nested bindings subcommands.
+	if _, _, err := runCLIWithHost(t, ts.URL, "plan", "bind", "960a9fcf1722"); err == nil {
 		t.Fatal("expected bare plan slug to be rejected")
 	}
 	if _, _, err := runCLIWithHost(t, ts.URL, "plan", "bindings", "operator", "shllai:960a9fcf1722"); err == nil {
 		t.Fatal("expected operator without --tab or --clear to be rejected")
+	}
+	for _, dup := range [][]string{
+		{"plan", "bindings", "bind", "shllai:960a9fcf1722"},
+		{"plan", "bindings", "unbind", "shllai:960a9fcf1722"},
+		{"plan", "bindings", "list"},
+	} {
+		if _, _, err := runCLIWithHost(t, ts.URL, dup...); err == nil {
+			t.Errorf("removed duplicate nested path %v unexpectedly succeeded", dup)
+		}
 	}
 }

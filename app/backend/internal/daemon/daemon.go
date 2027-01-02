@@ -376,7 +376,7 @@ var daemonWarnWriter io.Writer = os.Stderr
 // versions neither warn nor block.
 func checkTmuxPresent() error {
 	if _, err := daemonTmuxLookPath("tmux"); err != nil {
-		return fmt.Errorf("tmux not found on PATH — the HexoKit daemon runs inside a tmux session; %s (or run `xk doctor` for a full dependency check)",
+		return fmt.Errorf("tmux not found on PATH — the Grid daemon runs inside a tmux session; %s (or run `grid doctor` for a full dependency check)",
 			tmux.InstallHint(runtime.GOOS, daemonTmuxLookPath))
 	}
 	warnTmuxBelowFloor()

@@ -29,13 +29,17 @@ func TestRootCmdHasSubcommands(t *testing.T) {
 		"serve":     false,
 		"update":    false,
 		"doctor":    false,
-		"status":    false,
 		"daemon":    false,
 		"desktop":   false,
 		"url":       false,
 		"ports":     false,
 		"skill":     false,
 		"agent":     false,
+		"present":   false,
+		"workspace": false,
+		"page":      false,
+		"tab":       false,
+		"term":      false,
 	}
 
 	for _, cmd := range root.Commands() {
@@ -50,11 +54,15 @@ func TestRootCmdHasSubcommands(t *testing.T) {
 		}
 	}
 
-	// The old root forms survive as HIDDEN aliases (see agent.go / mux.go /
-	// tmux_guard.go): agent-setup, reaper, snapshot, and init-conf are deprecated
-	// but still run; agent-hook and tmux-guard are PERMANENT machine-invoked
-	// contracts (never warn, never removed). Registered, hidden, never listed.
-	for _, name := range []string{"agent-hook", "tmux-guard", "op"} {
+	// Retired legacy root commands must not exist on root.
+	for _, retired := range []string{"status", "role", "agent-hook", "tmux-guard", "tutorial", "browse"} {
+		if cmd, _, _ := root.Find([]string{retired}); cmd != root {
+			t.Errorf("retired root command %q unexpectedly resolved to %q", retired, cmd.Name())
+		}
+	}
+
+	// Hidden machine/durable root commands stay registered and hidden.
+	for _, name := range []string{"op", "gig-context", "shell-init"} {
 		cmd, _, err := root.Find([]string{name})
 		if err != nil || cmd == nil || cmd.Name() != name {
 			t.Errorf("hidden root command %q not found (err=%v)", name, err)
@@ -63,6 +71,11 @@ func TestRootCmdHasSubcommands(t *testing.T) {
 		if !cmd.Hidden {
 			t.Errorf("root command %q must be Hidden (excluded from -h and the help-dump)", name)
 		}
+	}
+
+	// `present open` is the hidden browser-shim entry point under `present`.
+	if openCmd, _, err := root.Find([]string{"present", "open"}); err != nil || openCmd == nil || openCmd.Name() != "open" || !openCmd.Hidden {
+		t.Errorf("hidden `present open` not found or not hidden: cmd=%v err=%v", openCmd, err)
 	}
 
 	// The agent family groups the instrumentation verbs.

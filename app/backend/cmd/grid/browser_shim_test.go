@@ -3,11 +3,60 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+type shimRun struct {
+	shim string
+	home string
+	path string
+	env  []string
+	args []string
+}
+
+type shimResult struct {
+	stdout string
+	stderr string
+	code   int
+}
+
+func shimUtilDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	// No-op sleep so fallback tests run instantaneously; symlink real grep.
+	writeStub(t, dir, "sleep", "#!/bin/sh\nexit 0\n", 0o755)
+	if grepBin, err := exec.LookPath("grep"); err == nil {
+		if err := os.Symlink(grepBin, filepath.Join(dir, "grep")); err != nil {
+			t.Fatalf("symlink grep: %v", err)
+		}
+	}
+	return dir
+}
+
+func runShim(t *testing.T, r shimRun) shimResult {
+	t.Helper()
+	cmd := exec.Command("/bin/sh", append([]string{r.shim}, r.args...)...)
+	cmd.Env = append([]string{"HOME=" + r.home, "PATH=" + r.path}, r.env...)
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code = ee.ExitCode()
+		} else {
+			t.Fatalf("exec shim: %v", err)
+		}
+	}
+	return shimResult{stdout: outBuf.String(), stderr: errBuf.String(), code: code}
+}
 
 func TestBrowserShimRunsBrowseAndFallsBack(t *testing.T) {
 	t.Parallel()
@@ -29,8 +78,8 @@ func TestBrowserShimRunsBrowseAndFallsBack(t *testing.T) {
 		args: []string{"http://example.test/?a=one&b=two", "argument with spaces"},
 	}
 	got := runShim(t, run)
-	if got.stdout != "browse\n"+strings.Join(run.args, "\n")+"\n" || got.stderr != "" || got.code != 0 {
-		t.Fatalf("rk exec = %+v", got)
+	if got.stdout != "present\nopen\n"+strings.Join(run.args, "\n")+"\n" || got.stderr != "" || got.code != 0 {
+		t.Fatalf("grid exec = %+v", got)
 	}
 	if err := os.Remove(rk); err != nil {
 		t.Fatal(err)
@@ -119,7 +168,7 @@ func TestBrowserShimWaitsForRkDuringRelink(t *testing.T) {
 	writeStub(t, util, "sleep", "#!/bin/sh\nexec /bin/mv \"$HOME/rk-ready\" \"$HOME/rk\"\n", 0o755)
 	writeStub(t, home, "rk-ready", "#!/bin/sh\nprintf '%s\\n' \"$@\"\n", 0o755)
 	got := runShim(t, shimRun{shim: shim, home: home, path: util, args: []string{":4321"}})
-	if got.code != 0 || got.stderr != "" || got.stdout != "browse\n:4321\n" {
+	if got.code != 0 || got.stderr != "" || got.stdout != "present\nopen\n:4321\n" {
 		t.Fatalf("exec after relink = %+v", got)
 	}
 }
@@ -161,7 +210,7 @@ func TestManagedBrowserShimRequiresOwnedRegularEntry(t *testing.T) {
 				t.Fatalf("install over foreign entry = %v, %v", installed, err)
 			}
 			note, hint := browserShimStatus(dir, browserShimName, browserMarker, nil, nil)
-			if !strings.Contains(note, "non-HexoKit file") || hint != "" {
+			if !strings.Contains(note, "non-Grid file") || hint != "" {
 				t.Errorf("doctor note = %q, hint = %q", note, hint)
 			}
 			if err := removeManagedShim(sink, reader, path, browserMarker, "browser opener", browserShimName, consent{yes: true}); err != nil {
