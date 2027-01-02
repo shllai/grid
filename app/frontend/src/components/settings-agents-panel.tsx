@@ -12,6 +12,8 @@ import {
 } from "@/api/client";
 import { SETTINGS_PLACES, AGENT_PRESET_SELECT_ID, type SettingsAddress } from "@/lib/settings-address";
 import type { OpenSettings } from "@/contexts/settings-dialog-context";
+import { useSettingsHostScope } from "@/contexts/settings-host-scope-context";
+import { runWithHostConnection } from "@/lib/host-connection";
 import { abbreviateHomePath } from "@/lib/format";
 import { invalidateMachineAgentPresets } from "@/lib/agent-presets";
 import { controlClass } from "@/components/control";
@@ -487,6 +489,7 @@ export function SettingsAgentsPanel({
 }) {
   const [gig, setGig] = useState<GigState>({ status: "loading" });
   const [fab, setFab] = useState<FabState>({ status: "loading" });
+  const { hostConnection, hostOnline, hostScopeKey } = useSettingsHostScope();
   const [gigWarnings, setGigWarnings] = useState<string[]>([]);
   const [fabWarnings, setFabWarnings] = useState<string[]>([]);
 
@@ -502,23 +505,25 @@ export function SettingsAgentsPanel({
   }, []);
 
   const refreshGig = useCallback(async () => {
-    await getGigPresets()
+    if (!hostOnline) return;
+    await runWithHostConnection(hostConnection, () => getGigPresets())
       .then(showGig)
       .catch(() => {});
-  }, [showGig]);
+  }, [hostConnection, hostOnline, showGig]);
 
   // Fetched on every mount — the panel only mounts while the tab is visible,
   // so each visit re-reads gig and fab.
   useEffect(() => {
+    if (!hostOnline) return;
     let cancelled = false;
-    getGigPresets()
+    runWithHostConnection(hostConnection, () => getGigPresets())
       .then((doc) => {
         if (!cancelled) showGig(doc);
       })
       .catch((err: unknown) => {
         if (!cancelled) setGig({ status: "error", message: errorMessage(err) });
       });
-    getFabConfig()
+    runWithHostConnection(hostConnection, () => getFabConfig())
       .then((doc) => {
         if (!cancelled) showFab(doc);
       })
@@ -528,7 +533,7 @@ export function SettingsAgentsPanel({
     return () => {
       cancelled = true;
     };
-  }, [showGig, showFab]);
+  }, [hostConnection, hostOnline, hostScopeKey, showGig, showFab]);
 
   // Rename and delete can fail after changing gig, so recover the list before
   // surfacing an error to the caller.
@@ -537,9 +542,9 @@ export function SettingsAgentsPanel({
       setGigWarnings([]);
       let next: GigPresetWrite;
       try {
-        next = await op();
+        next = await runWithHostConnection(hostConnection, op);
       } catch (err) {
-        await getGigPresets()
+        await runWithHostConnection(hostConnection, () => getGigPresets())
           .then(showGig)
           .catch(() => {});
         throw err;
@@ -553,23 +558,23 @@ export function SettingsAgentsPanel({
       setGigWarnings(next.warnings ?? []);
       return next;
     },
-    [showGig],
+    [hostConnection, showGig],
   );
   const applyFab = useCallback(
     async (op: () => Promise<FabConfigDocument>) => {
       setFabWarnings([]);
       let next: FabConfigDocument;
       try {
-        next = await op();
+        next = await runWithHostConnection(hostConnection, op);
       } catch (err) {
-        await getFabConfig()
+        await runWithHostConnection(hostConnection, () => getFabConfig())
           .then(showFab)
           .catch(() => {});
         throw err;
       }
       showFab(next);
     },
-    [showFab],
+    [hostConnection, showFab],
   );
 
   // Applying replies in write order keeps an older list from replacing a newer one.

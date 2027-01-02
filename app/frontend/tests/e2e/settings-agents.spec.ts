@@ -47,7 +47,7 @@ async function openAgentsTab(page: Page, path = "/") {
   const palette = await openPalette(page);
   await palette.fill("Settings: Agents");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("grid-v2-client-pane")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true");
 }
 
@@ -887,7 +887,7 @@ test.describe("Settings dialog — Agents tab", () => {
 
     await page.keyboard.press("Escape");
     await expect(nameForm(page)).toHaveCount(0);
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    await expect(page.getByTestId("grid-v2-client-pane")).toBeVisible();
     expect(gig.ops).toEqual([]);
   });
 
@@ -1166,8 +1166,8 @@ test.describe("Settings dialog — Agents tab", () => {
     await expect(page.getByLabel("Preset name")).toBeFocused();
 
     await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+    await page.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
+    await expect(page.getByTestId("grid-v2-client-view-settings")).toHaveCount(0);
 
     const fabGate = gate();
     const definitionGate = gate();
@@ -1223,7 +1223,7 @@ test.describe("Settings dialog — Agents tab", () => {
     await palette.fill("Settings: Agent preset…");
     await page.keyboard.press("Enter");
 
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("grid-v2-client-pane")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("agent-preset-select")).toBeFocused();
   });
@@ -1372,7 +1372,7 @@ test.describe("Settings dialog — Agents tab", () => {
     await expect(cancel).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(confirm).toHaveCount(0);
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    await expect(page.getByTestId("grid-v2-client-pane")).toBeVisible();
     expect(gig.ops).toEqual([]);
   });
 
@@ -1419,7 +1419,7 @@ test.describe("Settings dialog — Agents tab", () => {
     });
     await page.goto("/");
 
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByTestId("grid-v2-client-pane");
     const pick = async (action: "Delete" | "Edit") => {
       const palette = await openPalette(page);
       await palette.fill(`Settings: ${action} agent preset`);
@@ -1429,7 +1429,7 @@ test.describe("Settings dialog — Agents tab", () => {
     try {
       await pick("Delete");
       await expect(dialog.getByText("Loading…", { exact: true })).toBeVisible();
-      await dialog.getByRole("button", { name: "Close settings" }).click();
+      await dialog.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
       await expect(dialog).toHaveCount(0);
       await pick("Edit");
       await expect(dialog.getByText("Loading…", { exact: true })).toBeVisible();
@@ -1485,13 +1485,13 @@ test.describe("Settings dialog — Agents tab", () => {
     test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
 
     /**
-     * Proves: Settings takes focus and replaces the mobile navigation drawer
-     * when opened from the gear on `/`.
+     * Proves: Settings replaces the mobile navigation drawer when opened from
+     * the gear on `/`, without a modal focus trap.
      *
      * Steps:
-     * 1. Open Navigation, tap the gear, and verify Settings owns focus and the drawer closes.
+     * 1. Open Navigation, tap the gear, and verify Settings opens inline and the drawer closes.
      * 2. Reopen Navigation and tap the gear twice: Settings toggles off then back on,
-     *    closing the drawer and regaining focus.
+     *    closing the drawer and displaying Settings inline.
      */
     test("gear dismisses the phone navigation drawer", async ({ page }) => {
       await stubGig(page, { userPresets: { mine: MINE }, machineDefault: "mine" });
@@ -1500,15 +1500,14 @@ test.describe("Settings dialog — Agents tab", () => {
       await page.goto("/");
       const drawer = page.getByTestId("grid-sidebar");
       const nav = page.getByRole("button", { name: "Toggle navigation" });
-      const dialog = page.getByRole("dialog", { name: "Settings" });
-      const close = dialog.getByRole("button", { name: "Close settings" });
+      const dialog = page.getByTestId("grid-v2-client-pane");
       const gear = page.getByRole("button", { name: "Open settings" });
 
       await nav.click();
       await expect(drawer).toBeVisible();
       await gear.tap();
       await expect(drawer).toBeHidden();
-      await expect(close).toBeFocused();
+      await expect(dialog).toBeVisible();
 
       await nav.tap();
       await expect(drawer).toBeVisible();
@@ -1517,7 +1516,6 @@ test.describe("Settings dialog — Agents tab", () => {
       await gear.tap();
       await expect(drawer).toBeHidden();
       await expect(dialog).toBeVisible();
-      await expect(close).toBeFocused();
     });
   });
 });

@@ -60,6 +60,11 @@ export interface SettingsRemoteThisHostProps {
   localDaemonError?: string;
   onStartLocalDaemon?: () => Promise<void>;
   onRestartLocalDaemon?: () => Promise<void>;
+  /** Desktop `localDaemon.autoStart` preference (shell mode, when supported). */
+  localDaemonAutoStart?: boolean | null;
+  onToggleLocalDaemonAutoStart?: (enabled: boolean) => Promise<void>;
+  /** Whether a host is currently connected (defaults to `true`). */
+  hostOnline?: boolean;
   /** Override toggle/retry callbacks when managing local computer from a remote view. */
   onToggleTailscale?: (enabled: boolean) => Promise<void>;
   onRetryTailscale?: () => Promise<TailscaleSignal | null>;
@@ -959,6 +964,9 @@ export function SettingsRemoteThisHost({
   localDaemonError,
   onStartLocalDaemon,
   onRestartLocalDaemon,
+  localDaemonAutoStart = null,
+  onToggleLocalDaemonAutoStart,
+  hostOnline = true,
   onToggleTailscale,
   onRetryTailscale,
   status,
@@ -979,9 +987,15 @@ export function SettingsRemoteThisHost({
   const enabled = typeof regEnabled === "boolean" ? regEnabled : status.enabled;
   const localGriddUnavailable =
     isLocalComputerCard &&
-    localDaemon !== undefined &&
-    localDaemon !== null &&
-    (!localDaemon.installed || localDaemon.state !== "running");
+    ((localDaemon !== undefined &&
+      localDaemon !== null &&
+      (!localDaemon.installed || localDaemon.state !== "running")) ||
+      (!hostOnline && !isRemoteViewLocalCard && localDaemon === null));
+  const showLocalDaemonAutoStart =
+    isLocalComputerCard &&
+    localDaemonAutoStart !== null &&
+    onToggleLocalDaemonAutoStart !== undefined &&
+    localDaemon?.installed !== false;
   const showTailscaleControls = !localGriddUnavailable && (enabled || status.state !== "off");
   const sshHostValue = !isRemoteViewLocalCard ? registry.settingValue("ssh_host") : "";
   const sshHost = typeof sshHostValue === "string" ? sshHostValue : "";
@@ -1051,7 +1065,7 @@ export function SettingsRemoteThisHost({
         </ScopeRow>
       )}
 
-      {!isRemoteViewLocalCard && <HostColorControl />}
+      {!isRemoteViewLocalCard && hostOnline && <HostColorControl />}
 
       {isLocalComputerCard && localDaemon && (
         <LocalGriddStatusRow
@@ -1061,6 +1075,25 @@ export function SettingsRemoteThisHost({
           onStart={onStartLocalDaemon}
           onRestart={onRestartLocalDaemon}
         />
+      )}
+
+      {showLocalDaemonAutoStart && (
+        <PreferenceRow
+          label="Auto-start local server on app launch"
+          sublabel="Start your supervised local gridd automatically when Grid opens (never restarts after an explicit Stop)"
+          meta="localDaemon.autoStart"
+          scope="app"
+          htmlFor="settings-local-daemon-autostart"
+        >
+          <div data-testid="this-computer-local-daemon-autostart">
+            <BoolToggle
+              id="settings-local-daemon-autostart"
+              label="Auto-start local server on app launch"
+              on={localDaemonAutoStart}
+              commit={onToggleLocalDaemonAutoStart}
+            />
+          </div>
+        </PreferenceRow>
       )}
 
       {!localGriddUnavailable && (

@@ -2621,6 +2621,14 @@ function parseAutoStartFromPrefs(raw: unknown): boolean | null {
     : null;
 }
 
+export function canConfigureShellLocalDaemonAutoStart(): boolean {
+  const ld = bridgeGroup("localDaemon");
+  return (
+    typeof ld?.getAutoStart === "function" ||
+    typeof ld?.setAutoStart === "function"
+  );
+}
+
 export async function getShellLocalDaemonAutoStart(): Promise<boolean | null> {
   const fn = bridgeGroup("localDaemon")?.getAutoStart;
   if (typeof fn === "function") {

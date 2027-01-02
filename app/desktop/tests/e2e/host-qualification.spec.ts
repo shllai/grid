@@ -455,7 +455,7 @@ test.describe("SHL-235 Packaged Desktop + CLI Host Qualification", () => {
 
       // 2. Onboarding Path B (Add existing host by bare known URL in Packaged Desktop Settings -> Hosts):
       await localPage.getByRole("button", { name: "Open settings" }).click({ timeout: READY_TIMEOUT });
-      const settings = localPage.getByRole("dialog", { name: "Settings" });
+      const settings = localPage.getByTestId("grid-v2-client-pane");
       await expect(settings).toBeVisible({ timeout: READY_TIMEOUT });
       await settings.getByRole("tab", { name: "Hosts" }).click();
 
@@ -472,8 +472,8 @@ test.describe("SHL-235 Packaged Desktop + CLI Host Qualification", () => {
       await settings.getByRole("button", { name: /^Save/ }).click();
       await expect(settings.getByTestId("add-host-repeat-notice")).toBeVisible({ timeout: READY_TIMEOUT });
 
-      // Close Settings dialog.
-      await localPage.keyboard.press("Escape");
+      // Close client-local Settings tab.
+      await settings.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
 
       // 3. Settings change from second computer + Cache loss on client -> BOTH Desktop and CLI agree!
       const upd = await rig.send("update_vm_a_settings");

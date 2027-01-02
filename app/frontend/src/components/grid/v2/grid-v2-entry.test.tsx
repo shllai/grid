@@ -609,35 +609,65 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     });
   });
 
-  it("opens inline Settings Tab via Sidebar Settings, ⌘,, and Pane + without modal overlay and switches all 6 canonical sections", async () => {
+  it("opens ephemeral client-local Settings tab via Sidebar Settings, ⌘,, and Pane + with zero POST /api/grid/tabs and still renders/closes legacy persisted kind:settings tabs", async () => {
     window.gridShell = { version: "4.1.0", platform: "linux" };
     render(<GridV2HarnessPage />);
     await waitFor(() =>
       expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
     );
 
-    // Sidebar Settings reuses existing Settings Tab on active Release Page
+    const createSettingsPostsBefore = mockServer.requestLog.filter(
+      (r) =>
+        r.method === "POST" &&
+        r.path === "/api/grid/tabs" &&
+        (r.body as { tab?: { kind?: string } })?.tab?.kind === "settings",
+    ).length;
+
+    // 1. Sidebar Settings opens ephemeral client-local Settings tab (not a persisted host tab)
     fireEvent.click(screen.getByTestId("grid-v2-nav-settings"));
     await waitFor(() =>
-      expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
-        "data-focused-tab-id",
-        "tab_5dq9g4k8ns3a",
-      ),
+      expect(screen.getByTestId("grid-v2-client-view-settings")).toBeInTheDocument(),
     );
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("grid-v2-shell")).toHaveAttribute(
+      "data-active-client-tab-id",
+      "client:settings",
+    );
     expect(screen.getByTestId("settings-surface")).toHaveAttribute("data-settings-mode", "tab");
 
-    // Switch canonical sections from Tab Toolbar
-    fireEvent.click(screen.getByTestId("grid-v2-settings-section-tab_5dq9g4k8ns3a-appearance"));
+    // Switch canonical sections inside the client-local Settings tab
+    fireEvent.click(screen.getByTestId("grid-v2-client-settings-section-appearance"));
     await waitFor(() =>
-      expect(screen.getByTestId("grid-v2-tab-view-tab_5dq9g4k8ns3a")).toHaveAttribute(
+      expect(screen.getByTestId("grid-v2-client-view-settings")).toHaveAttribute(
         "data-settings-section",
         "appearance",
       ),
     );
     expect(screen.getByRole("group", { name: "Theme mode" })).toBeInTheDocument();
 
-    // Switch to Scratch Page (no Settings Tab yet) and trigger ⌘, -> creates new Settings Tab defaulting to "general"
+    // Close client-local Settings tab and open via Pane + -> Settings
+    fireEvent.click(screen.getByTestId("grid-v2-client-toolbar-close-client:settings"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("grid-v2-client-view-settings")).toBeNull(),
+    );
+    fireEvent.click(screen.getByTestId("grid-v2-pane-add-tab_8cj5t3b7hm2e"));
+    fireEvent.click(await screen.findByTestId("grid-v2-pane-add-choice-settings"));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-client-view-settings")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByTestId("grid-v2-client-toolbar-close-client:settings"));
+
+    // 2. Legacy persisted kind:settings tab (tab_5dq9g4k8ns3a) still renders & closes gracefully
+    fireEvent.click(screen.getByTestId("grid-v2-pane-pill-tab_5dq9g4k8ns3a"));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_5dq9g4k8ns3a")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByTestId("grid-v2-pane-pill-close-tab_5dq9g4k8ns3a"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("grid-v2-pane-pill-tab_5dq9g4k8ns3a")).toBeNull(),
+    );
+
+    // 3. Switch to Scratch Page and trigger ⌘, -> opens ephemeral client-local Settings tab on "general"
     const hostASection = screen.getByTestId("grid-v2-host-section-host_y8m4k2qx7n3p");
     fireEvent.click(within(hostASection).getByTestId("grid-v2-select-page-pg_6rv2t8yn4h5c"));
     await waitFor(() =>
@@ -649,17 +679,19 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
 
     fireEvent.keyDown(window, { code: "Comma", key: ",", ctrlKey: true, shiftKey: true });
     await waitFor(() => {
-      const focused = screen.getByTestId("grid-v2-shell").getAttribute("data-focused-tab-id");
-      expect(focused).toBeTruthy();
-      expect(screen.getByTestId(`grid-v2-tab-view-${focused}`)).toHaveAttribute(
-        "data-tab-kind",
-        "settings",
-      );
-      expect(screen.getByTestId(`grid-v2-tab-view-${focused}`)).toHaveAttribute(
+      expect(screen.getByTestId("grid-v2-client-view-settings")).toHaveAttribute(
         "data-settings-section",
         "general",
       );
     });
+
+    const createSettingsPostsAfter = mockServer.requestLog.filter(
+      (r) =>
+        r.method === "POST" &&
+        r.path === "/api/grid/tabs" &&
+        (r.body as { tab?: { kind?: string } })?.tab?.kind === "settings",
+    ).length;
+    expect(createSettingsPostsAfter).toBe(createSettingsPostsBefore);
   });
 
   it("follows terminal activity, split focus, inactive-page focus, and independent manual renames for automatic Tabs and Pages", async () => {

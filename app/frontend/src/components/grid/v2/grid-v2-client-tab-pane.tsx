@@ -9,11 +9,11 @@
  * - Never writes to `state.db` or issues `POST /api/grid/tabs`.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useContext } from "react";
 import { HostRecoveryTab } from "@/components/client-tabs/host-recovery-tab";
+import { ClientSettingsTab } from "@/components/client-tabs/settings-tab";
 import { WelcomeTab } from "@/components/client-tabs/welcome-tab";
 import { Control, controlClass } from "@/components/control";
-import { SETTINGS_TAB_LABELS, SettingsSurface } from "@/components/settings-surface";
 import {
   SplitHorizontalGlyph,
   SplitVerticalGlyph,
@@ -29,13 +29,12 @@ import {
   formatHostStatusLabel,
   useOptionalGridV2Workspace,
 } from "@/contexts/grid-v2-workspace-context";
+import { SettingsDialogContext } from "@/contexts/settings-dialog-context";
 import { resolvePageDisplayTitle } from "@/lib/grid-v2-display-name";
 import { useHostConnection, type HostConnection } from "@/lib/host-connection";
 import {
-  parseSettingsAddress,
   serializeSettingsAddress,
-  SETTINGS_TABS,
-  type SettingsAddress,
+  SETTINGS_PLACES,
   type SettingsAddressInput,
 } from "@/lib/settings-address";
 
@@ -99,7 +98,7 @@ export function GridV2ClientTabPill({
         type="button"
         data-pill-close="true"
         data-testid={`grid-v2-client-pill-close-${tab.id}`}
-        aria-label={`Close ${tab.title}`}
+        aria-label={`Close ${tab.title} tab`}
         title={`Close ${tab.title}`}
         draggable={false}
         onMouseDown={(e) => e.stopPropagation()}
@@ -156,7 +155,6 @@ export interface GridV2ClientTabToolbarProps {
   splitDir?: ClientTabSplitDir;
   onToggleSplitBeside?: () => void;
   onToggleSplitDir?: () => void;
-  onUpdateSettingsSection?: (section: string) => void;
   onClose: () => void;
 }
 
@@ -172,14 +170,9 @@ export function GridV2ClientTabToolbar({
   splitDir = "h",
   onToggleSplitBeside,
   onToggleSplitDir,
-  onUpdateSettingsSection,
   onClose,
 }: GridV2ClientTabToolbarProps) {
   const meta = clientTabKindMeta(tab.kind);
-  const currentSettingsSection =
-    tab.kind === "settings"
-      ? parseSettingsAddress(tab.settingsSection ?? "general").tab
-      : null;
 
   return (
     <div
@@ -207,35 +200,6 @@ export function GridV2ClientTabToolbar({
             Client-local
           </span>
         </span>
-
-        {tab.kind === "settings" && onUpdateSettingsSection && (
-          <div
-            role="tablist"
-            aria-label="Settings sections"
-            className="flex items-center gap-1 min-w-0 overflow-x-auto"
-          >
-            {SETTINGS_TABS.map((sec) => {
-              const active = sec === currentSettingsSection;
-              return (
-                <button
-                  key={sec}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-testid={`grid-v2-client-settings-section-${sec}`}
-                  onClick={() => onUpdateSettingsSection(sec)}
-                  className={`rounded px-2 py-0.5 text-[11px] shrink-0 transition-colors ${
-                    active
-                      ? "bg-accent/20 text-text-primary border border-accent/60"
-                      : "text-text-secondary hover:text-text-primary hover:bg-bg-hover border border-transparent"
-                  }`}
-                >
-                  {SETTINGS_TAB_LABELS[sec]}
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
 
       <div className="flex items-center gap-1 shrink-0">
@@ -287,58 +251,6 @@ export function GridV2ClientTabToolbar({
   );
 }
 
-function ClientSettingsBody({ tab }: { tab: ClientTab }) {
-  const { updateClientTab } = useClientTabs();
-  const rawSection = tab.settingsSection ?? "general";
-  const [address, setAddress] = useState<SettingsAddress>(() =>
-    parseSettingsAddress(rawSection),
-  );
-  const [arrival, setArrival] = useState(0);
-  const lastSectionRef = useRef(rawSection);
-
-  useEffect(() => {
-    if (lastSectionRef.current !== rawSection) {
-      lastSectionRef.current = rawSection;
-      setAddress(parseSettingsAddress(rawSection));
-    }
-  }, [rawSection]);
-
-  const handleNavigate = useCallback(
-    (input?: SettingsAddressInput) => {
-      const next =
-        input === undefined
-          ? parseSettingsAddress("general")
-          : typeof input === "string"
-            ? parseSettingsAddress(input)
-            : input;
-      const serialized = serializeSettingsAddress(next);
-      lastSectionRef.current = serialized;
-      setAddress(next);
-      setArrival((n) => n + 1);
-      updateClientTab(tab.id, { settingsSection: serialized });
-    },
-    [tab.id, updateClientTab],
-  );
-
-  return (
-    <div
-      data-testid="grid-v2-client-view-settings"
-      data-client-tab-id={tab.id}
-      data-client-tab-kind="settings"
-      data-settings-section={address.tab}
-      className="flex flex-col h-full min-h-0 min-w-0 bg-bg-primary text-text-primary overflow-hidden"
-    >
-      <SettingsSurface
-        address={address}
-        onNavigateAddress={handleNavigate}
-        arrival={arrival}
-        hideTabList
-        mode="tab"
-      />
-    </div>
-  );
-}
-
 export interface GridV2ClientTabBodyProps {
   tab: ClientTab;
   /** Optional unresolved canonical Tab ID when navigating to an unavailable host. */
@@ -355,9 +267,21 @@ export function GridV2ClientTabBody({
   const { openClientTab, focusClientTab, splitBeside } = useClientTabs();
   const wsCtx = useOptionalGridV2Workspace();
   const hostConn = useHostConnection();
+  const settingsDialogCtx = useContext(SettingsDialogContext);
+
+  const openClientSettings = (address: SettingsAddressInput) => {
+    if (settingsDialogCtx) {
+      settingsDialogCtx.openSettings(address);
+      return;
+    }
+    openClientTab({
+      kind: "settings",
+      settingsSection: serializeSettingsAddress(address),
+    });
+  };
 
   if (tab.kind === "settings") {
-    return <ClientSettingsBody tab={tab} />;
+    return <ClientSettingsTab tab={tab} />;
   }
 
   if (tab.kind === "welcome") {
@@ -546,9 +470,7 @@ export function GridV2ClientTabBody({
         hostConn={recoveryConn}
         unresolvedTabId={unresolvedTabId}
         onRetry={wsCtx ? () => void wsCtx.refreshWorkspace() : undefined}
-        onManageHosts={() =>
-          openClientTab({ kind: "settings", settingsSection: "hosts" })
-        }
+        onManageHosts={() => openClientSettings(SETTINGS_PLACES.hosts)}
       />
     </div>
   );
@@ -579,7 +501,6 @@ export function GridV2ClientTabPane({
     splitDir,
     focusClientTab,
     closeClientTab,
-    updateClientTab,
     setSplitBeside,
     setSplitDir,
   } = useClientTabs();
@@ -608,12 +529,6 @@ export function GridV2ClientTabPane({
         splitDir={splitDir}
         onToggleSplitBeside={() => setSplitBeside(!splitBeside)}
         onToggleSplitDir={() => setSplitDir(splitDir === "h" ? "v" : "h")}
-        onUpdateSettingsSection={
-          displayedTab.kind === "settings"
-            ? (section) =>
-                updateClientTab(displayedTab.id, { settingsSection: section })
-            : undefined
-        }
         onClose={() => closeClientTab(displayedTab.id)}
       />
       <div className="flex-1 min-h-0 min-w-0">

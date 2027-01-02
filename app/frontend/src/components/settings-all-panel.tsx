@@ -88,7 +88,19 @@ function isModified(entry: SettingsEntry): boolean {
 
 /** The toggle control for `bool` kinds — commits immediately on flip. Also
  *  the curated General tab's Auto-name row control (one control, one seam). */
-export function BoolToggle({ id, label, on, commit }: { id?: string; label: string; on: boolean; commit: (value: boolean) => Promise<void> }) {
+export function BoolToggle({
+  id,
+  label,
+  on,
+  disabled = false,
+  commit,
+}: {
+  id?: string;
+  label: string;
+  on: boolean;
+  disabled?: boolean;
+  commit: (value: boolean) => Promise<void>;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
@@ -99,8 +111,9 @@ export function BoolToggle({ id, label, on, commit }: { id?: string; label: stri
         role="switch"
         aria-checked={on}
         aria-label={label}
-        disabled={busy}
+        disabled={disabled || busy}
         onClick={() => {
+          if (disabled || busy) return;
           setBusy(true);
           setError("");
           commit(!on)

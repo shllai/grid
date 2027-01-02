@@ -118,10 +118,10 @@ test.describe("Settings → Hosts tab", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/?settings=hosts");
 
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByTestId("grid-v2-client-pane");
     await expect(dialog).toBeVisible({ timeout: 10_000 });
 
-    const tabs = await dialog.getByRole("tab").allTextContents();
+    const tabs = await dialog.getByRole("tablist", { name: "Settings sections" }).getByRole("tab").allTextContents();
     expect(tabs).toEqual(["General", "Appearance", "Agents", "Hosts", "Shortcuts", "All settings"]);
     await expect(dialog.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
 
@@ -184,7 +184,7 @@ test.describe("Settings → Hosts tab", () => {
     });
     await page.goto("/?settings=hosts");
 
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByTestId("grid-v2-client-pane");
     await expect(dialog.getByTestId("tailscale-lock-command")).toHaveText("tailscale lock sign nodekey:e2e123");
     await expect(dialog.getByTestId("remote-canonical-url")).toHaveCount(0);
 
@@ -301,7 +301,7 @@ test.describe("Settings → Hosts tab", () => {
     });
     await page.goto("/?settings=hosts");
 
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByTestId("grid-v2-client-pane");
     await expect(dialog.getByRole("button", { name: "Add via SSH" })).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: "Link new host" })).toBeVisible();
 
@@ -385,7 +385,7 @@ test.describe("Settings → Hosts tab", () => {
     });
 
     await page.goto("/?settings=hosts");
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByTestId("grid-v2-client-pane");
     await expect(dialog).toBeVisible({ timeout: 10_000 });
 
     await dialog.getByRole("button", { name: "Link new host" }).click();
@@ -463,7 +463,7 @@ test.describe("Settings → Hosts tab", () => {
       .catch(() => undefined);
     await page.goto("/?settings=hosts");
 
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByTestId("grid-v2-client-pane");
     await expect(dialog).toBeVisible({ timeout: 10_000 });
     const row = dialog.getByTestId("other-host-row-loom-2");
     await expect(row).toHaveCount(0);
@@ -559,7 +559,7 @@ test.describe("Settings → Hosts tab", () => {
       });
 
       await page.goto("/?settings=hosts");
-      const dialog = page.getByRole("dialog", { name: "Settings" });
+      const dialog = page.getByTestId("grid-v2-client-pane");
       const row = dialog.getByTestId("other-host-row-corp");
       await expect(row).toBeVisible({ timeout: 10_000 });
       const driftEl = row.getByTestId("host-drift-corp");
@@ -608,7 +608,7 @@ test.describe("Settings → Hosts tab", () => {
     });
     await page.goto("/?settings=hosts");
 
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByTestId("grid-v2-client-pane");
     await expect(dialog.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
     await expect(dialog.getByTestId("remote-canonical-url")).toBeVisible();
     await expect(dialog.getByTestId("settings-mcp-endpoint")).toHaveText("https://hk-mobile.tail1234.ts.net/mcp");
@@ -647,7 +647,7 @@ test.describe("Settings → Hosts tab", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/?settings=hosts");
 
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByTestId("grid-v2-client-pane");
     await expect(dialog).toBeVisible({ timeout: 10_000 });
     const disclosure = dialog.getByTestId("settings-openai-mcp-disclosure");
     await expect(disclosure).toHaveAttribute("aria-expanded", "false");
@@ -712,7 +712,7 @@ test.describe("Settings → Hosts tab", () => {
     });
 
     await page.goto("/?settings=hosts");
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByTestId("grid-v2-client-pane");
     await expect(dialog.getByTestId("tailscale-off-hint")).toBeVisible();
     await expect(dialog.getByRole("group", { name: "Access control" })).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: /Advanced Tailscale/ })).toHaveCount(0);
@@ -754,19 +754,18 @@ test.describe("Settings → Hosts tab", () => {
 
     // Sidebar actions open Link new host and Add existing host directly.
     await page.getByTestId("sidebar-link-new-host").click();
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(dialog.getByTestId("link-host-panel")).toBeVisible({ timeout: 10_000 });
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
+    const settings = page.getByTestId("grid-v2-client-pane");
+    await expect(settings.getByTestId("link-host-panel")).toBeVisible({ timeout: 10_000 });
+    await settings.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
 
     await page.getByTestId("sidebar-add-existing-host").click();
-    await expect(dialog.getByTestId("add-host-form")).toBeVisible({ timeout: 10_000 });
-    await page.keyboard.press("Escape");
+    await expect(settings.getByTestId("add-host-form")).toBeVisible({ timeout: 10_000 });
+    await settings.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
 
     // Keyboard palette discovers Host: Link new host and Host: Add existing host.
     const paletteInput = await openPalette(page);
     await paletteInput.fill("Host: Link new host");
     await page.getByRole("option", { name: /Host: Link new host/ }).click();
-    await expect(dialog.getByTestId("link-host-panel")).toBeVisible({ timeout: 10_000 });
+    await expect(settings.getByTestId("link-host-panel")).toBeVisible({ timeout: 10_000 });
   });
 });

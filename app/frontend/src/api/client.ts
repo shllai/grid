@@ -3,7 +3,7 @@ import type { OpLookupRespV2 } from "@/types/grid-v2";
 import { lookupGridV2Op, newGridV2OpId } from "@/api/grid-v2-client";
 import { narrowTailscaleSignal, type TailscaleSignal } from "@/lib/tailscale-signal";
 import {
-  getActiveHostConnection,
+  getEffectiveHostConnection,
   hostFetch,
   resolveHostHttpUrl,
 } from "@/lib/host-connection";
@@ -21,7 +21,7 @@ const inFlight = new Map<string, Promise<Response>>();
 
 /** Deduplicate concurrent GET requests to the same host-resolved URL. Non-GET requests pass through. */
 export async function deduplicatedFetch(url: string, init?: RequestInit): Promise<Response> {
-  const conn = getActiveHostConnection();
+  const conn = getEffectiveHostConnection();
   const method = init?.method?.toUpperCase() ?? "GET";
   if (method !== "GET") return hostFetch(url, init, conn);
 

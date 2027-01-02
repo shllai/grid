@@ -99,7 +99,7 @@ for (const { name, width, height, touch } of [
       await strip.getByRole("button", { name: "Settings", exact: true }).click();
 
       await expect(page).toHaveURL((url) => url.searchParams.get("settings") === "all/telemetry.enabled");
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = page.getByTestId("grid-v2-client-pane");
       await expect(settings.getByRole("switch", { name: "telemetry.enabled", exact: true })).toBeInViewport();
       await expect(strip).toBeHidden();
       await expect.poll(() => fake.mutations)
@@ -184,7 +184,7 @@ for (const { name, width, height, touch } of [
       await expect(strip.getByText("pings only")).toHaveCount(0);
 
       await strip.getByRole("button", { name: "Settings", exact: true }).click();
-      const settings = page.getByRole("dialog", { name: "Settings" });
+      const settings = page.getByTestId("grid-v2-client-pane");
       await expect(settings.getByText("Grid also sends the daily pings the other shll tools record on this machine.")).toBeVisible();
       await expect(settings.getByText("Off turns telemetry off for Grid only: it sends nothing, and the other tools stay on.")).toBeVisible();
     });

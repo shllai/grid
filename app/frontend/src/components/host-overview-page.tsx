@@ -26,7 +26,10 @@ import { StatusBar } from "@/components/status-bar";
 import { SystemCard } from "@/components/system-card";
 import { useToast } from "@/components/toast";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
-import { useOptionalClientTabs } from "@/contexts/client-tabs-context";
+import {
+  useOptionalClientTabs,
+  useRegisterClientTabStageHost,
+} from "@/contexts/client-tabs-context";
 import { useInstanceName } from "@/contexts/instance-name-context";
 import { useRegisterOptionalPaletteActions } from "@/contexts/palette-actions-context";
 import { usePlanQueue } from "@/contexts/plan-context";
@@ -196,6 +199,7 @@ export function HostOverviewPage() {
 
   const navigate = useNavigate();
   const { addToast } = useToast();
+  useRegisterClientTabStageHost();
 
   const hostMetrics = useHostMetrics();
   const isMobile = useIsMobile();
@@ -528,7 +532,7 @@ export function HostOverviewPage() {
       >
         <div
           style={{ gridArea: "content" }}
-          className={`flex flex-col h-full min-h-0 ${
+          className={`flex flex-col h-full min-h-0 min-w-0 ${
             !isMobile
               ? "rounded-md rk-card-border bg-bg-primary overflow-hidden"
               : "bg-bg-chrome"

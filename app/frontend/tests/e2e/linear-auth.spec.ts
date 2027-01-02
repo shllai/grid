@@ -67,7 +67,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await paletteInput.fill("Settings: Linear");
     await page.keyboard.press("Enter");
 
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByTestId("grid-v2-client-pane");
     await expect(dialog).toBeVisible({ timeout: READY_TIMEOUT });
     const card = dialog.getByTestId("settings-linear-auth-card");
     await expect(card).toBeVisible();
@@ -207,7 +207,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
 
     // Deep-link alias ?settings=connections lands directly on the Linear Auth Card.
     await page.goto(`/plan/${PLAN_ID}?settings=connections`);
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByTestId("grid-v2-client-pane");
     await expect(dialog.getByTestId("settings-linear-auth-card")).toBeVisible({
       timeout: READY_TIMEOUT,
     });
@@ -217,7 +217,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await dialog.getByTestId("linear-account-confirm-disconnect-acme").click();
     await expect(dialog.getByTestId("linear-auth-count")).toHaveText("1 connected");
 
-    await dialog.getByRole("button", { name: "Close settings" }).click();
+    await dialog.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
     await expect(page.getByTestId("plan-org-badge")).toBeHidden();
     await expect(sidebar.getByTestId(`sidebar-plan-org-${PLAN_ID}`)).toBeHidden();
   });
@@ -254,7 +254,7 @@ test.describe("Linear Auth & Multi-Org Badges — Mobile (375x812)", () => {
     });
 
     await page.goto(`/workspace/${PLAN_SERVER}?settings=hosts/linear`);
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByTestId("grid-v2-client-pane");
     const card = dialog.getByTestId("settings-linear-auth-card");
     await expect(card).toBeVisible({ timeout: READY_TIMEOUT });
     await expect(card.getByTestId("linear-account-row-shllai")).toBeVisible();
@@ -274,7 +274,7 @@ test.describe("Linear Auth & Multi-Org Badges — Mobile (375x812)", () => {
     expect(settingsOverflow).toBe(false);
 
     // Close Settings, open mobile drawer, verify multi-org badges.
-    await dialog.getByRole("button", { name: "Close settings" }).click();
+    await dialog.getByTestId("grid-v2-client-toolbar-close-client:settings").click();
     await page.getByRole("button", { name: "Toggle navigation" }).click();
     const drawer = page.getByTestId("grid-sidebar");
     await expect(drawer.getByTestId(`sidebar-plan-org-${PLAN_ID}`)).toHaveText("shllai");

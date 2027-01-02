@@ -6,13 +6,16 @@ import { ToastProvider } from "@/components/toast";
 import { ChromeProvider } from "@/contexts/chrome-context";
 import { InstanceAccentValueProvider, type InstanceAccent } from "@/contexts/instance-accent-context";
 import { InstanceNameValueProvider, type InstanceName } from "@/contexts/instance-name-context";
+import { ClientTabsProvider } from "@/contexts/client-tabs-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { TestSettingsDialogProvider } from "@/test-utils/settings-dialog";
 import { registrySettingAddress, parseSettingsAddress, type SettingsAddressInput } from "@/lib/settings-address";
 import { commitTelemetryPreference } from "@/lib/palette/telemetry";
 import { hostColorCell } from "@/lib/host-colors";
-import { _resetForTests as resetOverlayPresence } from "@/lib/overlay-presence";
-import { SettingsDialog, SettingsSurface } from "./settings-dialog";
+import { _resetForTests as resetOverlayPresence, count as overlayCount } from "@/lib/overlay-presence";
+import { ClientSettingsTab } from "@/components/client-tabs/settings-tab";
+import { GridV2ClientTabToolbar } from "@/components/grid/v2/grid-v2-client-tab-pane";
+import { SettingsSurface } from "@/components/settings-surface";
 
 // Mock the API client module so no real HTTP calls happen in tests.
 vi.mock("@/api/client", async (importOriginal) => {
@@ -249,6 +252,24 @@ function OpenOnMount({ tab }: { tab?: SettingsAddressInput }) {
   return null;
 }
 
+/** Renders the ephemeral client-local Settings tab driven by `useSettingsDialog()`. */
+function TestClientSettingsPane() {
+  const { isOpen, serializedAddress, closeSettings } = useSettingsDialog();
+  if (!isOpen) return null;
+  const tab = {
+    id: "client:settings",
+    kind: "settings" as const,
+    title: "Settings",
+    settingsSection: serializedAddress,
+  };
+  return (
+    <div data-testid="test-client-settings-pane" className="flex flex-col h-full">
+      <GridV2ClientTabToolbar tab={tab} onClose={closeSettings} />
+      <ClientSettingsTab tab={tab} />
+    </div>
+  );
+}
+
 function renderDialog(
   instanceNameValue: InstanceName = makeInstanceName(),
   tab?: SettingsAddressInput,
@@ -260,11 +281,13 @@ function renderDialog(
         <ChromeProvider>
           <InstanceAccentValueProvider value={NULL_ACCENT}>
             <InstanceNameValueProvider value={instanceNameValue}>
-              <TestSettingsDialogProvider>
-                <OpenOnMount tab={tab} />
-                <SettingsDialog />
-                {children}
-              </TestSettingsDialogProvider>
+              <ClientTabsProvider>
+                <TestSettingsDialogProvider>
+                  <OpenOnMount tab={tab} />
+                  <TestClientSettingsPane />
+                  {children}
+                </TestSettingsDialogProvider>
+              </ClientTabsProvider>
             </InstanceNameValueProvider>
           </InstanceAccentValueProvider>
         </ChromeProvider>
@@ -303,10 +326,12 @@ function renderDialogLiveName(tab?: "general" | "appearance" | "agents" | "hosts
         <ChromeProvider>
           <InstanceAccentValueProvider value={NULL_ACCENT}>
             <LiveNameProvider>
-              <TestSettingsDialogProvider>
-                <OpenOnMount tab={tab} />
-                <SettingsDialog />
-              </TestSettingsDialogProvider>
+              <ClientTabsProvider>
+                <TestSettingsDialogProvider>
+                  <OpenOnMount tab={tab} />
+                  <TestClientSettingsPane />
+                </TestSettingsDialogProvider>
+              </ClientTabsProvider>
             </LiveNameProvider>
           </InstanceAccentValueProvider>
         </ChromeProvider>
@@ -344,10 +369,11 @@ afterEach(() => {
   delete window.gridShell;
 });
 
-describe("SettingsDialog", () => {
-  it("renders the six tabs in rail order and opens on General by default", () => {
+describe("ClientSettingsTab & SettingsSurface", () => {
+  it("renders the six tabs in rail order and opens on General by default without role=dialog", () => {
     renderDialog();
-    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("grid-v2-client-view-settings")).toBeInTheDocument();
     const tablist = screen.getByRole("tablist", { name: "Settings sections" });
     expect(within(tablist).getAllByRole("tab").map((t) => t.textContent)).toEqual([
       "General",
@@ -364,8 +390,8 @@ describe("SettingsDialog", () => {
       .toHaveAccessibleDescription("saved on mac-mini · same on every device that opens it");
     expect(within(strip).getByRole("button", { name: "This browser" }))
       .toHaveAccessibleDescription("saved in this browser for mac-mini · not shared");
-    const dialog = screen.getByRole("dialog", { name: "Settings" });
-    expect(dialog.style.getPropertyValue("--settings-host-color")).toBe("");
+    const surface = screen.getByTestId("settings-surface");
+    expect(surface.style.getPropertyValue("--settings-host-color")).toBe("");
     const behaviour = screen.getByRole("region", { name: "Behaviour" });
     const autoName = within(behaviour).getByRole("switch", { name: "Auto-name tabs" }).closest("[data-setting-scope]")!;
     expect(autoName).toHaveAttribute("data-setting-scope", "host");
@@ -399,7 +425,7 @@ describe("SettingsDialog", () => {
     fireEvent.click(local);
     expect(local).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(local);
-    fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
     expect(screen.getByRole("button", { name: "This browser" })).toHaveAttribute("aria-pressed", "false");
   });
@@ -418,7 +444,7 @@ describe("SettingsDialog", () => {
     expect(screen.getByTestId("theme-picker-trigger")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Search themes" })).not.toBeInTheDocument();
     expect(screen.queryByRole("listbox", { name: "Themes" })).not.toBeInTheDocument();
-    expect(document.querySelector("select")).toBeNull();
+    expect(screen.getByRole("tabpanel").querySelector("select")).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Host color" })).not.toBeInTheDocument();
     expect(screen.getByRole("tabpanel").querySelector('[data-setting-scope="host"]')).toBeNull();
     expect(screen.getByRole("button", { name: "Increase terminal font" })).toBeInTheDocument();
@@ -548,9 +574,9 @@ describe("SettingsDialog", () => {
       fireEvent.click(within(list).getByText("Dracula"));
       expect(localStorage.getItem("grid-theme")).toBe("dracula");
       expect(localStorage.getItem("grid-theme-dark")).toBe("dracula");
-      // The dialog stays open; the commit closes the popover and the trigger
+      // The Settings tab stays open; the commit closes the popover and the trigger
       // now names the committed theme.
-      expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+      expect(screen.getByTestId("grid-v2-client-view-settings")).toBeInTheDocument();
       expect(screen.queryByRole("listbox", { name: "Themes" })).not.toBeInTheDocument();
       const trigger = screen.getByTestId("theme-picker-trigger");
       expect(trigger).toHaveTextContent("Dracula");
@@ -568,18 +594,18 @@ describe("SettingsDialog", () => {
       );
     });
 
-    it("Escape closes the POPOVER (not the dialog) and refocuses the trigger; an idle Escape closes the dialog", () => {
+    it("Escape closes the POPOVER and refocuses the trigger without closing the Settings tab", () => {
       const input = openAppearance();
       // ArrowDown starts a live preview in the open popover.
       fireEvent.keyDown(input, { key: "ArrowDown" });
       fireEvent.keyDown(input, { key: "Escape" });
       expect(screen.queryByRole("listbox", { name: "Themes" })).not.toBeInTheDocument();
-      expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+      expect(screen.getByTestId("grid-v2-client-view-settings")).toBeInTheDocument();
       const trigger = screen.getByTestId("theme-picker-trigger");
       expect(trigger).toHaveFocus();
-      // Nothing open or previewing now — Escape bubbles to the focus trap.
+      // No modal focus trap — an idle Escape never closes the inline Settings tab.
       fireEvent.keyDown(trigger, { key: "Escape" });
-      expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+      expect(screen.getByTestId("grid-v2-client-view-settings")).toBeInTheDocument();
     });
 
     it("searching narrows the selection and Enter commits the first match", () => {
@@ -930,10 +956,12 @@ describe("SettingsDialog", () => {
             <ChromeProvider>
               <InstanceAccentValueProvider value={{ ...NULL_ACCENT, ...accent }}>
                 <InstanceNameValueProvider value={makeInstanceName()}>
-                  <TestSettingsDialogProvider>
-                    <OpenOnMount tab="hosts" />
-                    <SettingsDialog />
-                  </TestSettingsDialogProvider>
+                  <ClientTabsProvider>
+                    <TestSettingsDialogProvider>
+                      <OpenOnMount tab="hosts" />
+                      <TestClientSettingsPane />
+                    </TestSettingsDialogProvider>
+                  </ClientTabsProvider>
                 </InstanceNameValueProvider>
               </InstanceAccentValueProvider>
             </ChromeProvider>
@@ -1057,11 +1085,12 @@ describe("SettingsDialog", () => {
     });
   });
 
-  it("uses a stage-filling absolute overlay with the 190px/1fr preference-row grid", () => {
+  it("renders inline in tab mode with the 190px/1fr preference-row grid and zero modal occlusion", () => {
     renderDialog();
-    const panel = screen.getByRole("dialog", { name: "Settings" });
-    expect(panel.className).toContain("absolute inset-0 z-30");
-    expect(panel.className).not.toContain("max-w-sm");
+    const surface = screen.getByTestId("settings-surface");
+    expect(surface).toHaveAttribute("data-settings-mode", "tab");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(overlayCount("modal")).toBe(0);
     // Each setting is a preference row — a two-column grid at ≥480px that
     // collapses to one column below (single markup path).
     const toggle = screen.getByRole("switch", { name: "Auto-name tabs" });
@@ -1159,41 +1188,23 @@ describe("SettingsDialog", () => {
     });
   });
 
-  it("Escape closes the dialog (focus-trap contract)", async () => {
+  it("toolbar close button closes the Settings tab without focus traps or modal occlusion", async () => {
     renderDialog();
-    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByTestId("grid-v2-client-view-settings")).toBeInTheDocument();
+    expect(overlayCount("modal")).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument(),
+      expect(screen.queryByTestId("grid-v2-client-view-settings")).not.toBeInTheDocument(),
     );
   });
 
-  it("returns focus to the opener on close, not to the overlay's close button", () => {
-    const opener = document.createElement("button");
-    opener.textContent = "Open settings";
-    document.body.appendChild(opener);
-    opener.focus();
-    const { unmount } = renderDialog();
-    expect(screen.getByRole("button", { name: "Close settings" })).toHaveFocus();
-    unmount();
-    expect(opener).toHaveFocus();
-    opener.remove();
-  });
-
-  it("an armed rebind capture's Escape cancels the capture WITHOUT closing the dialog", async () => {
+  it("an armed rebind capture's Escape cancels the capture without closing the Settings tab", async () => {
     renderDialog(makeInstanceName(), "shortcuts");
     fireEvent.click(screen.getByLabelText("Change binding for Next tab"));
     expect(screen.getByText("press keys…")).toBeInTheDocument();
-    // The capture-phase listener stopPropagations — the focus trap never sees
-    // this Escape, so only the capture cancels.
     fireEvent.keyDown(document, { key: "Escape", code: "Escape" });
     expect(screen.queryByText("press keys…")).toBeNull();
-    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
-    // A second Escape (no capture armed) closes the dialog.
-    fireEvent.keyDown(document, { key: "Escape", code: "Escape" });
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument(),
-    );
+    expect(screen.getByTestId("grid-v2-client-view-settings")).toBeInTheDocument();
   });
 
   describe("All settings tab (260823-5r41 — the registry-driven table)", () => {
@@ -1202,13 +1213,13 @@ describe("SettingsDialog", () => {
       renderDialog(makeInstanceName(), "all");
       await screen.findByTestId("setting-row-auto_name");
 
-      const dialog = screen.getByRole("dialog", { name: "Settings" });
+      const surface = screen.getByTestId("settings-surface");
       // ui:false entries never render a row.
-      expect(within(dialog).queryByTestId("setting-row-internal_only")).not.toBeInTheDocument();
+      expect(within(surface).queryByTestId("setting-row-internal_only")).not.toBeInTheDocument();
       // Rows appear once, in registry order within their category groups, and
       // groups follow the registry's category order (title-cased headers).
       const order = Array.from(
-        dialog.querySelectorAll<HTMLElement>(
+        surface.querySelectorAll<HTMLElement>(
           '[data-testid^="setting-row-"], [class*="tracking-wider"]',
         ),
       ).map((el) => el.dataset.testid ?? el.textContent);

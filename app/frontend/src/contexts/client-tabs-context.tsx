@@ -14,6 +14,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -90,6 +91,8 @@ export interface ClientTabsContextValue {
   splitDir: ClientTabSplitDir;
   /** Client-only split fraction allocated to the host stage (`0.2..0.8`). */
   splitRatio: number;
+  /** True when a route-level stage (`GridV2ShellEntry` or `HostOverviewPage`) mounts client tabs inline. */
+  hasStageHost: boolean;
 
   openClientTab: (input: OpenClientTabInput) => ClientTab;
   focusClientTab: (id: string | null) => boolean;
@@ -100,6 +103,7 @@ export interface ClientTabsContextValue {
   setSplitBeside: (split: boolean, dir?: ClientTabSplitDir) => void;
   setSplitDir: (dir: ClientTabSplitDir) => void;
   setSplitRatio: (ratio: number) => void;
+  registerStageHost: () => () => void;
 }
 
 export function isClientTabId(id: string | null | undefined): id is string {
@@ -188,6 +192,14 @@ export function ClientTabsProvider({
   const [splitRatio, setSplitRatioState] = useState<number>(() =>
     clampSplitRatio(initialSplitRatio),
   );
+  const [stageHostCount, setStageHostCount] = useState<number>(0);
+
+  const registerStageHost = useCallback(() => {
+    setStageHostCount((c) => c + 1);
+    return () => {
+      setStageHostCount((c) => Math.max(0, c - 1));
+    };
+  }, []);
 
   // Synchronous ref mirror so callers receive accurate return values immediately.
   const tabsRef = useRef<ClientTab[]>(tabs);
@@ -389,6 +401,7 @@ export function ClientTabsProvider({
       splitBeside,
       splitDir,
       splitRatio,
+      hasStageHost: stageHostCount > 0,
       openClientTab,
       focusClientTab,
       closeClientTab,
@@ -398,6 +411,7 @@ export function ClientTabsProvider({
       setSplitBeside,
       setSplitDir,
       setSplitRatio,
+      registerStageHost,
     }),
     [
       tabs,
@@ -406,6 +420,7 @@ export function ClientTabsProvider({
       splitBeside,
       splitDir,
       splitRatio,
+      stageHostCount,
       openClientTab,
       focusClientTab,
       closeClientTab,
@@ -415,6 +430,7 @@ export function ClientTabsProvider({
       setSplitBeside,
       setSplitDir,
       setSplitRatio,
+      registerStageHost,
     ],
   );
 
@@ -435,4 +451,18 @@ export function useClientTabs(): ClientTabsContextValue {
     throw new Error("useClientTabs must be used within ClientTabsProvider");
   }
   return ctx;
+}
+
+/**
+ * Registers the calling route-level stage (`GridV2ShellEntry`, `HostOverviewPage`)
+ * as a native host for `GridV2ClientTabPane`, suppressing `AppLayout`'s
+ * fallback inline client-tab stage for non-stage routes (`/plan/$id`, Not Found).
+ */
+export function useRegisterClientTabStageHost(): void {
+  const ctx = useOptionalClientTabs();
+  const registerStageHost = ctx?.registerStageHost;
+  useEffect(() => {
+    if (!registerStageHost) return;
+    return registerStageHost();
+  }, [registerStageHost]);
 }

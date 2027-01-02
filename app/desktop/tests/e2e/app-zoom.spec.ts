@@ -278,7 +278,7 @@ test("menu and Settings steppers drive app zoom; the terminal stepper does not",
   await expect(appZoom).toContainText("110%");
 
   await menu.getByRole("button", { name: "Zoom settings" }).first().click();
-  const dialog = host.getByRole("dialog", { name: "Settings" });
+  const dialog = host.getByTestId("grid-v2-client-pane");
   const zoom = dialog.getByRole("region", { name: "Zoom" });
   await expect(zoom).toContainText("110%");
 
