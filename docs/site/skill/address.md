@@ -59,6 +59,5 @@ grid tab url --json            # {url, short, host, host_id, page_id, tab_id, ca
 
 ### Explicit non-URL surfaces
 
-- **`grid code exec --tab [@N]`**: local code-server tab selector only.
 - **`grid cron add`**: uses `--role` / `--session` / `--pane` with `--target-server <server>`.
 - **Raw MCP tools** (`grid_workspace`, `grid_resolve`, `grid_page_create`, `grid_tab_create`, `grid_tab_move`, `grid_tab_close`, `panes`, `capture`, `send`, `answer`, `await`, `kill`): scoped to the connected host (`tab_<12>` / `pg_<12>`).

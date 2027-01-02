@@ -13,24 +13,22 @@ import (
 	"grid/internal/gigfacts"
 	"grid/internal/gigsettings"
 	"grid/internal/gitinfo"
+	"grid/internal/gridclient"
+	"grid/internal/gridv2"
 	"grid/internal/tmux"
+
+	"github.com/spf13/cobra"
 )
 
 const (
 	contextGitTimeout        = 5 * time.Second
+	contextCallerTimeout     = 3 * time.Second
 	contextTranscriptTimeout = time.Second
 )
 
-var (
-	contextPaneIdentityFn = tmux.PaneIdentityAtSocketCtx
-	contextPaneWindowFn   = func(ctx context.Context, prefix []string, pane string) (string, error) {
-		return ownTabDisplayValue(ctx, prefix, pane, "#{window_id}")
-	}
-)
-
-func saveContextFacts(ctx context.Context, sink outputSink) agentcontext.Facts {
+func saveContextFacts(ctx context.Context, cmd *cobra.Command, sink outputSink) agentcontext.Facts {
 	var facts agentcontext.Facts
-	readContextPane(ctx, &facts, sink)
+	readContextCaller(ctx, cmd, &facts, sink)
 	cwd, err := os.Getwd()
 	if err != nil {
 		sink.Notef("working directory capture skipped: %v\n", err)
@@ -41,27 +39,76 @@ func saveContextFacts(ctx context.Context, sink outputSink) agentcontext.Facts {
 	return facts
 }
 
-func readContextPane(ctx context.Context, facts *agentcontext.Facts, sink outputSink) {
-	pane := os.Getenv("TMUX_PANE")
-	if !tmux.ValidPaneID(pane) {
+// readContextCaller resolves $GMUX_TERMINAL_ID + $GMUX_SOCKET through SHL-254's
+// host-aware caller resolver. It stamps tab_url (and agent/transcript facts)
+// ONLY when the caller is verified on the resolved local host; remote targets,
+// host_id mismatches, stale sockets, and non-live terminals fail closed.
+func readContextCaller(ctx context.Context, cmd *cobra.Command, facts *agentcontext.Facts, sink outputSink) {
+	if cmd == nil {
+		cmd = newRootCmd()
+	}
+	client, err := resolveGridClient(cmd)
+	if err != nil || !isLocalHostTarget(client.Target()) {
 		return
 	}
-	prefix, server, ok := callerContext()
-	if !ok || !filepath.IsAbs(prefix[1]) {
-		return
-	}
-	paneCtx, cancel := context.WithTimeout(ctx, ownTabTimeout)
+
+	callerCtx, cancel := context.WithTimeout(ctx, contextCallerTimeout)
 	defer cancel()
-	if windowID, werr := contextPaneWindowFn(paneCtx, prefix, pane); werr != nil {
-		sink.Notef("tab URL capture skipped: %q\n", werr)
-	} else if u := formatLocalTabURL(resolveCanonicalOrigin(ctx), server, windowID); u != "" {
-		facts.TabURL = u
-	}
-	provider, ref, err := contextPaneIdentityFn(paneCtx, pane, prefix[1])
-	if err != nil {
-		sink.Notef("agent session capture skipped: %q\n", err)
+
+	rec, err := client.GetWorkspace(callerCtx)
+	if err == nil {
+		caller := resolveGridCallerContext(callerCtx, client, &rec)
+		if !caller.Found || caller.TabID == "" {
+			return
+		}
+		if liveTab, ok := rec.Workspace.Tabs[caller.TabID]; ok {
+			facts.TabURL = contextCanonicalTabURL(callerCtx, caller.TabID, liveTab.CanonicalURL)
+		}
+		if rt, ok := rec.Tabs[caller.TabID]; ok && rt.Terminal != nil {
+			provider, ref := extractTerminalAgentIdentity(rt.Terminal)
+			stampContextAgentFacts(ctx, facts, sink, provider, ref)
+		}
 		return
 	}
+
+	// Only fall back to offline local state.db resolution when the local daemon
+	// is genuinely unreachable and the local gmuxd socket is verified live.
+	var ce *gridclient.ClientError
+	if errors.As(err, &ce) && ce.Kind == gridclient.ErrKindUnreachable {
+		if _, tabPtr, ok := resolveOfflineLocalCallerTab(callerCtx, client); ok && tabPtr != nil {
+			facts.TabURL = contextCanonicalTabURL(callerCtx, tabPtr.ID, tabPtr.CanonicalURL)
+		}
+	}
+}
+
+func contextCanonicalTabURL(ctx context.Context, tabID, canonicalURL string) string {
+	if canonicalURL != "" {
+		if _, _, err := gridv2.ParseCanonicalTabURL(canonicalURL); err == nil {
+			return canonicalURL
+		}
+	}
+	if origin := resolveCanonicalOrigin(ctx); origin != "" {
+		if addr, err := gridv2.FormatTabAddress(origin, tabID); err == nil && addr.CanonicalURL != "" {
+			return addr.CanonicalURL
+		}
+	}
+	return ""
+}
+
+func extractTerminalAgentIdentity(term *gridv2.ReconciledTerminal) (provider, ref string) {
+	if term == nil {
+		return "", ""
+	}
+	if term.ResumableAgent != nil && term.ResumableAgent.Agent != "" && term.ResumableAgent.SessionID != "" {
+		return term.ResumableAgent.Agent, term.ResumableAgent.SessionID
+	}
+	if term.Agent != nil && term.Agent.AgentSession != "" {
+		return tmux.ParseAgentSessionRef(term.Agent.AgentSession)
+	}
+	return "", ""
+}
+
+func stampContextAgentFacts(ctx context.Context, facts *agentcontext.Facts, sink outputSink, provider, ref string) {
 	if provider == "" || ref == "" {
 		return
 	}
@@ -78,13 +125,8 @@ func readContextPane(ctx context.Context, facts *agentcontext.Facts, sink output
 	case err == nil:
 		// kind export — nothing stamped, no note (an optional fact).
 	case transcriptCtx.Err() != nil:
-		// The deadline check reads the LOCAL context: gigsettings classifies
-		// a timeout as UnavailableError, so the caller's own expiry is the
-		// reliable deadline signal.
 		sink.Notef("transcript path capture skipped: %v\n", transcriptCtx.Err())
 	case errors.Is(err, gigsettings.ErrNotInstalled):
-		// An optional fact never fails the save — a missing gig only notes
-		// the install hint.
 		sink.Notef("transcript path capture skipped: %s\n", gigfacts.InstallHint("reading an agent chat"))
 	}
 }

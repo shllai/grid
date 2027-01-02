@@ -87,26 +87,41 @@ func (s *Server) handleDaemonAutostartPost(w http.ResponseWriter, r *http.Reques
 }
 
 func productionAutostartStatus(ctx context.Context) (autostart.Status, error) {
-	b, err := autostart.For(runtime.GOOS)
+	b, err := autostart.SupervisorFor(runtime.GOOS)
 	if err != nil {
 		return autostart.Status{}, err
 	}
-	return b.Status(ctx)
+	st, err := b.Status(ctx)
+	if err != nil {
+		return autostart.Status{}, err
+	}
+	return st.ToAutostartStatus(), nil
 }
 
 func productionAutostartSet(ctx context.Context, enabled bool) (autostart.Status, error) {
-	b, err := autostart.For(runtime.GOOS)
+	b, err := autostart.SupervisorFor(runtime.GOOS)
 	if err != nil {
 		return autostart.Status{}, err
 	}
 	if enabled {
-		if _, err := b.On(ctx, autostart.OnOptions{NonInteractive: true}); err != nil {
+		if _, err := b.Install(ctx, autostart.SuperviseInstallOptions{Now: false, NonInteractive: true}); err != nil {
 			return autostart.Status{}, err
 		}
+		// Best-effort cleanup of any legacy Grid-managed autostart unit/plist
+		// once supervised gridd is enabled.
+		if legacy, lerr := autostart.For(runtime.GOOS); lerr == nil {
+			if lst, serr := legacy.Status(ctx); serr == nil && lst.Registered {
+				_, _ = legacy.Off(ctx)
+			}
+		}
 	} else {
-		if _, err := b.Off(ctx); err != nil {
+		if _, err := b.Uninstall(ctx, autostart.SuperviseUninstallOptions{Stop: false}); err != nil {
 			return autostart.Status{}, err
 		}
 	}
-	return b.Status(ctx)
+	st, err := b.Status(ctx)
+	if err != nil {
+		return autostart.Status{}, err
+	}
+	return st.ToAutostartStatus(), nil
 }

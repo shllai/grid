@@ -37,7 +37,7 @@ answers questions mid-run. Decide, act within the tiers below, record what you d
 
 ### Role
 
-- Every `xk operator` and `xk riff` command in this run
+- Every `xk operator` command in this run
   passes `-L work`, exactly as written here. Never drop it or rely on `$TMUX`.
 - **Coordinate, don't execute.** Work goes to agents in panes; you route, answer, nudge and track.
   Never read source to reproduce or diagnose; collect the evidence the tools already print
@@ -54,7 +54,7 @@ answers questions mid-run. Decide, act within the tiers below, record what you d
   cherry-pick, push with `--force-with-lease` only), `gh pr ready|merge|edit|checks|view`,
   `gh run view <run-id> --log-failed`, `gh run view --job <job-id> --log-failed`,
   `wt` (`create --temp`, `delete`, `list --json`), and
-  `xk riff -L work` (the recovery spawn in Merging).
+  `grid riff` (the recovery spawn in Merging).
   Plain `git push` and `git push --force` are never allowed. Worktrees come only from `wt` and riff, never raw `git`.
 
 ### Confirmation tiers
@@ -115,7 +115,7 @@ conflicting files for the diagnosis before aborting the rebase, remove the workt
 
 For a red required check, run the PR watch check below with kind `ci` before sending a fix request.
 If the check does not defer, send the red check to the authoring agent as a fix request (a pane send through Pre-send
-validation) when its pane is alive and idle. Otherwise spawn a recovery with `xk riff -L work -- --pr <n>`
+validation) when its pane is alive and idle. Otherwise spawn a recovery with `grid riff -- --pr <n>`
 (the `--` passthrough runs `wt create --pr <n>`: a fresh worktree on the PR's head branch) and an agent told to
 fix the failing check and push; track it as a ledger item. One round each, then escalate per
 Notifications and escalation.
@@ -373,7 +373,7 @@ pipe a one-entry JSON array to `xk operator autopilot queue -L work`; queue runs
 ### Allowed tools
 
 - `xk operator track add|update|rm|list|show|note|pause|resume|observe -L work`, and `xk operator brief -L work`
-- `grid term capture|send|list`, `xk notify`, `xk riff -L work`
+- `grid term capture|send|list`, `grid notify`, `grid riff`
 - `grid tab show <tab_id> --json`
 - `xk operator autopilot queue|step|status -L work`
 - git reads: `git rev-parse`, `git symbolic-ref`, `git merge-base`, `git log`, `git diff --name-only --diff-filter=U`; `test -d`

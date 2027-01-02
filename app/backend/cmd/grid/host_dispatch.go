@@ -115,7 +115,7 @@ func headlessMCPDeniedError(ctx context.Context, host mcpHost, rawHost string) (
 	return envelopeError{
 		Code:    envelopeCodeOperational,
 		Message: fmt.Sprintf("host %s (%s) is running headless gridd with /mcp disabled (capabilities.mcp: false)", label, origin),
-		Hint:    "use Grid API commands ('grid workspace', 'grid page', 'grid tab', 'grid term', 'grid riff') or run 'grid serve' on that host for MCP",
+		Hint:    "use Grid API commands ('grid workspace', 'grid page', 'grid tab', 'grid term', 'grid present', 'grid riff') or run 'grid serve' on that host for MCP",
 		Reason:  "mcp_disabled",
 	}, true
 }
@@ -174,7 +174,7 @@ func isPromotedGridPagesPath(path string) bool {
 
 func isGridHostAPICommand(cmd *cobra.Command, _ []string) bool {
 	path := subcommandPath(cmd)
-	if isPromotedGridPagesPath(path) || path == "riff" {
+	if isPromotedGridPagesPath(path) || path == "riff" || path == "present" {
 		return true
 	}
 	if strings.HasPrefix(path, "plan ") {
@@ -184,7 +184,7 @@ func isGridHostAPICommand(cmd *cobra.Command, _ []string) bool {
 		return true
 	}
 	switch path {
-	case "operator", "operator assign", "operator status", "operator check", "operator brief", "operator adopt", "operator wake", "operator request":
+	case "operator", "operator assign", "operator status", "operator check", "operator brief", "operator wake", "operator request":
 		return true
 	}
 	if path == "cron" || strings.HasPrefix(path, "cron ") {
@@ -227,7 +227,7 @@ func localOnlyCommandReason(path string) string {
 func installHostDispatch(cmd *cobra.Command) {
 	path := subcommandPath(cmd)
 	switch path {
-	case "mcp tools", "mcp call", "agent hook", "agent-hook", "tmux-guard":
+	case "mcp tools", "mcp call", "agent hook", "present open":
 		return
 	}
 	if isPromotedGridPagesPath(path) {

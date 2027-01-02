@@ -2,13 +2,9 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"grid/internal/cron"
-	"grid/internal/mcp"
-	"grid/internal/tmux"
 
 	"github.com/spf13/cobra"
 )
@@ -34,27 +30,26 @@ func newCronCmd() *cobra.Command {
 		Long: "Durable, server-scoped cron entries for agent panes: `add` records an " +
 			"entry (a prompt plus a schedule — `--every`, `--idle-every`, `--backoff`, " +
 			"`--cron`, or a one-shot with `--in`, `--at`, or `--once --wake-on plan-done --group <name>`, which fires once and is then removed) " +
-			"in the resolved server's intent file, auto-capturing the caller's pane " +
-			"as creator and default target. With an explicit target, --target-server " +
-			"can name another tmux server on the same machine. In respawn argv, {server} " +
-			"is the tmux server the target lives on, the entry's own unless --target-server names another. " +
+			"in the resolved server's intent file for an explicit target (`--role`, " +
+			"`--session`, or `--pane`). With an explicit target, --target-server " +
+			"can name another server on the same machine. In respawn argv, {server} " +
+			"is the server the target lives on, the entry's own unless --target-server names another. " +
 			"--fresh-after lets a one-shot with a role target and a respawn command restart an idle agent before delivery. " +
 			"This is not a system cron. The prompt is text for an agent — at fire time " +
 			"Grid types it into the target agent's chat through the injection engine " +
 			"and presses Enter, exactly as if a person had typed it; it is never run " +
 			"as a command — to run a command, ask the agent to run it. `list` prints " +
 			"the entries and their last " +
-			"delivery, derived from disk only (no tmux probes); `edit` changes one " +
+			"delivery, derived from disk only; `edit` changes one " +
 			"entry's schedule or policies in place (target and creator are " +
 			"immutable); `rm`, `mute`, and " +
 			"`pin` mutate one entry by id; `tick` runs one evaluation sweep across " +
 			"every live server — flock-guarded, idempotent, safe to invoke " +
 			"repeatedly. Entry files live under $XDG_STATE_HOME/grid/cron/, keyed " +
-			"by tmux server name: -L wins, else your own server (from $TMUX), else " +
-			"the default server. Agent briefing: `grid skill cron`.",
+			"by server slug (-L wins, else default). Agent briefing: `grid skill cron`.",
 	}
 	cmd.PersistentFlags().StringVarP(&serverFlag, "server", "L", "",
-		"tmux server name (entry-file-scoped verbs: add/edit/list/rm/mute/pin; default: the caller's own server from $TMUX, else the default server)")
+		"server slug (entry-file-scoped verbs: add/edit/list/rm/mute/pin; default: default)")
 	cmd.AddCommand(
 		newCronAddCmd(),
 		newCronEditCmd(),
@@ -87,36 +82,16 @@ func cronRejectInheritedServerFlag(cmd *cobra.Command) error {
 	return usageError(fmt.Errorf("--server (-L) does not apply to %q — tick sweeps every live server", cmd.CommandPath()))
 }
 
-// cronOriginalTMUXFn is the $TMUX seam (the mux.go pattern): internal/tmux's
-// init() strips $TMUX from the process, so the captured OriginalTMUX is fixed
-// at package-init time and cannot be varied with t.Setenv.
-var cronOriginalTMUXFn = func() string { return tmux.OriginalTMUX }
-
 // cronDirFn is the cron-state-dir seam; tests redirect it to a temp dir.
 var cronDirFn = cron.DefaultDir
 
-// cronServer resolves the tmux server whose entry file the verb targets: -L
-// wins; else the caller's own server derived from the original $TMUX socket
-// basename; else the default server.
+// cronServer resolves the server slug whose entry file the verb targets: -L
+// wins, else "default".
 func cronServer(cmd *cobra.Command) string {
 	if s := cronServerFlagValue(cmd); s != "" {
 		return s
 	}
-	if mcp.IsToolChild(cmdContext(cmd)) {
-		return "default"
-	}
-	tmuxEnv := cronOriginalTMUXFn()
-	if tmuxEnv == "" {
-		return "default"
-	}
-	socket := tmuxEnv
-	if i := strings.IndexByte(socket, ','); i >= 0 {
-		socket = socket[:i]
-	}
-	if socket == "" {
-		return "default"
-	}
-	return filepath.Base(socket)
+	return "default"
 }
 
 // cronSlug resolves the server and validates it as a cron file slug before any
@@ -124,7 +99,7 @@ func cronServer(cmd *cobra.Command) string {
 func cronSlug(cmd *cobra.Command) (string, error) {
 	slug := cronServer(cmd)
 	if !cron.ValidSlug(slug) {
-		return "", fmt.Errorf("invalid server slug %q (slugs match ^[A-Za-z0-9_-]+$; pass -L with a tmux socket name)", slug)
+		return "", fmt.Errorf("invalid server slug %q (slugs match ^[A-Za-z0-9_-]+$; pass -L with a valid server slug)", slug)
 	}
 	return slug, nil
 }

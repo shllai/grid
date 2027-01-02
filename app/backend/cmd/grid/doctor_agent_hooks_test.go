@@ -141,7 +141,7 @@ func TestAgentHooksCheckSubscriberAndLegacyCases(t *testing.T) {
 		got := hooksResultRow(t, t.TempDir(), gigfacts.HooksStatusResult{
 			CLIs: []gigfacts.EventsStatusRow{legacy},
 		}, nil)
-		if got.OK || !strings.Contains(got.Hint, "legacy direct hexokit hooks remain") || !strings.Contains(got.Hint, "xk agent setup") {
+		if got.OK || !strings.Contains(got.Hint, "legacy direct grid hooks remain") || !strings.Contains(got.Hint, "grid agent setup") {
 			t.Errorf("legacy row = %+v", got)
 		}
 	})
@@ -299,7 +299,7 @@ func TestAgentHooksCheckUncoveredInstalledCLIs(t *testing.T) {
 		if !got.OK || !got.Warn {
 			t.Fatalf("got = %+v, want OK=true Warn=true", got)
 		}
-		for _, want := range []string{"not installed", "2 installed CLI(s) without hooks (claude, pi)", "xk agent setup"} {
+		for _, want := range []string{"not installed", "2 installed CLI(s) without hooks (claude, pi)", "grid agent setup"} {
 			if !strings.Contains(got.Note, want) {
 				t.Errorf("Note %q missing %q", got.Note, want)
 			}
@@ -312,7 +312,7 @@ func TestAgentHooksCheckUncoveredInstalledCLIs(t *testing.T) {
 		if !got.OK || !got.Warn {
 			t.Fatalf("got = %+v, want OK=true Warn=true", got)
 		}
-		for _, want := range []string{"installed via gig relay: claude", "1 installed CLI(s) without hooks (pi)", "xk agent setup"} {
+		for _, want := range []string{"installed via gig relay: claude", "1 installed CLI(s) without hooks (pi)", "grid agent setup"} {
 			if !strings.Contains(got.Note, want) {
 				t.Errorf("Note %q missing %q", got.Note, want)
 			}

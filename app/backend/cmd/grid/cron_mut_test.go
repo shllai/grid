@@ -38,7 +38,7 @@ func TestCronRmMutePin(t *testing.T) {
 	stubCronTMUX(t)
 	seedCronEntry(t, dir)
 
-	stdout, _, err := runCronCmd(t, "mute", "a3f9")
+	stdout, _, err := runCronCmd(t, "mute", "-L", "work", "a3f9")
 	if err != nil || !strings.Contains(stdout, "muted a3f9") {
 		t.Fatalf("mute: stdout=%q err=%v, want a muted confirmation", stdout, err)
 	}
@@ -46,7 +46,7 @@ func TestCronRmMutePin(t *testing.T) {
 		t.Error("muted = false after mute, want true")
 	}
 
-	stdout, _, err = runCronCmd(t, "mute", "a3f9", "--off")
+	stdout, _, err = runCronCmd(t, "mute", "-L", "work", "a3f9", "--off")
 	if err != nil || !strings.Contains(stdout, "unmuted a3f9") {
 		t.Fatalf("mute --off: stdout=%q err=%v, want an unmuted confirmation", stdout, err)
 	}
@@ -54,7 +54,7 @@ func TestCronRmMutePin(t *testing.T) {
 		t.Error("muted = true after mute --off, want false")
 	}
 
-	stdout, _, err = runCronCmd(t, "pin", "a3f9")
+	stdout, _, err = runCronCmd(t, "pin", "-L", "work", "a3f9")
 	if err != nil || !strings.Contains(stdout, "pinned a3f9") {
 		t.Fatalf("pin: stdout=%q err=%v, want a pinned confirmation", stdout, err)
 	}
@@ -62,14 +62,14 @@ func TestCronRmMutePin(t *testing.T) {
 		t.Error("pinned = false after pin, want true")
 	}
 
-	if _, _, err := runCronCmd(t, "pin", "a3f9", "--off"); err != nil {
+	if _, _, err := runCronCmd(t, "pin", "-L", "work", "a3f9", "--off"); err != nil {
 		t.Fatalf("pin --off: %v", err)
 	}
 	if e := loadCronEntries(t, dir, "work"); e[0].Pinned {
 		t.Error("pinned = true after pin --off, want false")
 	}
 
-	stdout, _, err = runCronCmd(t, "rm", "a3f9")
+	stdout, _, err = runCronCmd(t, "rm", "-L", "work", "a3f9")
 	if err != nil || !strings.Contains(stdout, "removed a3f9") {
 		t.Fatalf("rm: stdout=%q err=%v, want a removed confirmation", stdout, err)
 	}
@@ -118,7 +118,7 @@ func TestCronMutCorruptFileRefuses(t *testing.T) {
 			if err := os.WriteFile(path, corrupt, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			_, _, err := runCronCmd(t, args...)
+			_, _, err := runCronCmd(t, append(append([]string{}, args...), "-L", "work")...)
 			if err == nil || !strings.Contains(err.Error(), "refusing to mutate") {
 				t.Fatalf("err = %v, want the refusing-to-mutate error", err)
 			}
@@ -165,7 +165,7 @@ func TestCronMuteFor(t *testing.T) {
 	cronNowFn = func() time.Time { return time.Unix(1757000000, 0).In(time.Local) }
 	t.Cleanup(func() { cronNowFn = origNow })
 
-	stdout, _, err := runCronCmd(t, "mute", "a3f9", "--for", "5m")
+	stdout, _, err := runCronCmd(t, "mute", "-L", "work", "a3f9", "--for", "5m")
 	if err != nil {
 		t.Fatalf("mute --for: %v", err)
 	}
@@ -235,19 +235,19 @@ func TestCronRmMuteJSONReceipts(t *testing.T) {
 	cronNowFn = func() time.Time { return time.Unix(cronAddFixedNow, 0).In(time.Local) }
 	t.Cleanup(func() { cronNowFn = origNow })
 
-	stdout, _, err := runCronCmd(t, "mute", "a3f9", "--json")
+	stdout, _, err := runCronCmd(t, "mute", "-L", "work", "a3f9", "--json")
 	if err != nil {
 		t.Fatalf("mute: %v", err)
 	}
 	assertEnvelopeResult(t, stdout, map[string]any{"id": "a3f9", "muted": true})
 
-	stdout, _, err = runCronCmd(t, "mute", "a3f9", "--off", "--json")
+	stdout, _, err = runCronCmd(t, "mute", "-L", "work", "a3f9", "--off", "--json")
 	if err != nil {
 		t.Fatalf("mute --off: %v", err)
 	}
 	assertEnvelopeResult(t, stdout, map[string]any{"id": "a3f9", "muted": false})
 
-	stdout, _, err = runCronCmd(t, "mute", "a3f9", "--for", "30m", "--json")
+	stdout, _, err = runCronCmd(t, "mute", "-L", "work", "a3f9", "--for", "30m", "--json")
 	if err != nil {
 		t.Fatalf("mute --for: %v", err)
 	}
@@ -267,7 +267,7 @@ func TestCronRmMuteJSONReceipts(t *testing.T) {
 		t.Errorf("mute --for receipt = %+v, want {a3f9, muted, until %s}", doc, wantUntil)
 	}
 
-	stdout, _, err = runCronCmd(t, "rm", "a3f9", "--json")
+	stdout, _, err = runCronCmd(t, "rm", "-L", "work", "a3f9", "--json")
 	if err != nil {
 		t.Fatalf("rm: %v", err)
 	}
@@ -277,7 +277,7 @@ func TestCronRmMuteJSONReceipts(t *testing.T) {
 	}
 
 	// An unknown id under --json is the operational envelope with exit 1.
-	stdout, _, err = runCronCmd(t, "rm", "zz99", "--json")
+	stdout, _, err = runCronCmd(t, "rm", "-L", "work", "zz99", "--json")
 	if err == nil || exitCode(err) != 1 {
 		t.Fatalf("rm unknown id: err = %v, want exit 1", err)
 	}
@@ -301,7 +301,7 @@ func TestCronRmMuteJSONReceipts(t *testing.T) {
 
 	// Unreachable server under --json emits the JSON operational envelope on stdout.
 	setGridOriginEnv(t, "http://127.0.0.1:1")
-	stdout, _, err = runCronCmd(t, "rm", "zz99", "--json")
+	stdout, _, err = runCronCmd(t, "rm", "-L", "work", "zz99", "--json")
 	if err == nil || exitCode(err) != 1 {
 		t.Fatalf("unreachable rm --json: err = %v, want exit 1", err)
 	}

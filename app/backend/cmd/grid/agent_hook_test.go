@@ -695,7 +695,6 @@ var agentHookForms = []struct {
 	prefix []string
 }{
 	{"family member (agent hook)", []string{"agent", "hook"}},
-	{"permanent root alias (agent-hook)", []string{"agent-hook"}},
 }
 
 func TestAgentHookCmdNeverErrorsOnMalformedInvocation(t *testing.T) {

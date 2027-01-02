@@ -106,6 +106,27 @@ func (s SuperviseStatus) Summary() string {
 	return state + " (" + scope + ")"
 }
 
+// ToAutostartStatus adapts a SuperviseStatus to the Status payload returned by
+// GET/POST /api/daemon/autostart so existing UI surfaces work with OS-supervised gridd.
+func (s SuperviseStatus) ToAutostartStatus() Status {
+	return Status{
+		Platform:     s.Platform,
+		Manager:      s.Manager,
+		Name:         s.Name,
+		Path:         s.Path,
+		Registered:   s.Registered,
+		Enabled:      s.Enabled,
+		StartsAt:     s.StartsAt,
+		Linger:       s.Linger,
+		LastExitCode: s.LastExitCode,
+		LastResult:   s.LastResult,
+		RKPath:       s.GriddPath,
+		Shell:        s.Shell,
+		Stale:        s.Stale,
+		Hints:        s.Hints,
+	}
+}
+
 // SupervisorBackend implements OS-native foreground supervision for `gridd`.
 type SupervisorBackend interface {
 	Install(ctx context.Context, opts SuperviseInstallOptions) (SuperviseResult, error)

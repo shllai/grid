@@ -22,7 +22,6 @@ import (
 var hostArgvSamples = map[string]string{
 	"panes":            `{"page":"pg_3mx8k4qp9w2d"}`,
 	"capture":          `{"target":"tab_7kf3m9x2qp4d","lines":100}`,
-	"status":           `{}`,
 	"cron_list":        `{"server":"work"}`,
 	"gui_status":       `{}`,
 	"send":             `{"target":"tab_7kf3m9x2qp4d","message":"hello"}`,
@@ -31,7 +30,7 @@ var hostArgvSamples = map[string]string{
 	"await":            `{"target":"tab_7kf3m9x2qp4d","until":"waiting"}`,
 	"skill_topic":      `{"topic":"mux"}`,
 	"notify":           `{"message":"hello","title":"Build"}`,
-	"operator":         `{"server":"work","dir":"/work","workers":"workers"}`,
+	"operator":         `{"dir":"/work","workers":"workers"}`,
 	"cron_add":         `{"server":"work","prompt":"report","in":"1h0m0s","pane":"%3"}`,
 	"code_exec":        `{"command":"ls","args":["src","42"],"timeout":"1h0m0s"}`,
 	"gui_exec":         `{"command":"xterm","args":["-title","Test"]}`,
@@ -115,8 +114,11 @@ case "$1" in
 			exit 2
 		fi
 		printf 'remote topic\nsecond line\n'; exit 0 ;;
-	status) printf '{"ok":true,"result":{"source":"stub"}}\n'; exit 0 ;;
 esac
+if [ "$1 $2" = "notify stub-local" ]; then
+	printf '{"ok":true,"result":{"source":"stub"}}\n'
+	exit 0
+fi
 if [ "$1 $2" = "code exec" ] && [ "$3" = "fail" ]; then
 	printf '{"ok":false,"error":{"code":"usage","message":"remote rejected target","hint":"check the editor","reason":"fixture"}}\n'
 	exit 2
@@ -201,13 +203,13 @@ func TestHostDispatchRegisteredDirectHost(t *testing.T) {
 func TestHostDispatchOutput(t *testing.T) {
 	host, _ := serveHostDispatch(t)
 	t.Run("local RunE replaced", func(t *testing.T) {
-		out, _, err := runHostCmd(t, "", "status", "--json", "--host", host)
+		out, _, err := runHostCmd(t, "", "notify", "stub-local", "--json", "--host", host)
 		if err != nil {
-			t.Fatalf("remote status = %q, %v", out, err)
+			t.Fatalf("remote notify = %q, %v", out, err)
 		}
 		var result struct{ Source string }
 		if err := json.Unmarshal(readMCPEnvelope(t, out, 0).Result, &result); err != nil || result.Source != "stub" {
-			t.Fatalf("remote status = %q, %v", out, err)
+			t.Fatalf("remote notify = %q, %v", out, err)
 		}
 	})
 	t.Run("text", func(t *testing.T) {
@@ -260,7 +262,6 @@ func TestHostDispatchRefusesBeforeRequest(t *testing.T) {
 		{name: "call-only image", args: []string{"gui", "shot", "--json"}, host: host, json: true, message: "returns an image", hint: "grid mcp call gui_shot --host " + host},
 		{name: "local-only hosts", args: []string{"hosts", "list", "--json"}, host: host, json: true, message: "local-only"},
 		{name: "local-only context", args: []string{"context", "list", "--json"}, host: host, json: true, message: "local-only"},
-		{name: "optional flag value", args: []string{"code", "exec", "ls", "--tab=@3", "--json"}, host: host, json: true, message: "the tool cannot carry --tab"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			args := append(append([]string(nil), tt.args...), "--host", tt.host)
@@ -368,7 +369,6 @@ func TestHostDispatchLocalContracts(t *testing.T) {
 	t.Setenv("TMUX_PANE", "")
 	for _, args := range [][]string{
 		{"agent", "hook", "idle"},
-		{"agent-hook", "idle"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			out, stderr, err := runHostCmd(t, "", append(slices.Clone(args), "--host", host)...)
@@ -377,21 +377,7 @@ func TestHostDispatchLocalContracts(t *testing.T) {
 			}
 		})
 	}
-	t.Run("tmux-guard", func(t *testing.T) {
-		var forwarded []string
-		original := tmuxGuardExec
-		tmuxGuardExec = func(_ string, argv, _ []string) error {
-			forwarded = slices.Clone(argv[1:])
-			return nil
-		}
-		t.Cleanup(func() { tmuxGuardExec = original })
-		want := []string{"--host", host, "list-panes"}
-		_, _, err := runHostCmd(t, "", append([]string{"tmux-guard"}, want...)...)
-		if err != nil || hits.Load() != 0 || !slices.Equal(forwarded, want) {
-			t.Fatalf("guard forwarded %v (want %v), error %v, requests %d", forwarded, want, err, hits.Load())
-		}
-	})
-	t.Run("browse help", func(t *testing.T) {
+	t.Run("present open help", func(t *testing.T) {
 		testBrowseHelpWithHost(t, host, hits)
 	})
 }
@@ -420,14 +406,14 @@ func testBrowseHelpWithHost(t *testing.T, host string, hits *atomic.Int32) {
 		err := root.Execute()
 		return stdout.String(), stderr.String(), err
 	}
-	local, _, localErr := runOnFreshRoot("browse", "--help")
+	local, _, localErr := runOnFreshRoot("present", "open", "--help")
 	want := []string{"--help", "--host", host}
-	out, stderr, err := runOnFreshRoot(append([]string{"browse"}, want...)...)
+	out, stderr, err := runOnFreshRoot(append([]string{"present", "open"}, want...)...)
 	if err != nil || localErr != nil || out != local || out != "opener help\n" || stderr != "" {
-		t.Fatalf("browse help = %q, %q, %v (local = %q, %v)", out, stderr, err, local, localErr)
+		t.Fatalf("present open help = %q, %q, %v (local = %q, %v)", out, stderr, err, local, localErr)
 	}
 	if hits.Load() != 0 || !slices.Equal(forwarded, want) {
-		t.Fatalf("browse forwarded %v (want %v), requests %d", forwarded, want, hits.Load())
+		t.Fatalf("present open forwarded %v (want %v), requests %d", forwarded, want, hits.Load())
 	}
 }
 

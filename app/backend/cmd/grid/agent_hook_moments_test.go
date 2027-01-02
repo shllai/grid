@@ -446,7 +446,7 @@ func TestRunAgentHookGigEventAllMomentsAndSemantics(t *testing.T) {
 				t.Cleanup(func() { agentHookTmuxRun = origRun })
 				setHookStdin(t, tc.stdin)
 
-				for _, args := range [][]string{{"agent", "hook", "--gig-event"}, {"agent-hook", "--gig-event"}} {
+				for _, args := range [][]string{{"agent", "hook", "--gig-event"}} {
 					root := newRootCmd()
 					var stdout, stderr bytes.Buffer
 					root.SetOut(&stdout)

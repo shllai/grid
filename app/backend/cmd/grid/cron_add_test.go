@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -22,28 +21,31 @@ import (
 // cronAddFixedNow pins the created_by.at seam.
 const cronAddFixedNow = 1757000000
 
-func stubCronAddSeams(t *testing.T, windowRole string, windowRoleErr error) {
+func cronAddWithDefaults(args []string) []string {
+	out := append([]string{}, args...)
+	hasServer, hasTarget := false, false
+	for _, a := range out {
+		if a == "-L" || a == "--server" {
+			hasServer = true
+		}
+		if a == "--role" || a == "--pane" || a == "--session" {
+			hasTarget = true
+		}
+	}
+	if !hasServer {
+		out = append(out, "-L", "work")
+	}
+	if !hasTarget {
+		out = append(out, "--pane", "%12")
+	}
+	return out
+}
+
+func stubCronAddSeams(t *testing.T, _ string, _ error) {
 	t.Helper()
 	origNow := cronNowFn
 	cronNowFn = func() time.Time { return time.Unix(cronAddFixedNow, 0) }
 	t.Cleanup(func() { cronNowFn = origNow })
-	origRole := cronWindowRoleFn
-	cronWindowRoleFn = func(context.Context, string, string) (string, error) {
-		return windowRole, windowRoleErr
-	}
-	t.Cleanup(func() { cronWindowRoleFn = origRole })
-	stubCronAddPaneSession(t, "", nil)
-}
-
-// stubCronAddPaneSession points the caller-pane session read seam at a fixed
-// (ref, err) result.
-func stubCronAddPaneSession(t *testing.T, ref string, err error) {
-	t.Helper()
-	orig := cronPaneSessionFn
-	cronPaneSessionFn = func(context.Context, string, string) (string, error) {
-		return ref, err
-	}
-	t.Cleanup(func() { cronPaneSessionFn = orig })
 }
 
 // loadCronEntries reads back the entry file for slug from dir.
@@ -66,7 +68,7 @@ func TestCronAddEvery(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	stdout, _, err := runCronCmd(t, "add", "check PRs", "--every", "1h")
+	stdout, _, err := runCronCmd(t, "add", "-L", "work", "check PRs", "--every", "1h", "--pane", "%12")
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}
@@ -87,7 +89,7 @@ func TestCronAddEvery(t *testing.T) {
 	if e.Target.Kind != cron.TargetPane || e.Target.Pane != "%12" {
 		t.Errorf("target = %+v, want pane %%12", e.Target)
 	}
-	if e.CreatedBy.Pane != "%12" || e.CreatedBy.At != cronAddFixedNow || e.CreatedBy.Session != "" {
+	if e.CreatedBy.At != cronAddFixedNow || e.CreatedBy.Session != "" {
 		t.Errorf("created_by = %+v, want {pane %%12, at %d, empty session}", e.CreatedBy, cronAddFixedNow)
 	}
 	if e.Deliver != cron.DeliverImmediate || e.IfAbsent != cron.IfAbsentSkip {
@@ -105,7 +107,7 @@ func TestCronAddSkipIfBusyStored(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	if _, _, err := runCronCmd(t, "add", "morning digest", "--cron", "0 9 * * *", "--deliver", "skip-if-busy"); err != nil {
+	if _, _, err := runCronCmd(t, "add", "-L", "work", "morning digest", "--cron", "0 9 * * *", "--deliver", "skip-if-busy", "--pane", "%12"); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 	entries := loadCronEntries(t, dir, "work")
@@ -123,7 +125,7 @@ func TestCronAddIdleEvery(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	stdout, _, err := runCronCmd(t, "add", "wake up", "--idle-every", "3m")
+	stdout, _, err := runCronCmd(t, "add", "-L", "work", "wake up", "--idle-every", "3m", "--pane", "%12")
 	if err != nil {
 		t.Fatalf("add --idle-every: %v", err)
 	}
@@ -186,7 +188,7 @@ func TestCronAddScheduleFlagMatrix(t *testing.T) {
 			stubCronAddSeams(t, "", nil)
 			t.Setenv("TMUX_PANE", "%12")
 
-			_, _, err := runCronCmd(t, tc.args...)
+			_, _, err := runCronCmd(t, cronAddWithDefaults(tc.args)...)
 			if tc.wantInErr == "" {
 				if err != nil {
 					t.Fatalf("%v: err = %v, want success", tc.args, err)
@@ -214,10 +216,10 @@ func TestCronAddBackoff(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	if _, _, err := runCronCmd(t, "add", "tick", "--backoff"); err != nil {
+	if _, _, err := runCronCmd(t, "add", "-L", "work", "tick", "--backoff", "--pane", "%12"); err != nil {
 		t.Fatalf("add --backoff: %v", err)
 	}
-	if _, _, err := runCronCmd(t, "add", "tick2", "--backoff", "--min", "2m", "--max", "5m"); err != nil {
+	if _, _, err := runCronCmd(t, "add", "-L", "work", "tick2", "--backoff", "--min", "2m", "--max", "5m", "--pane", "%12"); err != nil {
 		t.Fatalf("add --backoff --min --max: %v", err)
 	}
 	entries := loadCronEntries(t, dir, "work")
@@ -243,7 +245,7 @@ func TestCronAddCronExpr(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	stdout, stderr, err := runCronCmd(t, "add", "nightly", "--cron", "0 3 * * *")
+	stdout, stderr, err := runCronCmd(t, "add", "-L", "work", "nightly", "--cron", "0 3 * * *", "--pane", "%12")
 	if err != nil {
 		t.Fatalf("add --cron: %v", err)
 	}
@@ -269,7 +271,7 @@ func TestCronAddCatchUp(t *testing.T) {
 		stubCronAddSeams(t, "", nil)
 		t.Setenv("TMUX_PANE", "%12")
 
-		stdout, _, err := runCronCmd(t, "add", "standup", "--cron", "0 9 * * *", "--catch-up", "once", "--role", "operator")
+		stdout, _, err := runCronCmd(t, "add", "-L", "work", "standup", "--cron", "0 9 * * *", "--catch-up", "once", "--role", "operator")
 		if err != nil {
 			t.Fatalf("add: %v", err)
 		}
@@ -296,7 +298,7 @@ func TestCronAddCatchUp(t *testing.T) {
 			stubCronAddSeams(t, "", nil)
 			t.Setenv("TMUX_PANE", "%12")
 
-			_, _, err := runCronCmd(t, tc.args...)
+			_, _, err := runCronCmd(t, cronAddWithDefaults(tc.args)...)
 			if err == nil || !strings.Contains(err.Error(), tc.wantInErr) {
 				t.Fatalf("err = %v, want %q", err, tc.wantInErr)
 			}
@@ -318,7 +320,7 @@ func TestCronAddCronBadExprRejected(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	_, _, err := runCronCmd(t, "add", "x", "--cron", "61 * * * *")
+	_, _, err := runCronCmd(t, "add", "-L", "work", "x", "--cron", "61 * * * *", "--pane", "%12")
 	if err == nil || !strings.Contains(err.Error(), "does not parse") {
 		t.Fatalf("err = %v, want the parser's validation error", err)
 	}
@@ -328,175 +330,6 @@ func TestCronAddCronBadExprRejected(t *testing.T) {
 }
 
 // TestCronAddOperatorWindowDefaultsRoleTarget: when the caller's window
-// carries the operator role, the default target is role:operator.
-func TestCronAddOperatorWindowDefaultsRoleTarget(t *testing.T) {
-	dir := stubCronDir(t)
-	stubCronTMUX(t)
-	stubCronAddSeams(t, "operator", nil)
-	t.Setenv("TMUX_PANE", "%12")
-
-	if _, _, err := runCronCmd(t, "add", "sweep", "--every", "5m"); err != nil {
-		t.Fatalf("add: %v", err)
-	}
-	entries := loadCronEntries(t, dir, "work")
-	if len(entries) != 1 || entries[0].Target.Kind != cron.TargetRole || entries[0].Target.Role != cron.RoleOperator {
-		t.Fatalf("entries = %+v, want target role:operator", entries)
-	}
-	if entries[0].CreatedBy.Pane != "%12" {
-		t.Errorf("created_by = %+v, want the caller pane captured", entries[0].CreatedBy)
-	}
-}
-
-// TestCronAddRoleReadFailureDegradesToPane: a failed window-role read degrades
-// the add to the pane target — never an abort.
-func TestCronAddRoleReadFailureDegradesToPane(t *testing.T) {
-	dir := stubCronDir(t)
-	stubCronTMUX(t)
-	stubCronAddSeams(t, "", fmt.Errorf("server gone"))
-	t.Setenv("TMUX_PANE", "%12")
-
-	_, stderr, err := runCronCmd(t, "add", "sweep", "--every", "5m")
-	if err != nil {
-		t.Fatalf("add: %v — a role-read failure must not abort the add", err)
-	}
-	entries := loadCronEntries(t, dir, "work")
-	if len(entries) != 1 || entries[0].Target.Kind != cron.TargetPane || entries[0].Target.Pane != "%12" {
-		t.Fatalf("entries = %+v, want the pane-target fallback", entries)
-	}
-	if !strings.Contains(stderr, "window role unreadable") {
-		t.Errorf("stderr = %q, want the degradation note", stderr)
-	}
-}
-
-// TestCronAddAgentPaneDefaultsSessionTarget: the ladder's middle rung — a
-// non-operator pane carrying a parsed agent-session ref defaults the target
-// to that session (previously the raw pane), and created_by.session records
-// the ref.
-func TestCronAddAgentPaneDefaultsSessionTarget(t *testing.T) {
-	dir := stubCronDir(t)
-	stubCronTMUX(t)
-	stubCronAddSeams(t, "", nil)
-	stubCronAddPaneSession(t, "4fe2abc-1c3b", nil)
-	t.Setenv("TMUX_PANE", "%12")
-
-	if _, _, err := runCronCmd(t, "add", "sweep", "--every", "1h"); err != nil {
-		t.Fatalf("add: %v", err)
-	}
-	entries := loadCronEntries(t, dir, "work")
-	if len(entries) != 1 || entries[0].Target.Kind != cron.TargetSession || entries[0].Target.Session != "4fe2abc-1c3b" {
-		t.Fatalf("entries = %+v, want target session:4fe2abc-1c3b", entries)
-	}
-	if entries[0].CreatedBy.Session != "4fe2abc-1c3b" || entries[0].CreatedBy.Pane != "%12" {
-		t.Errorf("created_by = %+v, want the session ref and caller pane captured", entries[0].CreatedBy)
-	}
-}
-
-// TestCronAddOperatorWindowKeepsRoleTargetWithSession: the role rung still
-// wins over the session rung, and created_by.session is filled regardless of
-// the target kind the ladder selected.
-func TestCronAddOperatorWindowKeepsRoleTargetWithSession(t *testing.T) {
-	dir := stubCronDir(t)
-	stubCronTMUX(t)
-	stubCronAddSeams(t, "operator", nil)
-	stubCronAddPaneSession(t, "4fe2abc-1c3b", nil)
-	t.Setenv("TMUX_PANE", "%12")
-
-	if _, _, err := runCronCmd(t, "add", "sweep", "--every", "5m"); err != nil {
-		t.Fatalf("add: %v", err)
-	}
-	entries := loadCronEntries(t, dir, "work")
-	if len(entries) != 1 || entries[0].Target.Kind != cron.TargetRole || entries[0].Target.Role != cron.RoleOperator {
-		t.Fatalf("entries = %+v, want target role:operator", entries)
-	}
-	want := cron.CreatedBy{Session: "4fe2abc-1c3b", Pane: "%12", At: cronAddFixedNow}
-	if entries[0].CreatedBy != want {
-		t.Errorf("created_by = %+v, want %+v", entries[0].CreatedBy, want)
-	}
-}
-
-// TestCronAddRoleReadFailureDegradesToSession: with the role read failed but
-// a session ref stamped, the ladder lands on the session rung, not the pane.
-func TestCronAddRoleReadFailureDegradesToSession(t *testing.T) {
-	dir := stubCronDir(t)
-	stubCronTMUX(t)
-	stubCronAddSeams(t, "", fmt.Errorf("server gone"))
-	stubCronAddPaneSession(t, "4fe2abc-1c3b", nil)
-	t.Setenv("TMUX_PANE", "%12")
-
-	_, stderr, err := runCronCmd(t, "add", "sweep", "--every", "5m")
-	if err != nil {
-		t.Fatalf("add: %v — a role-read failure must not abort the add", err)
-	}
-	entries := loadCronEntries(t, dir, "work")
-	if len(entries) != 1 || entries[0].Target.Kind != cron.TargetSession || entries[0].Target.Session != "4fe2abc-1c3b" {
-		t.Fatalf("entries = %+v, want the session-rung fallback", entries)
-	}
-	if !strings.Contains(stderr, "window role unreadable") {
-		t.Errorf("stderr = %q, want the degradation note", stderr)
-	}
-}
-
-// TestCronAddSessionReadFailureDegradesToPane: a failed pane-session read
-// degrades to the pane fallback with a note — never a guess, never an error.
-func TestCronAddSessionReadFailureDegradesToPane(t *testing.T) {
-	dir := stubCronDir(t)
-	stubCronTMUX(t)
-	stubCronAddSeams(t, "", nil)
-	stubCronAddPaneSession(t, "", fmt.Errorf("server gone"))
-	t.Setenv("TMUX_PANE", "%12")
-
-	_, stderr, err := runCronCmd(t, "add", "sweep", "--every", "5m")
-	if err != nil {
-		t.Fatalf("add: %v — a session-read failure must not abort the add", err)
-	}
-	entries := loadCronEntries(t, dir, "work")
-	if len(entries) != 1 || entries[0].Target.Kind != cron.TargetPane || entries[0].Target.Pane != "%12" {
-		t.Fatalf("entries = %+v, want the pane-target fallback", entries)
-	}
-	if entries[0].CreatedBy.Session != "" {
-		t.Errorf("created_by = %+v, want empty session after a failed read", entries[0].CreatedBy)
-	}
-	if !strings.Contains(stderr, "pane agent session unreadable") {
-		t.Errorf("stderr = %q, want the degradation note", stderr)
-	}
-}
-
-// TestCronAddCreatedBySessionAcrossTargetKinds: created_by.session is filled
-// from the caller pane's ref on every in-pane add, whichever target kind the
-// explicit flags or the ladder selected.
-func TestCronAddCreatedBySessionAcrossTargetKinds(t *testing.T) {
-	cases := []struct {
-		name       string
-		args       []string
-		wantTarget cron.Target
-	}{
-		{"explicit pane", []string{"add", "x", "--every", "1h", "--pane", "%9"}, cron.Target{Kind: cron.TargetPane, Pane: "%9"}},
-		{"explicit role", []string{"add", "x", "--every", "1h", "--role", "operator"}, cron.Target{Kind: cron.TargetRole, Role: "operator"}},
-		{"explicit session names its own ref", []string{"add", "x", "--every", "1h", "--session", "other-ref"}, cron.Target{Kind: cron.TargetSession, Session: "other-ref"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := stubCronDir(t)
-			stubCronTMUX(t)
-			stubCronAddSeams(t, "", nil)
-			stubCronAddPaneSession(t, "4fe2abc-1c3b", nil)
-			t.Setenv("TMUX_PANE", "%12")
-
-			if _, _, err := runCronCmd(t, tc.args...); err != nil {
-				t.Fatalf("add: %v", err)
-			}
-			entries := loadCronEntries(t, dir, "work")
-			if len(entries) != 1 || entries[0].Target != tc.wantTarget {
-				t.Fatalf("entries = %+v, want target %+v", entries, tc.wantTarget)
-			}
-			if entries[0].CreatedBy.Session != "4fe2abc-1c3b" {
-				t.Errorf("created_by = %+v, want session 4fe2abc-1c3b regardless of target kind", entries[0].CreatedBy)
-			}
-		})
-	}
-}
-
-// TestCronAddExplicitTargetFlags: --role/--pane/--session override
 // auto-capture, are mutually exclusive (any pairing), and are validated.
 func TestCronAddExplicitTargetFlags(t *testing.T) {
 	cases := []struct {
@@ -524,7 +357,7 @@ func TestCronAddExplicitTargetFlags(t *testing.T) {
 			stubCronAddSeams(t, "", nil)
 			t.Setenv("TMUX_PANE", "%12")
 
-			_, _, err := runCronCmd(t, tc.args...)
+			_, _, err := runCronCmd(t, cronAddWithDefaults(tc.args)...)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want %q", err, tc.wantErr)
@@ -602,20 +435,6 @@ func TestCronAddOutsideTmux(t *testing.T) {
 }
 
 // TestCronAddMalformedTmuxPane: a set-but-malformed $TMUX_PANE is an error,
-// never an unvalidated subprocess argument.
-func TestCronAddMalformedTmuxPane(t *testing.T) {
-	stubCronDir(t)
-	stubCronTMUX(t)
-	stubCronAddSeams(t, "", nil)
-	t.Setenv("TMUX_PANE", "not-a-pane")
-
-	_, _, err := runCronCmd(t, "add", "x", "--every", "1h")
-	if err == nil || !strings.Contains(err.Error(), "malformed $TMUX_PANE") {
-		t.Fatalf("err = %v, want the malformed-pane error", err)
-	}
-}
-
-// TestCronAddNameTruncatesAt40Runes: the derived --name default is the payload
 // cut to 40 runes (rune-safe, not byte-safe).
 func TestCronAddNameTruncatesAt40Runes(t *testing.T) {
 	dir := stubCronDir(t)
@@ -624,7 +443,7 @@ func TestCronAddNameTruncatesAt40Runes(t *testing.T) {
 	t.Setenv("TMUX_PANE", "%12")
 
 	payload := strings.Repeat("é", 50)
-	if _, _, err := runCronCmd(t, "add", payload, "--every", "1h"); err != nil {
+	if _, _, err := runCronCmd(t, "add", "-L", "work", payload, "--every", "1h", "--pane", "%12"); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 	entries := loadCronEntries(t, dir, "work")
@@ -652,7 +471,7 @@ func TestCronAddCorruptFileRefusesToMutate(t *testing.T) {
 	if err := os.WriteFile(path, corrupt, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := runCronCmd(t, "add", "x", "--every", "1h")
+	_, _, err := runCronCmd(t, "add", "-L", "work", "x", "--every", "1h", "--pane", "%12")
 	if err == nil || !strings.Contains(err.Error(), "refusing to mutate") {
 		t.Fatalf("err = %v, want the refusing-to-mutate error", err)
 	}
@@ -663,24 +482,6 @@ func TestCronAddCorruptFileRefusesToMutate(t *testing.T) {
 }
 
 // TestCronAddAnyRoleWindowDefaultsRoleTarget: a caller window carrying ANY
-// non-empty @rk_win_role defaults the target to that role, verbatim.
-func TestCronAddAnyRoleWindowDefaultsRoleTarget(t *testing.T) {
-	dir := stubCronDir(t)
-	stubCronTMUX(t)
-	stubCronAddSeams(t, "reviewer", nil)
-	t.Setenv("TMUX_PANE", "%12")
-
-	if _, _, err := runCronCmd(t, "add", "sweep", "--every", "5m"); err != nil {
-		t.Fatalf("add: %v", err)
-	}
-	entries := loadCronEntries(t, dir, "work")
-	if len(entries) != 1 || entries[0].Target.Kind != cron.TargetRole || entries[0].Target.Role != "reviewer" {
-		t.Fatalf("entries = %+v, want target role:reviewer", entries)
-	}
-}
-
-// TestCronAddRespawnArgv: repeated --respawn elements persist exactly as typed
-// (one argv element per occurrence, {server} untouched on disk — it resolves
 // at fire time).
 func TestCronAddRespawnArgv(t *testing.T) {
 	dir := stubCronDir(t)
@@ -688,7 +489,7 @@ func TestCronAddRespawnArgv(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	if _, _, err := runCronCmd(t, "add", "operator tick", "--backoff", "--role", "operator",
+	if _, _, err := runCronCmd(t, "add", "-L", "work", "operator tick", "--backoff", "--role", "operator",
 		"--if-absent", "respawn",
 		"--respawn", "rk", "--respawn", "operator", "--respawn", "-L", "--respawn", "{server}"); err != nil {
 		t.Fatalf("add: %v", err)
@@ -736,7 +537,7 @@ func TestCronAddRespawnMatrix(t *testing.T) {
 			stubCronAddSeams(t, "", nil)
 			t.Setenv("TMUX_PANE", "%12")
 
-			_, _, err := runCronCmd(t, tc.args...)
+			_, _, err := runCronCmd(t, cronAddWithDefaults(tc.args)...)
 			if tc.wantInErr == "" {
 				if err != nil {
 					t.Fatalf("%v: err = %v, want success", tc.args, err)
@@ -764,7 +565,7 @@ func TestCronAddWakeOnDefaults(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	if _, _, err := runCronCmd(t, "add", "operator tick", "--backoff", "--role", "operator", "--wake-on", "agent-state-change"); err != nil {
+	if _, _, err := runCronCmd(t, "add", "-L", "work", "operator tick", "--backoff", "--role", "operator", "--wake-on", "agent-state-change"); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 	entries := loadCronEntries(t, dir, "work")
@@ -785,11 +586,11 @@ func TestCronAddWakeOnExplicit(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	if _, _, err := runCronCmd(t, "add", "tick", "--every", "1h",
+	if _, _, err := runCronCmd(t, "add", "-L", "work", "tick", "--every", "1h", "--pane", "%12",
 		"--wake-on", "agent-state-change", "--wake-scope", "server", "--wake-debounce", "2m"); err != nil {
 		t.Fatalf("add: %v", err)
 	}
-	if _, _, err := runCronCmd(t, "add", "tick2", "--every", "1h",
+	if _, _, err := runCronCmd(t, "add", "-L", "work", "tick2", "--every", "1h", "--pane", "%12",
 		"--wake-on", "agent-state-change", "--wake-debounce", "0s"); err != nil {
 		t.Fatalf("add --wake-debounce 0s: %v", err)
 	}
@@ -814,7 +615,7 @@ func TestCronAddNoWakeOnOmitsKey(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	if _, _, err := runCronCmd(t, "add", "x", "--every", "1h"); err != nil {
+	if _, _, err := runCronCmd(t, "add", "-L", "work", "x", "--every", "1h", "--pane", "%12"); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 	entries := loadCronEntries(t, dir, "work")
@@ -865,7 +666,7 @@ func TestCronAddWakeOnMatrix(t *testing.T) {
 			stubCronAddSeams(t, "", nil)
 			t.Setenv("TMUX_PANE", "%12")
 
-			_, _, err := runCronCmd(t, tc.args...)
+			_, _, err := runCronCmd(t, cronAddWithDefaults(tc.args)...)
 			if err == nil || !strings.Contains(err.Error(), tc.wantInErr) {
 				t.Fatalf("%v: err = %v, want %q", tc.args, err, tc.wantInErr)
 			}
@@ -944,8 +745,8 @@ func TestCronAddHelpText(t *testing.T) {
 	if bf := cronAddCmd.Flags().Lookup("backoff"); bf == nil || !strings.Contains(bf.Usage, "idle epoch") {
 		t.Errorf("--backoff usage = %q, want the idle-epoch ladder wording", bf.Usage)
 	}
-	if rf := cronAddCmd.Flags().Lookup("role"); rf == nil || !strings.Contains(rf.Usage, "@rk_win_role") {
-		t.Errorf("--role usage = %q, want the @rk_win_role wording", rf.Usage)
+	if rf := cronAddCmd.Flags().Lookup("role"); rf == nil || !strings.Contains(rf.Usage, "role") {
+		t.Errorf("--role usage = %q, want role wording", rf.Usage)
 	}
 	if !strings.Contains(cronAddCmd.Use, "--in <dur> | --at <time>") {
 		t.Errorf("add Use = %q, want the one-shot flags in the schedule-flag alternation", cronAddCmd.Use)
@@ -968,7 +769,7 @@ func TestCronAddJSONReceipt(t *testing.T) {
 	stubCronTMUX(t)
 	stubCronAddSeams(t, "", nil)
 
-	stdout, _, err := runCronCmd(t, "add", "check PRs", "--every", "1h", "--role", "operator", "--json")
+	stdout, _, err := runCronCmd(t, "add", "-L", "work", "check PRs", "--every", "1h", "--role", "operator", "--json")
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}
@@ -1006,7 +807,7 @@ func TestCronAddJSONUsageError(t *testing.T) {
 	stubCronTMUX(t)
 	stubCronAddSeams(t, "", nil)
 
-	stdout, _, err := runCronCmd(t, "add", "check PRs", "--json")
+	stdout, _, err := runCronCmd(t, "add", "-L", "work", "check PRs", "--json")
 	if err == nil || exitCode(err) != exitUsage {
 		t.Fatalf("err = %v, want an exit-2 usage error (no schedule flag)", err)
 	}
@@ -1034,7 +835,7 @@ func TestCronAddIn(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	stdout, _, err := runCronCmd(t, "add", "re-check the deploy", "--in", "20m", "--role", "conductor")
+	stdout, _, err := runCronCmd(t, "add", "-L", "work", "re-check the deploy", "--in", "20m", "--role", "conductor")
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}
@@ -1067,7 +868,7 @@ func TestCronAddAt(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	if _, _, err := runCronCmd(t, "add", "standup", "--at", "2030-01-01T09:25:00+05:30", "--deliver", "skip-if-busy"); err != nil {
+	if _, _, err := runCronCmd(t, "add", "-L", "work", "standup", "--at", "2030-01-01T09:25:00+05:30", "--deliver", "skip-if-busy", "--pane", "%12"); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 	e := loadCronEntries(t, dir, "work")[0]
@@ -1115,7 +916,7 @@ func TestCronAddPlanSubscriptionReceipt(t *testing.T) {
 	dir := stubCronDir(t)
 	stubCronTMUX(t)
 	stubCronAddSeams(t, "", nil)
-	args := []string{"add", "Review the plan.", "--once", "--wake-on", "plan-done", "--group", "auth", "--role", "conductor"}
+	args := []string{"add", "-L", "work", "Review the plan.", "--once", "--wake-on", "plan-done", "--group", "auth", "--role", "conductor"}
 	out, _, err := runCronCmd(t, args...)
 	entries := loadCronEntries(t, dir, "work")
 	if err != nil || len(entries) != 1 || !strings.Contains(out, "[once on plan-done auth -> role:conductor]") {
@@ -1189,11 +990,6 @@ func TestCronAddTargetServerUsageErrors(t *testing.T) {
 		t.Run(tc.want+"/"+tc.server, func(t *testing.T) {
 			dir := stubCronDir(t)
 			stubCronAddSeams(t, "", nil)
-			t.Setenv("TMUX_PANE", "%12")
-			cronPaneSessionFn = func(context.Context, string, string) (string, error) {
-				t.Fatal("creator capture ran")
-				return "", nil
-			}
 			args := []string{"add", "x", "--every", "1h", "--target-server", tc.server, "-L", "work"}
 			if tc.explicit {
 				args = append(args, "--role", "conductor")

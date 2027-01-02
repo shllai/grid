@@ -18,8 +18,6 @@ import (
 
 	"grid/internal/codeserver"
 	"grid/internal/config"
-	"grid/internal/daemon"
-	"grid/internal/daemon/autostart"
 	"grid/internal/gui"
 	"grid/internal/hop"
 	"grid/internal/portpolicy"
@@ -234,430 +232,6 @@ func TestDoctorQuietFlagWiredThroughRoot(t *testing.T) {
 // NOTE (tmux safety): these tests use temp homes, stub executables, and
 // injected (pathEnv, lookPath) pairs only — no host PATH dependence, no tmux
 // execution.
-
-// doctorShimScript renders shim content whose embedded rk path names a REAL
-// stub binary in a temp dir — the check now stats the exec target, so a
-// healthy-install fixture must embed a path that exists (a literal
-// /opt/homebrew/bin/rk would read as the dangling-rk failure).
-func doctorShimScript(t *testing.T) string {
-	t.Helper()
-	return tmuxShimScript(writeStub(t, t.TempDir(), "rk", "#!/bin/sh\nexit 0\n", 0o755))
-}
-
-// installDoctorShim writes an rk-owned shim into the temp home plus a stub
-// "real tmux" in its own dir, returning the shim path and a pathEnv where the
-// stub sits behind the shims dir (the healthy installed layout).
-func installDoctorShim(t *testing.T, home string) (shim, pathEnv string) {
-	t.Helper()
-	shim = tmuxShimPath(home)
-	writeStub(t, filepath.Dir(shim), "tmux", doctorShimScript(t), 0o755)
-	realDir := t.TempDir()
-	writeStub(t, realDir, "tmux", stubTmuxContent, 0o755)
-	return shim, filepath.Dir(shim) + string(os.PathListSeparator) + realDir
-}
-
-func TestTmuxGuardShimCheckNotInstalled(t *testing.T) {
-	home := t.TempDir()
-	c := tmuxGuardShimCheck(home, "", func(string) (string, error) {
-		return "", os.ErrNotExist
-	})
-	if !c.OK {
-		t.Errorf("absent shim must be OK (optional), got %+v", c)
-	}
-	if !strings.Contains(c.Note, "not installed") {
-		t.Errorf("absent shim should carry a not-installed note, got %+v", c)
-	}
-}
-
-func TestTmuxGuardShimCheckBuiltinGuard(t *testing.T) {
-	t.Run("absent shim with guarded tmux on PATH", func(t *testing.T) {
-		home := t.TempDir()
-		guardedBin := writeStub(t, t.TempDir(), "tmux", "#!/bin/sh\necho 'tmux 3.8a-hk5'\n", 0o755)
-		c := tmuxGuardShimCheck(home, filepath.Dir(guardedBin), func(string) (string, error) {
-			return guardedBin, nil
-		})
-		if !c.OK {
-			t.Fatalf("built-in guard must be OK, got %+v", c)
-		}
-		if c.Name != "tmux guard" {
-			t.Errorf("Name = %q, want %q", c.Name, "tmux guard")
-		}
-		wantNote := "built-in (3.8a-hk5); PATH resolves directly to " + guardedBin
-		if c.Note != wantNote {
-			t.Errorf("Note = %q, want %q", c.Note, wantNote)
-		}
-	})
-
-	t.Run("absent shim with stock tmux on PATH reads as not installed", func(t *testing.T) {
-		home := t.TempDir()
-		stockBin := writeStub(t, t.TempDir(), "tmux", "#!/bin/sh\necho 'tmux 3.8a'\n", 0o755)
-		c := tmuxGuardShimCheck(home, filepath.Dir(stockBin), func(string) (string, error) {
-			return stockBin, nil
-		})
-		if !c.OK || !strings.Contains(c.Note, "not installed") {
-			t.Errorf("stock tmux with absent shim should read as not installed, got %+v", c)
-		}
-	})
-
-	t.Run("redundant rk-owned shim with guarded real tmux", func(t *testing.T) {
-		home := t.TempDir()
-		shim := tmuxShimPath(home)
-		writeStub(t, filepath.Dir(shim), "tmux", doctorShimScript(t), 0o755)
-		guardedDir := t.TempDir()
-		writeStub(t, guardedDir, "tmux", "#!/bin/sh\necho 'tmux 3.8a-hk5'\n", 0o755)
-		pathEnv := filepath.Dir(shim) + string(os.PathListSeparator) + guardedDir
-		c := tmuxGuardShimCheck(home, pathEnv, func(string) (string, error) { return shim, nil })
-		if !c.OK {
-			t.Fatalf("redundant shim on guarded tmux must be OK, got %+v", c)
-		}
-		if c.Name != "tmux guard" {
-			t.Errorf("Name = %q, want %q", c.Name, "tmux guard")
-		}
-		wantNote := "built-in (3.8a-hk5); redundant shim still at " + shim + " (run 'xk agent setup' to remove)"
-		if c.Note != wantNote {
-			t.Errorf("Note = %q, want %q", c.Note, wantNote)
-		}
-	})
-
-	t.Run("redundant marker-less tmux-guard regular shim with guarded real tmux", func(t *testing.T) {
-		home := t.TempDir()
-		shim := tmuxShimPath(home)
-		writeStub(t, filepath.Dir(shim), "tmux", "#!/bin/sh\nexec /opt/homebrew/bin/rk tmux-guard \"$@\"\n", 0o755)
-		guardedDir := t.TempDir()
-		writeStub(t, guardedDir, "tmux", "#!/bin/sh\necho 'tmux 3.8a-hk5'\n", 0o755)
-		pathEnv := filepath.Dir(shim) + string(os.PathListSeparator) + guardedDir
-		c := tmuxGuardShimCheck(home, pathEnv, func(string) (string, error) { return shim, nil })
-		if !c.OK {
-			t.Fatalf("redundant tmux-guard shim on guarded tmux must be OK, got %+v", c)
-		}
-		wantNote := "built-in (3.8a-hk5); redundant shim still at " + shim + " (run 'xk agent setup' to remove)"
-		if c.Note != wantNote {
-			t.Errorf("Note = %q, want %q", c.Note, wantNote)
-		}
-	})
-
-	t.Run("symlink to tmux-guard file is treated as non-HexoKit even with guarded tmux", func(t *testing.T) {
-		home := t.TempDir()
-		shim := tmuxShimPath(home)
-		if err := os.MkdirAll(filepath.Dir(shim), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		target := writeStub(t, home, "custom-tmux", "#!/bin/sh\nexec /opt/homebrew/bin/rk tmux-guard \"$@\"\n", 0o755)
-		if err := os.Symlink(target, shim); err != nil {
-			t.Fatal(err)
-		}
-		guardedDir := t.TempDir()
-		writeStub(t, guardedDir, "tmux", "#!/bin/sh\necho 'tmux 3.8a-hk5'\n", 0o755)
-		pathEnv := filepath.Dir(shim) + string(os.PathListSeparator) + guardedDir
-		c := tmuxGuardShimCheck(home, pathEnv, func(string) (string, error) { return shim, nil })
-		if !c.OK || !strings.Contains(c.Note, "non-HexoKit file") {
-			t.Errorf("symlink must read as non-HexoKit file, got %+v", c)
-		}
-	})
-
-	t.Run("unreadable file at shim path still fails even with guarded tmux", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("running as root — file permissions do not restrict reads")
-		}
-		home := t.TempDir()
-		shim := tmuxShimPath(home)
-		writeStub(t, filepath.Dir(shim), "tmux", doctorShimScript(t), 0o755)
-		if err := os.Chmod(shim, 0o111); err != nil {
-			t.Fatal(err)
-		}
-		guardedDir := t.TempDir()
-		writeStub(t, guardedDir, "tmux", "#!/bin/sh\necho 'tmux 3.8a-hk5'\n", 0o755)
-		c := tmuxGuardShimCheck(home, guardedDir, func(string) (string, error) { return shim, nil })
-		if c.OK || !strings.Contains(c.Hint, "permissions") {
-			t.Errorf("unreadable shim must still FAIL, got %+v", c)
-		}
-	})
-}
-
-// TestTmuxGuardShimCheckUnreadableFile pins the cycle-2 should-fix: an
-// existing-but-unreadable file at the shim path is NOT the optional
-// "not installed" state — exec.LookPath resolves it without read permission,
-// so it may be fronting (and killing) every tmux invocation. The check must
-// FAIL with a permissions hint instead of letting doctor exit 0.
-func TestTmuxGuardShimCheckUnreadableFile(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("running as root — file permissions do not restrict reads")
-	}
-	home := t.TempDir()
-	shim := tmuxShimPath(home)
-	writeStub(t, filepath.Dir(shim), "tmux", tmuxShimScript("/opt/homebrew/bin/rk"), 0o755)
-	// Executable but not readable: LookPath resolves it, os.ReadFile fails.
-	if err := os.Chmod(shim, 0o111); err != nil {
-		t.Fatal(err)
-	}
-	c := tmuxGuardShimCheck(home, "", func(string) (string, error) {
-		t.Fatal("lookPath must not be called for an unreadable file")
-		return "", nil
-	})
-	if c.OK {
-		t.Errorf("unreadable file at the shim path must FAIL, got %+v", c)
-	}
-	if !strings.Contains(c.Hint, "permissions") {
-		t.Errorf("hint should point at permissions, got %+v", c)
-	}
-	if !strings.Contains(c.Hint, shim) {
-		t.Errorf("hint should name the shim path, got %+v", c)
-	}
-}
-
-// TestTmuxGuardShimCheckMarkerlessFile pins half of must-fix #4: a marker-less
-// file at the shim path is a USER file, not an installed rk shim — the check
-// reads it as not-installed (OK + note), never as the guard being active.
-func TestTmuxGuardShimCheckMarkerlessFile(t *testing.T) {
-	home := t.TempDir()
-	shim := tmuxShimPath(home)
-	writeStub(t, filepath.Dir(shim), "tmux", "#!/bin/sh\n# my own wrapper\nexec /usr/bin/tmux \"$@\"\n", 0o755)
-	c := tmuxGuardShimCheck(home, "", func(string) (string, error) {
-		t.Fatal("lookPath must not be called for a marker-less file")
-		return "", nil
-	})
-	if !c.OK {
-		t.Errorf("marker-less file must read as not-installed (OK), got %+v", c)
-	}
-	if !strings.Contains(c.Note, "non-HexoKit file") {
-		t.Errorf("note should say a non-HexoKit file occupies the path, got %+v", c)
-	}
-}
-
-// TestTmuxGuardShimCheckDanglingRkPath pins the cycle-3 must-fix: an installed
-// shim whose EMBEDDED rk path no longer exists (the recorded brew rk→run-kit
-// rename incident — a zombie keg path baked into the shim) degrades EVERY tmux
-// command on the machine to a ~3s stall followed by an unguarded run — the
-// shim's probe budget covers a transient relink, not a permanent break — so
-// the check must FAIL with a re-install hint instead of vouching for the
-// install.
-func TestTmuxGuardShimCheckDanglingRkPath(t *testing.T) {
-	t.Run("embedded rk path missing", func(t *testing.T) {
-		home := t.TempDir()
-		shim := tmuxShimPath(home)
-		gone := filepath.Join(t.TempDir(), "rk") // never created — a dangling target
-		writeStub(t, filepath.Dir(shim), "tmux", tmuxShimScript(gone), 0o755)
-		c := tmuxGuardShimCheck(home, "", func(string) (string, error) {
-			t.Fatal("lookPath must not be called when the embedded rk is dangling")
-			return "", nil
-		})
-		if c.OK {
-			t.Errorf("shim exec'ing a missing rk binary must FAIL, got %+v", c)
-		}
-		if !strings.Contains(c.Hint, gone) {
-			t.Errorf("hint should name the dangling path %q, got %+v", gone, c)
-		}
-		if !strings.Contains(c.Hint, "xk agent setup") {
-			t.Errorf("hint should carry the re-install remedy `xk agent setup`, got %+v", c)
-		}
-	})
-
-	t.Run("no parseable exec target", func(t *testing.T) {
-		home := t.TempDir()
-		shim := tmuxShimPath(home)
-		// Marker-owned (rk's artifact) but the exec line was mangled by hand —
-		// there is no target to stat, and the shim cannot work.
-		content := "#!/bin/sh\n# " + tmuxShimMarker + "\n"
-		writeStub(t, filepath.Dir(shim), "tmux", content, 0o755)
-		c := tmuxGuardShimCheck(home, "", func(string) (string, error) {
-			t.Fatal("lookPath must not be called when the shim has no exec target")
-			return "", nil
-		})
-		if c.OK {
-			t.Errorf("shim with no parseable exec target must FAIL, got %+v", c)
-		}
-		if !strings.Contains(c.Hint, "xk agent setup") {
-			t.Errorf("hint should carry the re-install remedy `xk agent setup`, got %+v", c)
-		}
-	})
-
-	// The PR-review should-fix: bare os.Stat existence is not enough — a
-	// directory or a non-executable file at the embedded target breaks every
-	// shimmed tmux invocation exactly like a missing binary, so both must
-	// FAIL instead of reading as a healthy install.
-	t.Run("embedded rk path is a directory", func(t *testing.T) {
-		home := t.TempDir()
-		shim := tmuxShimPath(home)
-		writeStub(t, filepath.Dir(shim), "tmux", tmuxShimScript(t.TempDir()), 0o755)
-		c := tmuxGuardShimCheck(home, "", func(string) (string, error) {
-			t.Fatal("lookPath must not be called when the embedded rk is a directory")
-			return "", nil
-		})
-		if c.OK {
-			t.Errorf("shim exec'ing a directory must FAIL, got %+v", c)
-		}
-		if !strings.Contains(c.Hint, "not an executable file") {
-			t.Errorf("hint should say the target is not an executable file, got %+v", c)
-		}
-		if !strings.Contains(c.Hint, "xk agent setup") {
-			t.Errorf("hint should carry the re-install remedy `xk agent setup`, got %+v", c)
-		}
-	})
-
-	t.Run("embedded rk path not executable", func(t *testing.T) {
-		home := t.TempDir()
-		shim := tmuxShimPath(home)
-		target := writeStub(t, t.TempDir(), "rk", "#!/bin/sh\nexit 0\n", 0o644)
-		writeStub(t, filepath.Dir(shim), "tmux", tmuxShimScript(target), 0o755)
-		c := tmuxGuardShimCheck(home, "", func(string) (string, error) {
-			t.Fatal("lookPath must not be called when the embedded rk is not executable")
-			return "", nil
-		})
-		if c.OK {
-			t.Errorf("shim exec'ing a non-executable file must FAIL, got %+v", c)
-		}
-		if !strings.Contains(c.Hint, "not an executable file") {
-			t.Errorf("hint should say the target is not an executable file, got %+v", c)
-		}
-		if !strings.Contains(c.Hint, "xk agent setup") {
-			t.Errorf("hint should carry the re-install remedy `xk agent setup`, got %+v", c)
-		}
-	})
-}
-
-// oldGenerationDoctorShim renders the PRE-move shim content (steady-state exec
-// `…" tmux-guard "$@"`) for the given rk path. Installed shims carry the
-// literal frozen at install time, so doctor must keep verifying this form
-// forever.
-func oldGenerationDoctorShim(t *testing.T, rkPath string) string {
-	t.Helper()
-	old := strings.Replace(tmuxShimScript(rkPath),
-		`exec "`+rkPath+`" mux guard "$@"`,
-		`exec "`+rkPath+`" tmux-guard "$@"`, 1)
-	if !strings.Contains(old, `" tmux-guard "$@"`) {
-		t.Fatal("old-generation fixture is malformed — tmuxShimScript no longer matches the replaced exec line")
-	}
-	return old
-}
-
-// TestTmuxGuardShimCheckBothGenerations pins generation parity: tmuxShimExecTarget's
-// first-quoted-value parse is generation-agnostic, so old- and new-form shims
-// report identically across the healthy, dangling-target, and
-// unparseable-exec-target states.
-func TestTmuxGuardShimCheckBothGenerations(t *testing.T) {
-	liveRk := writeStub(t, t.TempDir(), "rk", "#!/bin/sh\nexit 0\n", 0o755)
-	danglingRk := filepath.Join(t.TempDir(), "rk") // never created
-
-	generations := map[string]func(t *testing.T, rkPath string) string{
-		"old form (tmux-guard exec)": oldGenerationDoctorShim,
-		"new form (mux guard exec)": func(_ *testing.T, rkPath string) string {
-			return tmuxShimScript(rkPath)
-		},
-	}
-
-	for gen, render := range generations {
-		t.Run(gen, func(t *testing.T) {
-			// The exec target parse reads the embedded rk path out of BOTH
-			// forms — every shim state builds on it.
-			if got := tmuxShimExecTarget(render(t, liveRk)); got != liveRk {
-				t.Errorf("tmuxShimExecTarget = %q, want %q", got, liveRk)
-			}
-
-			t.Run("healthy install", func(t *testing.T) {
-				home := t.TempDir()
-				shim := tmuxShimPath(home)
-				writeStub(t, filepath.Dir(shim), "tmux", render(t, liveRk), 0o755)
-				realDir := t.TempDir()
-				writeStub(t, realDir, "tmux", stubTmuxContent, 0o755)
-				pathEnv := filepath.Dir(shim) + string(os.PathListSeparator) + realDir
-				c := tmuxGuardShimCheck(home, pathEnv, func(string) (string, error) { return shim, nil })
-				if !c.OK {
-					t.Errorf("healthy %s shim must be OK, got %+v", gen, c)
-				}
-				if !strings.Contains(c.Note, "resolves tmux to the shim") {
-					t.Errorf("expected the resolves-to-shim note, got %+v", c)
-				}
-			})
-
-			t.Run("dangling embedded target", func(t *testing.T) {
-				home := t.TempDir()
-				shim := tmuxShimPath(home)
-				writeStub(t, filepath.Dir(shim), "tmux", render(t, danglingRk), 0o755)
-				c := tmuxGuardShimCheck(home, "", func(string) (string, error) { return shim, nil })
-				if c.OK {
-					t.Errorf("a dangling embedded rk path must FAIL, got %+v", c)
-				}
-				if !strings.Contains(c.Hint, danglingRk) || !strings.Contains(c.Hint, "xk agent setup") {
-					t.Errorf("hint should name the dangling path and the re-install remedy, got %+v", c)
-				}
-			})
-
-			t.Run("unparseable exec target", func(t *testing.T) {
-				home := t.TempDir()
-				shim := tmuxShimPath(home)
-				content := "#!/bin/sh\n# " + tmuxShimMarker + "\n"
-				writeStub(t, filepath.Dir(shim), "tmux", content, 0o755)
-				c := tmuxGuardShimCheck(home, "", func(string) (string, error) { return shim, nil })
-				if c.OK {
-					t.Errorf("an unparseable exec target must FAIL, got %+v", c)
-				}
-				if !strings.Contains(c.Hint, "xk agent setup") {
-					t.Errorf("hint should carry the re-install remedy `xk agent setup`, got %+v", c)
-				}
-			})
-		})
-	}
-}
-
-func TestTmuxGuardShimCheckResolvesToShim(t *testing.T) {
-	home := t.TempDir()
-	shim, pathEnv := installDoctorShim(t, home)
-	c := tmuxGuardShimCheck(home, pathEnv, func(string) (string, error) { return shim, nil })
-	if !c.OK {
-		t.Errorf("shim-resolving PATH with a real tmux behind it must be OK, got %+v", c)
-	}
-	if !strings.Contains(c.Note, "resolves tmux to the shim") {
-		t.Errorf("expected a resolves-to-shim note, got %+v", c)
-	}
-}
-
-// TestTmuxGuardShimCheckNoRealTmuxBehindShim pins the other half of must-fix
-// #4: tmux resolving to the shim is NOT enough — with no real tmux behind it,
-// every guarded call dies at exec time, so the check must FAIL.
-func TestTmuxGuardShimCheckNoRealTmuxBehindShim(t *testing.T) {
-	home := t.TempDir()
-	shim := tmuxShimPath(home)
-	writeStub(t, filepath.Dir(shim), "tmux", doctorShimScript(t), 0o755)
-	// pathEnv carries ONLY the shims dir — nothing behind the shim.
-	c := tmuxGuardShimCheck(home, filepath.Dir(shim), func(string) (string, error) { return shim, nil })
-	if c.OK {
-		t.Errorf("shim with no real tmux behind it must FAIL, got %+v", c)
-	}
-	if !strings.Contains(c.Hint, "no real tmux") {
-		t.Errorf("hint should name the missing real tmux, got %+v", c)
-	}
-}
-
-func TestTmuxGuardShimCheckPathRegression(t *testing.T) {
-	home := t.TempDir()
-	shim, pathEnv := installDoctorShim(t, home)
-	_ = shim
-
-	t.Run("resolves elsewhere", func(t *testing.T) {
-		other := filepath.Join(t.TempDir(), "tmux")
-		if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		c := tmuxGuardShimCheck(home, pathEnv, func(string) (string, error) { return other, nil })
-		if c.OK {
-			t.Errorf("PATH resolving tmux elsewhere must FAIL, got %+v", c)
-		}
-		if !strings.Contains(c.Hint, "rk tmux guard") {
-			t.Errorf("hint should point at the PATH block, got %+v", c)
-		}
-	})
-
-	t.Run("no tmux on PATH at all", func(t *testing.T) {
-		c := tmuxGuardShimCheck(home, pathEnv, func(string) (string, error) { return "", os.ErrNotExist })
-		if c.OK {
-			t.Errorf("installed shim with no PATH resolution must FAIL, got %+v", c)
-		}
-		if c.Hint == "" {
-			t.Errorf("failure must carry a hint, got %+v", c)
-		}
-	})
-}
-
 // TestTmuxVersionCheckNoteShapes pins the three version-note shapes: the
 // plain version at/above the floor, the shared below-floor message (WARN —
 // the row stays OK, mirroring the code-server precedent), and no note for an
@@ -667,7 +241,6 @@ func TestTmuxVersionCheckNoteShapes(t *testing.T) {
 		orig := tmuxVersionProbe
 		tmuxVersionProbe = func(context.Context) (tmux.Version, bool) { return v, known }
 		t.Cleanup(func() { tmuxVersionProbe = orig })
-		stubDriftSeams(t, nil, nil)
 	}
 
 	t.Run("at or above floor carries the plain version", func(t *testing.T) {
@@ -706,138 +279,6 @@ func TestTmuxVersionCheckNoteShapes(t *testing.T) {
 		c := tmuxVersionCheck()
 		if !c.OK || c.Note != "" {
 			t.Errorf("unknown version must be OK with an empty note, got %+v", c)
-		}
-	})
-}
-
-// stubDriftSeams substitutes the drift-sweep seams for a test: servers is the
-// enumeration result (nil = no live servers) and versions maps server name to
-// its probed version (a missing key reads as unknown).
-func stubDriftSeams(t *testing.T, servers []string, versions map[string]tmux.Version) {
-	t.Helper()
-	origList, origProbe := tmuxServerList, tmuxServerVersionProbe
-	tmuxServerList = func(context.Context) ([]string, error) { return servers, nil }
-	tmuxServerVersionProbe = func(_ context.Context, server string) (tmux.Version, bool) {
-		v, ok := versions[server]
-		return v, ok
-	}
-	t.Cleanup(func() { tmuxServerList, tmuxServerVersionProbe = origList, origProbe })
-}
-
-// TestTmuxVersionCheckDriftNotes pins the drift-note shapes: a strictly-older
-// TestTmuxVersionCheckDriftNotes pins the concise drift-summary shapes: one or
-// more strictly-older running servers collapse into one [WARN] summary clause
-// pointing at `xk mux upgrade-tmux --all`; equal, newer, suffix-only, and
-// unknown server versions contribute nothing and keep Warn=false; enumeration
-// errors and an unknown binary skip the sweep; the row stays OK in every branch.
-func TestTmuxVersionCheckDriftNotes(t *testing.T) {
-	stubBinary := func(v tmux.Version, known bool) {
-		orig := tmuxVersionProbe
-		tmuxVersionProbe = func(context.Context) (tmux.Version, bool) { return v, known }
-		t.Cleanup(func() { tmuxVersionProbe = orig })
-	}
-	binary := tmux.Version{Major: 3, Minor: 8, Fork: 3, Raw: "3.8a-hk3"}
-
-	t.Run("older server collapses into a concise WARN summary after the plain version", func(t *testing.T) {
-		stubBinary(binary, true)
-		stubDriftSeams(t, []string{"default"}, map[string]tmux.Version{
-			"default": {Major: 3, Minor: 8, Fork: 0, Raw: "3.8a"},
-		})
-		c := tmuxVersionCheck()
-		if !c.OK || !c.Warn {
-			t.Errorf("older server must stay OK with Warn=true, got %+v", c)
-		}
-		want := "3.8a-hk3; 1 running server(s) on older tmux (default: 3.8a) — upgrade at a quiet moment with: xk mux upgrade-tmux --all"
-		if c.Note != want {
-			t.Errorf("note = %q, want %q", c.Note, want)
-		}
-	})
-
-	t.Run("multiple older servers collapse into one concise summary line", func(t *testing.T) {
-		stubBinary(binary, true)
-		stubDriftSeams(t, []string{"alpha", "beta", "gamma", daemon.ServerSocket}, map[string]tmux.Version{
-			"alpha":             {Major: 3, Minor: 8, Fork: 0, Raw: "3.8a"},
-			"beta":              {Major: 3, Minor: 8, Fork: 0, Raw: "3.8a"},
-			"gamma":             {Major: 3, Minor: 8, Fork: 3, Raw: "3.8a-hk3"}, // current — skipped
-			daemon.ServerSocket: {Major: 3, Minor: 8, Fork: 1, Raw: "3.8a-hk1"},
-		})
-		c := tmuxVersionCheck()
-		if !c.OK || !c.Warn {
-			t.Errorf("multi-server drift must be OK+Warn, got %+v", c)
-		}
-		want := "3.8a-hk3; 3 running server(s) on older tmux (alpha: 3.8a, beta: 3.8a, grid-daemon: 3.8a-hk1) — upgrade at a quiet moment with: xk mux upgrade-tmux --all"
-		if c.Note != want {
-			t.Errorf("note = %q, want %q", c.Note, want)
-		}
-	})
-
-	t.Run("only strictly-older servers drift in a mixed sweep", func(t *testing.T) {
-		stock := tmux.Version{Major: 3, Minor: 8, Raw: "3.8a"}
-		stubBinary(stock, true)
-		stubDriftSeams(t, []string{"default", daemon.ServerSocket, "rk-fresh"}, map[string]tmux.Version{
-			"default":           {Major: 3, Minor: 8, Raw: "3.8"}, // suffix-only difference — no drift
-			daemon.ServerSocket: {Major: 3, Minor: 2, Raw: "3.2a"},
-			"rk-fresh":          {Major: 4, Minor: 0, Raw: "4.0"}, // server ahead — no drift
-		})
-		c := tmuxVersionCheck()
-		if !c.OK || !c.Warn {
-			t.Errorf("drift row must be OK+Warn, got %+v", c)
-		}
-		want := "3.8a; 1 running server(s) on older tmux (grid-daemon: 3.2a) — upgrade at a quiet moment with: xk mux upgrade-tmux --all"
-		if c.Note != want {
-			t.Errorf("note = %q, want %q", c.Note, want)
-		}
-	})
-
-	t.Run("unknown server version is silently skipped without Warn", func(t *testing.T) {
-		stubBinary(binary, true)
-		stubDriftSeams(t, []string{"default"}, nil)
-		c := tmuxVersionCheck()
-		if !c.OK || c.Warn || c.Note != "3.8a-hk3" {
-			t.Errorf("got %+v, want OK=true Warn=false note=%q", c, "3.8a-hk3")
-		}
-	})
-
-	t.Run("enumeration error leaves the base note unchanged without Warn", func(t *testing.T) {
-		stubBinary(binary, true)
-		stubDriftSeams(t, nil, nil)
-		origList := tmuxServerList
-		tmuxServerList = func(context.Context) ([]string, error) { return nil, fmt.Errorf("socket dir unreadable") }
-		t.Cleanup(func() { tmuxServerList = origList })
-		c := tmuxVersionCheck()
-		if !c.OK || c.Warn || c.Note != "3.8a-hk3" {
-			t.Errorf("enumeration error must degrade to the base note, got %+v", c)
-		}
-	})
-
-	t.Run("unknown binary version skips the sweep entirely", func(t *testing.T) {
-		stubBinary(tmux.Version{}, false)
-		origList := tmuxServerList
-		tmuxServerList = func(context.Context) ([]string, error) {
-			t.Error("server enumeration must not run when the binary version is unknown")
-			return nil, nil
-		}
-		t.Cleanup(func() { tmuxServerList = origList })
-		c := tmuxVersionCheck()
-		if !c.OK || c.Warn || c.Note != "" {
-			t.Errorf("unknown binary must keep today's empty-note row, got %+v", c)
-		}
-	})
-
-	t.Run("drift appends after the below-floor upgrade message with Warn", func(t *testing.T) {
-		below := tmux.Version{Major: 3, Minor: 3, Raw: "3.3"}
-		stubBinary(below, true)
-		stubDriftSeams(t, []string{"default"}, map[string]tmux.Version{
-			"default": {Major: 3, Minor: 1, Raw: "3.1"},
-		})
-		c := tmuxVersionCheck()
-		if !c.OK || !c.Warn {
-			t.Errorf("below-floor + drift must stay OK with Warn=true, got %+v", c)
-		}
-		want := tmux.UpgradeHint(runtime.GOOS, exec.LookPath, "3.3") +
-			"; 1 running server(s) on older tmux (default: 3.1) — upgrade at a quiet moment with: xk mux upgrade-tmux --all"
-		if c.Note != want {
-			t.Errorf("note = %q, want %q", c.Note, want)
 		}
 	})
 }
@@ -957,7 +398,6 @@ func TestTmuxVersionCheckNoteSurvivesJSON(t *testing.T) {
 		return tmux.Version{Major: 3, Minor: 8, Raw: "3.8a"}, true
 	}
 	t.Cleanup(func() { tmuxVersionProbe = orig })
-	stubDriftSeams(t, nil, nil)
 
 	data, err := json.Marshal(doctorReport{OK: true, Checks: []doctorCheck{tmuxVersionCheck()}})
 	if err != nil {
@@ -988,191 +428,15 @@ func TestDoctorFailRowWording(t *testing.T) {
 		t.Errorf("absence-style [FAIL] label = %q, want %q", got, "tmux not found")
 	}
 	home := t.TempDir()
-	shim := tmuxShimPath(home)
-	writeStub(t, filepath.Dir(shim), "tmux", doctorShimScript(t), 0o755)
-	c := tmuxGuardShimCheck(home, "", func(string) (string, error) { return "", os.ErrNotExist })
+	writeStub(t, rkShimsDir(home), browserShimName, browserShimScript(filepath.Join(home, "missing"), browserMarker, false), 0o755)
+	c := browserShimCheck(home, "", func(string) (string, error) { return "", os.ErrNotExist }, func(string) string { return browserShimName })
 	if c.OK {
 		t.Fatalf("expected a failing shim check, got %+v", c)
 	}
-	if got := doctorFailLabel(c); got != "tmux guard" {
-		t.Errorf("shim [FAIL] label = %q, want %q", got, "tmux guard")
+	if got := doctorFailLabel(c); got != "browser opener shims" {
+		t.Errorf("shim [FAIL] label = %q, want %q", got, "browser opener shims")
 	}
 }
-
-// stubEphemeralSeam substitutes the ephemeral-servers enumeration seam for a
-// test: marked is the returned name set (nil = none), err the enumeration
-// failure to inject.
-func stubEphemeralSeam(t *testing.T, marked []string, err error) {
-	t.Helper()
-	orig := ephemeralServersList
-	ephemeralServersList = func(context.Context) ([]string, error) { return marked, err }
-	t.Cleanup(func() { ephemeralServersList = orig })
-}
-
-// TestEphemeralServersCheckBranches pins the three row shapes: a nonzero count
-// carries the reap hint, zero reads as the quiet "none", and an enumeration
-// failure degrades to an OK row naming the skip — the row is always OK-shaped
-// (informational, never a verdict flipper).
-func TestEphemeralServersCheckBranches(t *testing.T) {
-	t.Run("nonzero count carries the reap hint", func(t *testing.T) {
-		stubEphemeralSeam(t, []string{"scratch-a", "scratch-b"}, nil)
-		c := ephemeralServersCheck()
-		if !c.OK {
-			t.Errorf("nonzero count must stay OK, got %+v", c)
-		}
-		want := "2 live server(s) marked " + tmux.EphemeralOption + " — sweep with `xk mux reap --ephemeral`"
-		if c.Note != want {
-			t.Errorf("note = %q, want %q", c.Note, want)
-		}
-	})
-
-	t.Run("zero reads as none", func(t *testing.T) {
-		stubEphemeralSeam(t, nil, nil)
-		c := ephemeralServersCheck()
-		if !c.OK || c.Note != "none" {
-			t.Errorf("zero must be OK with note %q, got %+v", "none", c)
-		}
-	})
-
-	t.Run("enumeration error degrades to a skip note", func(t *testing.T) {
-		stubEphemeralSeam(t, nil, fmt.Errorf("socket dir unreadable"))
-		c := ephemeralServersCheck()
-		if !c.OK {
-			t.Errorf("enumeration error must never fail the row, got %+v", c)
-		}
-		if !strings.Contains(c.Note, "skipped") || !strings.Contains(c.Note, "socket dir unreadable") {
-			t.Errorf("note = %q, want a skip note naming the failure", c.Note)
-		}
-	})
-}
-
-// TestEphemeralServersCheckNeverFlipsVerdict proves the appended check cannot
-// change the overall report verdict: with every seam stubbed healthy and two
-// marked servers, runDoctorChecks stays OK and the row is present.
-func TestEphemeralServersCheckNeverFlipsVerdict(t *testing.T) {
-	stubEphemeralSeam(t, []string{"scratch"}, nil)
-	found := false
-	for _, c := range runDoctorChecks().Checks {
-		if c.Name == "ephemeral servers" {
-			found = true
-			if !c.OK {
-				t.Errorf("ephemeral servers row must always be OK-shaped, got %+v", c)
-			}
-		}
-	}
-	if !found {
-		t.Error("runDoctorChecks must append the ephemeral servers row unconditionally")
-	}
-}
-
-// stubLegacyScan substitutes the legacy-options scan seam for a test: results
-// is the per-server tally (nil = none), err the enumeration failure to inject.
-func stubLegacyScan(t *testing.T, results []legacyOptionsScanResult, err error) {
-	t.Helper()
-	orig := legacyOptionsScan
-	legacyOptionsScan = func(context.Context) ([]legacyOptionsScanResult, error) { return results, err }
-	t.Cleanup(func() { legacyOptionsScan = orig })
-}
-
-// TestLegacyOptionsCheckBranches pins the four note shapes: a clean fleet
-// reads "none", dirty servers carry the sweep remediation, external servers
-// get the never-rewritten suffix, and an enumeration failure degrades to an
-// OK row naming the skip — the row is always OK-shaped (informational, never
-// a verdict flipper).
-func TestLegacyOptionsCheckBranches(t *testing.T) {
-	t.Run("clean fleet reads none", func(t *testing.T) {
-		stubLegacyScan(t, []legacyOptionsScanResult{{Server: "a", Count: 0, Managed: true}}, nil)
-		c := legacyOptionsCheck()
-		if !c.OK || c.Note != "none" {
-			t.Errorf("clean fleet must be OK with note %q, got %+v", "none", c)
-		}
-	})
-
-	t.Run("dirty servers carry the sweep remediation", func(t *testing.T) {
-		stubLegacyScan(t, []legacyOptionsScanResult{
-			{Server: "a", Count: 2, Managed: true},
-			{Server: "b", Count: 1, Managed: true},
-			{Server: "c", Count: 0, Managed: true},
-		}, nil)
-		c := legacyOptionsCheck()
-		if !c.OK {
-			t.Errorf("dirty servers must stay OK, got %+v", c)
-		}
-		want := "2 server(s) still carry legacy option names (@color/@session_color) — attach from the dashboard or run `xk mux adopt <server>` to sweep"
-		if c.Note != want {
-			t.Errorf("note = %q, want %q", c.Note, want)
-		}
-	})
-
-	t.Run("external servers get the never-rewritten suffix", func(t *testing.T) {
-		stubLegacyScan(t, []legacyOptionsScanResult{
-			{Server: "a", Count: 1, Managed: true},
-			{Server: "b", Count: 3, Managed: false},
-		}, nil)
-		c := legacyOptionsCheck()
-		if !c.OK {
-			t.Errorf("must stay OK, got %+v", c)
-		}
-		if !strings.Contains(c.Note, "2 server(s)") || !strings.Contains(c.Note, ", of which 1 external — HexoKit will not rewrite those") {
-			t.Errorf("note = %q, want the external suffix", c.Note)
-		}
-	})
-
-	t.Run("enumeration error degrades to a skip note", func(t *testing.T) {
-		stubLegacyScan(t, nil, fmt.Errorf("socket dir unreadable"))
-		c := legacyOptionsCheck()
-		if !c.OK {
-			t.Errorf("enumeration error must never fail the row, got %+v", c)
-		}
-		if !strings.Contains(c.Note, "skipped") || !strings.Contains(c.Note, "socket dir unreadable") {
-			t.Errorf("note = %q, want a skip note naming the failure", c.Note)
-		}
-	})
-
-}
-
-// TestLegacyOptionsCheckNeverFlipsVerdict proves the appended row cannot
-// change the overall report verdict: with a dirty server in the scan,
-// runDoctorChecks stays OK and the row is present.
-func TestLegacyOptionsCheckNeverFlipsVerdict(t *testing.T) {
-	stubLegacyScan(t, []legacyOptionsScanResult{{Server: "a", Count: 5, Managed: true}}, nil)
-	found := false
-	for _, c := range runDoctorChecks().Checks {
-		if c.Name == "legacy tmux options" {
-			found = true
-			if !c.OK {
-				t.Errorf("legacy tmux options row must always be OK-shaped, got %+v", c)
-			}
-		}
-	}
-	if !found {
-		t.Error("runDoctorChecks must append the legacy tmux options row unconditionally")
-	}
-}
-
-// TestLegacyOptionsScanSkipsFailingServer: the default scan skips a server
-// whose per-server probes fail and still counts the rest (a socket dying
-// mid-scan must not abort the whole row). Drives the production scan through
-// the shared tmuxServerList seam; CountLegacyOptions/IsManagedServer fail on
-// the dead name, the live one enumerates clean.
-func TestLegacyOptionsScanSkipsFailingServer(t *testing.T) {
-	orig := tmuxServerList
-	tmuxServerList = func(context.Context) ([]string, error) {
-		return []string{"rk-doctor-dead-definitely-not-live", "grid-daemon"}, nil
-	}
-	t.Cleanup(func() { tmuxServerList = orig })
-
-	results, err := realLegacyOptionsScan(context.Background())
-	if err != nil {
-		t.Fatalf("scan errored on a dead server: %v — a failing server must be skipped", err)
-	}
-	for _, r := range results {
-		if r.Server == "rk-doctor-dead-definitely-not-live" {
-			t.Errorf("results = %+v — the dead server must be skipped, not counted", results)
-		}
-	}
-}
-
 // TestCodeServerCheckAbsentBinaryIsWarnNotFail proves the daemon-managed
 // editor's doctor row never fails the report (260811-a2bo): an absent binary
 // is the WARN case — OK with a remediation note — matching daemon start's
@@ -1197,7 +461,7 @@ func TestCodeServerCheckAbsentBinaryIsWarnNotFail(t *testing.T) {
 	if !strings.Contains(c.Note, "not installed") || !strings.Contains(c.Note, ":3939") {
 		t.Errorf("note = %q, want remediation + resolved port", c.Note)
 	}
-	if !strings.Contains(c.Note, "xk code-server install") {
+	if !strings.Contains(c.Note, "grid code-server install") {
 		t.Errorf("note = %q, want the rk-managed install hint", c.Note)
 	}
 	if strings.Contains(c.Note, "brew") {
@@ -1318,161 +582,6 @@ func TestRemovedEnvCheckRKSSHHost(t *testing.T) {
 	})
 }
 
-// --- tmux config row ----------------------------------------------------------
-
-// withManagedDefaultConfig points DefaultConfigPath at a temp dir and forces
-// the managed (non-user-owned) resolution fact for the test's duration.
-func withManagedDefaultConfig(t *testing.T) string {
-	t.Helper()
-	origPath := tmux.DefaultConfigPath
-	dest := filepath.Join(t.TempDir(), ".config", "run-kit", "tmux.conf")
-	tmux.DefaultConfigPath = dest
-	t.Cleanup(func() { tmux.DefaultConfigPath = origPath })
-	origOwned := tmuxUserOwnedPath
-	tmuxUserOwnedPath = func() bool { return false }
-	t.Cleanup(func() { tmuxUserOwnedPath = origOwned })
-	// Keep the legacy-probe home away from any real ~/.rk/tmux.conf.
-	t.Setenv("HOME", t.TempDir())
-	return dest
-}
-
-// TestTmuxConfigCheckStates pins the five drift-row shapes plus the unreadable
-// degradation: the row is always OK (informational posture — it must never
-// flip the verdict) and every note names its state.
-func TestTmuxConfigCheckStates(t *testing.T) {
-	t.Run("user-owned when tmux_conf redirects the path", func(t *testing.T) {
-		orig := tmuxUserOwnedPath
-		tmuxUserOwnedPath = func() bool { return true }
-		t.Cleanup(func() { tmuxUserOwnedPath = orig })
-		c := tmuxConfigCheck()
-		if !c.OK {
-			t.Errorf("user-owned row must stay OK, got %+v", c)
-		}
-		if !strings.Contains(c.Note, "user-owned") {
-			t.Errorf("note = %q, want the user-owned report (no drift analysis)", c.Note)
-		}
-	})
-
-	t.Run("managed current", func(t *testing.T) {
-		withManagedDefaultConfig(t)
-		orig := tmuxConfigClassify
-		tmuxConfigClassify = func(string) (tmux.ConfState, error) { return tmux.ConfManagedCurrent, nil }
-		t.Cleanup(func() { tmuxConfigClassify = orig })
-		c := tmuxConfigCheck()
-		if !c.OK || !strings.Contains(c.Note, "managed, current") {
-			t.Errorf("current row = %+v, want OK + 'managed, current'", c)
-		}
-	})
-
-	t.Run("managed stale names the daemon-start refresh with the pane caveat", func(t *testing.T) {
-		withManagedDefaultConfig(t)
-		orig := tmuxConfigClassify
-		tmuxConfigClassify = func(string) (tmux.ConfState, error) { return tmux.ConfManagedStale, nil }
-		t.Cleanup(func() { tmuxConfigClassify = orig })
-		c := tmuxConfigCheck()
-		if !c.OK || !strings.Contains(c.Note, "stale") || !strings.Contains(c.Note, "next daemon start") {
-			t.Errorf("stale row = %+v, want OK + refresh note", c)
-		}
-		if !strings.Contains(c.Note, "panes created after") {
-			t.Errorf("stale note must carry the history-limit pane-creation caveat, got %q", c.Note)
-		}
-	})
-
-	t.Run("hand-edited carries the migration recipe", func(t *testing.T) {
-		withManagedDefaultConfig(t)
-		orig := tmuxConfigClassify
-		tmuxConfigClassify = func(string) (tmux.ConfState, error) { return tmux.ConfHandEdited, nil }
-		t.Cleanup(func() { tmuxConfigClassify = orig })
-		c := tmuxConfigCheck()
-		if !c.OK {
-			t.Errorf("hand-edited row must stay OK, got %+v", c)
-		}
-		if !strings.Contains(c.Note, "tmux.d/user.conf") || !strings.Contains(c.Note, "xk mux init-conf --force") {
-			t.Errorf("note = %q, want the recipe (user.conf + init-conf --force)", c.Note)
-		}
-	})
-
-	t.Run("missing reports the scaffold trigger", func(t *testing.T) {
-		withManagedDefaultConfig(t)
-		orig := tmuxConfigClassify
-		tmuxConfigClassify = func(string) (tmux.ConfState, error) { return tmux.ConfMissing, nil }
-		t.Cleanup(func() { tmuxConfigClassify = orig })
-		c := tmuxConfigCheck()
-		if !c.OK || !strings.Contains(c.Note, "daemon start") {
-			t.Errorf("missing row = %+v, want OK + scaffold note", c)
-		}
-	})
-
-	t.Run("classifier error degrades to an OK note", func(t *testing.T) {
-		withManagedDefaultConfig(t)
-		orig := tmuxConfigClassify
-		tmuxConfigClassify = func(string) (tmux.ConfState, error) { return tmux.ConfMissing, fmt.Errorf("permission denied") }
-		t.Cleanup(func() { tmuxConfigClassify = orig })
-		c := tmuxConfigCheck()
-		if !c.OK || !strings.Contains(c.Note, "permission denied") {
-			t.Errorf("unreadable row = %+v, want OK + note naming the failure", c)
-		}
-	})
-
-	t.Run("un-migrated legacy conf carries the recipe naming the old path", func(t *testing.T) {
-		withManagedDefaultConfig(t)
-		// The legacy probe reads $HOME/.rk/tmux.conf directly (doctor is
-		// read-only — it never migrates).
-		home := os.Getenv("HOME")
-		legacy := filepath.Join(home, ".rk", "tmux.conf")
-		if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(legacy, []byte("# hand-tuned\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		orig := tmuxConfigClassify
-		tmuxConfigClassify = func(string) (tmux.ConfState, error) { return tmux.ConfManagedCurrent, nil }
-		t.Cleanup(func() { tmuxConfigClassify = orig })
-		c := tmuxConfigCheck()
-		if !c.OK {
-			t.Errorf("legacy-path row must stay OK, got %+v", c)
-		}
-		if !strings.Contains(c.Note, legacy) {
-			t.Errorf("note = %q, want the recipe naming the old path %q", c.Note, legacy)
-		}
-		if !strings.Contains(c.Note, "xk mux init-conf --force") {
-			t.Errorf("note = %q, want the init-conf --force recipe", c.Note)
-		}
-	})
-}
-
-// TestTmuxConfigCheckNeverFlipsVerdict proves the row cannot change the
-// overall report verdict: with a hand-edited managed file (the worst drift
-// state), runDoctorChecks still appends an OK row.
-func TestTmuxConfigCheckNeverFlipsVerdict(t *testing.T) {
-	withManagedDefaultConfig(t)
-	orig := tmuxConfigClassify
-	tmuxConfigClassify = func(string) (tmux.ConfState, error) { return tmux.ConfHandEdited, nil }
-	t.Cleanup(func() { tmuxConfigClassify = orig })
-
-	found := false
-	for _, c := range runDoctorChecks().Checks {
-		if c.Name == "tmux config" {
-			found = true
-			if !c.OK {
-				t.Errorf("tmux config row must always be OK-shaped, got %+v", c)
-			}
-		}
-	}
-	if !found {
-		t.Error("runDoctorChecks must append the tmux config row unconditionally")
-	}
-}
-
-// --- ~/.rk row ---------------------------------------------------------------
-
-
-
-// --- legacy run-kit homes rows --------------------------------------------------
-
-
-
 // --- code bridge row ----------------------------------------------------------
 
 // writeBridgeFixture plants an installed rk-code-bridge extension of the given
@@ -1505,7 +614,7 @@ func TestCodeBridgeCheckNotInstalled(t *testing.T) {
 	if !c.OK {
 		t.Errorf("not-installed row must stay OK, got %+v", c)
 	}
-	if c.Note != "not installed — run xk code-server install" {
+	if c.Note != "not installed — run grid code-server install" {
 		t.Errorf("note = %q, want the install remediation", c.Note)
 	}
 }
@@ -1530,7 +639,7 @@ func TestCodeBridgeCheckBundledNewer(t *testing.T) {
 	dir := writeBridgeFixture(t, "1.2.3")
 
 	newer := codeBridgeCheck(dir, "1.3.0", func() (int, error) { return 0, nil })
-	want := "installed v1.2.3; 0 live editor(s); bundled v1.3.0 is newer — run xk code-server update"
+	want := "installed v1.2.3; 0 live editor(s); bundled v1.3.0 is newer — run grid code-server update"
 	if newer.Note != want {
 		t.Errorf("note = %q, want %q", newer.Note, want)
 	}
@@ -1783,9 +892,9 @@ func TestMCPRouteCheckBranches(t *testing.T) {
 		wantNote string
 	}{
 		{"dial error", 0, fmt.Errorf("dial tcp: connection refused"), 10,
-			"not reachable at http://127.0.0.1:3000/mcp — is the daemon running? (xk daemon start)"},
+			"not reachable at http://127.0.0.1:3000/mcp — is the daemon running? (grid daemon start)"},
 		{"404 predates the route", 404, nil, 10,
-			"daemon at http://127.0.0.1:3000 answers 404 for /mcp — it predates the route; restart it (xk daemon restart)"},
+			"daemon at http://127.0.0.1:3000 answers 404 for /mcp — it predates the route; restart it (grid daemon restart)"},
 		{"503 transport unconfigured", 503, nil, 10,
 			"route present but the transport is not configured — the daemon logged why at start (see the mcp row above)"},
 		{"400 mounted with tools", 400, nil, 10,
@@ -1904,7 +1013,7 @@ func TestLocaleCheckNoteShapes(t *testing.T) {
 		if !strings.HasPrefix(c.Note, "process: LANG=en_IN.UTF-8; ") {
 			t.Errorf("note = %q, want the process fragment first", c.Note)
 		}
-		if !strings.Contains(c.Note, "grid-daemon server env: no UTF-8 locale") || !strings.Contains(c.Note, "xk daemon restart --full") {
+		if !strings.Contains(c.Note, "grid-daemon server env: no UTF-8 locale") || !strings.Contains(c.Note, "grid daemon restart --full") {
 			t.Errorf("note = %q, want the pane consequence and the --full remediation", c.Note)
 		}
 	})
@@ -2162,92 +1271,6 @@ func TestPortsRowNeverFlipsVerdict(t *testing.T) {
 
 
 
-// TestRKPortOverride pins the valid-port rule behind the pin row's env gate:
-// only a parseable in-range GRID_PORT counts as an override.
-func TestAutostartCheck(t *testing.T) {
-	yes, no := true, false
-	zero, three := 0, 3
-	reg := func(startsAt string, linger *bool) autostart.Status {
-		return autostart.Status{Platform: "linux", Registered: true, Enabled: true, StartsAt: startsAt, Linger: linger}
-	}
-	cases := []struct {
-		name   string
-		status autostart.Status
-		err    error
-		want   string
-	}{
-		{"off", autostart.Status{}, nil, "off; enable with 'xk daemon autostart on'"},
-		{"boot", reg(autostart.StartsAtBoot, &yes), nil, "on (boot)"},
-		{"lingering off", reg(autostart.StartsAtLogin, &no), nil, "off (lingering is off); enable with 'xk daemon autostart on'"},
-		{"lingering unknown", reg(autostart.StartsAtLogin, nil), nil, "off (lingering unknown); enable with 'xk daemon autostart on'"},
-		{"macOS login only", func() autostart.Status { s := reg(autostart.StartsAtLogin, nil); s.Platform = "darwin"; return s }(), nil, "login only (not boot); details: 'xk daemon autostart status'"},
-		{"disabled", autostart.Status{Registered: true, StartsAt: autostart.StartsAtLogin}, nil, "off (registered but disabled); enable with 'xk daemon autostart on'"},
-		{"stale", func() autostart.Status { s := reg(autostart.StartsAtBoot, &yes); s.Stale = true; return s }(), nil,
-			"on (boot); registration stale — re-run 'xk daemon autostart on'"},
-		{"exit code zero is silent", func() autostart.Status { s := reg(autostart.StartsAtBoot, &yes); s.LastExitCode = &zero; return s }(), nil, "on (boot)"},
-		{"non-zero exit", func() autostart.Status { s := reg(autostart.StartsAtBoot, &yes); s.LastExitCode = &three; return s }(), nil,
-			"on (boot); last start exited 3"},
-		{"non-zero exit with result", func() autostart.Status {
-			s := reg(autostart.StartsAtBoot, &yes)
-			s.LastExitCode, s.LastResult = &three, "exit-code"
-			return s
-		}(), nil, "on (boot); last start exited 3 (exit-code)"},
-		{"stale and failed, in order", func() autostart.Status {
-			s := reg(autostart.StartsAtLogin, &no)
-			s.Stale, s.LastExitCode = true, &three
-			return s
-		}(), nil, "off (lingering is off); registration stale — re-run 'xk daemon autostart on'; last start exited 3; enable with 'xk daemon autostart on'"},
-		{"backend resolution error", autostart.Status{}, fmt.Errorf("daemon autostart is not supported on darwin (supported: linux)"),
-			"unavailable — daemon autostart is not supported on darwin (supported: linux)"},
-		{"status error", autostart.Status{}, fmt.Errorf("systemd user manager not available"), "unavailable — systemd user manager not available"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := autostartCheck(func(context.Context) (autostart.Status, error) { return tc.status, tc.err })
-			if got.Name != "daemon autostart" {
-				t.Errorf("Name = %q", got.Name)
-			}
-			if !got.OK {
-				t.Errorf("row must always be OK: %+v", got)
-			}
-			wantWarn := tc.err == nil && tc.status.Stale
-			if got.Warn != wantWarn {
-				t.Errorf("Warn = %v, want %v (status=%+v)", got.Warn, wantWarn, tc.status)
-			}
-			if got.Hint != "" {
-				t.Errorf("Hint = %q, want empty (remediation rides the note)", got.Hint)
-			}
-			if got.Note != tc.want {
-				t.Errorf("Note = %q, want %q", got.Note, tc.want)
-			}
-		})
-	}
-}
-
-func TestDoctorReportHasAutostartRowAfterCronTicker(t *testing.T) {
-	orig := autostartStatusFn
-	autostartStatusFn = func(context.Context) (autostart.Status, error) {
-		return autostart.Status{Registered: true, Enabled: true, StartsAt: autostart.StartsAtBoot}, nil
-	}
-	t.Cleanup(func() { autostartStatusFn = orig })
-
-	report := runDoctorChecks()
-	for i, c := range report.Checks {
-		if c.Name != "cron ticker" {
-			continue
-		}
-		if i+1 >= len(report.Checks) || report.Checks[i+1].Name != "daemon autostart" {
-			t.Fatalf("row after cron ticker is not daemon autostart: %+v", report.Checks[i+1:])
-		}
-		next := report.Checks[i+1]
-		if !next.OK || next.Note != "on (boot)" {
-			t.Errorf("autostart row = %+v", next)
-		}
-		return
-	}
-	t.Fatal("no cron ticker row in report")
-}
-
 func TestGigVersionCheck(t *testing.T) {
 	original := gigVersionFn
 	t.Cleanup(func() { gigVersionFn = original })
@@ -2313,14 +1336,14 @@ func TestBrowserShimDoctorStates(t *testing.T) {
 	}
 	check(dir, look, env, true, "not installed")
 	writeStub(t, dir, browserShimName, "", 0o755)
-	check(dir, look, env, true, "non-HexoKit file")
+	check(dir, look, env, true, "non-Grid file")
 	if err := os.Remove(browser); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(browser, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	check(dir, look, env, true, "non-HexoKit file")
+	check(dir, look, env, true, "non-Grid file")
 	if err := os.Remove(browser); err != nil {
 		t.Fatal(err)
 	}

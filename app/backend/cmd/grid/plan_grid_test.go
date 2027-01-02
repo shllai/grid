@@ -55,19 +55,19 @@ func TestChannelGridPlanBindShowListUnbindAndChartURL(t *testing.T) {
 
 	hostID := activePlanRig.hostID
 
-	// Bind host Workspace without --workspace flag.
-	out, err := runPlanCLI(t, "", "bind", "6b716d6d3be3", "--json")
+	// Bind host Workspace with qualified <org:project>.
+	out, err := runPlanCLI(t, "", "bind", "shl:6b716d6d3be3", "--json")
 	if err != nil {
 		t.Fatalf("grid plan bind failed: %v (%s)", err, out)
 	}
 	var bindEnv struct {
-		OK     bool           `json:"ok"`
-		Result map[string]any `json:"result"`
+		OK     bool                           `json:"ok"`
+		Result gridv2.PlanBindingMutationResp `json:"result"`
 	}
 	if err := json.Unmarshal([]byte(out), &bindEnv); err != nil {
 		t.Fatal(err)
 	}
-	if !bindEnv.OK || bindEnv.Result["store"] != "grid_sqlite" || bindEnv.Result["workspace"] != hostID {
+	if !bindEnv.OK || bindEnv.Result.HostID != hostID || bindEnv.Result.Binding.PlanKey != "shl:6b716d6d3be3" {
 		t.Fatalf("unexpected Grid bind receipt: %+v", bindEnv)
 	}
 	if got := testGridBinding(t, ""); got != "shl:6b716d6d3be3" {
@@ -128,7 +128,7 @@ func TestChannelGridPlanBindShowListUnbindAndChartURL(t *testing.T) {
 
 	// Unbind clears state.db cleanly via real server.
 	setGridOriginEnv(t, activePlanRig.apiTS.URL)
-	unbindOut, err := runPlanCLI(t, "", "unbind", "--json")
+	unbindOut, err := runPlanCLI(t, "", "unbind", "shl:6b716d6d3be3", "--json")
 	if err != nil {
 		t.Fatalf("grid plan unbind failed: %v (%s)", err, unbindOut)
 	}

@@ -2,11 +2,37 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"grid/internal/gridpages"
 	"grid/internal/gridv2"
 )
+
+func execGigContext(t *testing.T) string {
+	t.Helper()
+	stdout, _, err := runRootArgs(t, "gig-context")
+	if err != nil {
+		t.Fatalf("grid gig-context = %v, want exit 0", err)
+	}
+	return stdout
+}
+
+func answer(t *testing.T, stdout string) (preset, source string) {
+	t.Helper()
+	if strings.Count(strings.TrimRight(stdout, "\n"), "\n") != 0 {
+		t.Fatalf("stdout = %q, want exactly one JSON line", stdout)
+	}
+	var doc struct {
+		Preset string `json:"preset"`
+		Source string `json:"source"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("stdout %q is not the hook answer: %v", stdout, err)
+	}
+	return doc.Preset, doc.Source
+}
 
 func TestGigContextGridPrecedenceAndBuiltin(t *testing.T) {
 	ctx := context.Background()

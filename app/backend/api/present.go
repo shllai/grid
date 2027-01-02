@@ -53,6 +53,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"grid/internal/gridv2"
 	"grid/internal/tmux"
 	"grid/internal/validate"
 )
@@ -178,10 +179,27 @@ func (s *Server) handlePresentContentKeyed(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	roots, err := listDeclaredWebRootsFn(r.Context(), server)
-	if err != nil {
-		http.NotFound(w, r)
-		return
+	var roots []string
+	if sv := s.getGridService(); sv != nil {
+		if wsDoc, werr := sv.Store().ReadWorkspace(r.Context()); werr == nil && wsDoc.HostID == server {
+			seen := make(map[string]struct{})
+			for _, tab := range wsDoc.Tabs {
+				if tab.Kind == gridv2.TabWebview && tab.Webview != nil && tab.Webview.PresentRoot != "" {
+					if _, dup := seen[tab.Webview.PresentRoot]; !dup {
+						seen[tab.Webview.PresentRoot] = struct{}{}
+						roots = append(roots, tab.Webview.PresentRoot)
+					}
+				}
+			}
+		}
+	}
+	if len(roots) == 0 {
+		var err error
+		roots, err = listDeclaredWebRootsFn(r.Context(), server)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	var matched string
 	matches := 0

@@ -144,6 +144,31 @@ func TestValidationRejectsMismatchedPayloads(t *testing.T) {
 	}); !errors.Is(err, ErrValidation) {
 		t.Fatalf("javascript webview url err = %v, want ErrValidation", err)
 	}
+	if err := ValidateNewTabSpec(NewTabSpec{
+		Kind:    TabWebview,
+		Webview: &WebviewTabSpec{URL: "data:text/html,<h1>hi</h1>"},
+	}); !errors.Is(err, ErrValidation) {
+		t.Fatalf("data webview url err = %v, want ErrValidation", err)
+	}
+	if err := ValidateNewTabSpec(NewTabSpec{
+		Kind:    TabWebview,
+		Webview: &WebviewTabSpec{URL: "//evil.example/foo"},
+	}); !errors.Is(err, ErrValidation) {
+		t.Fatalf("protocol-relative webview url err = %v, want ErrValidation", err)
+	}
+	for _, okURL := range []string{
+		"/present/host_y8m4k2qx7n3p/3f9a2c8e1b77/mock.html?v=1",
+		"/proxy/5173/",
+		"/files/doc.md",
+		"https://example.org/path",
+	} {
+		if err := ValidateNewTabSpec(NewTabSpec{
+			Kind:    TabWebview,
+			Webview: &WebviewTabSpec{URL: okURL},
+		}); err != nil {
+			t.Fatalf("valid webview url %q rejected: %v", okURL, err)
+		}
+	}
 
 	if err := ValidateNewTabSpec(NewTabSpec{
 		Kind: TabPlan,

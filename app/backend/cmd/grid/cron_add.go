@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -11,7 +10,6 @@ import (
 
 	"grid/internal/cron"
 	"grid/internal/gridclient"
-	"grid/internal/mcp"
 	"grid/internal/tmux"
 
 	"github.com/spf13/cobra"
@@ -102,13 +100,9 @@ func newCronAddCmd() *cobra.Command {
 			"late on the next tick. The first final outcome consumes it, including a " +
 			"failed send, a skip-if-busy drop and a skipped absent target. A pending " +
 			"respawn receipt keeps the one-shot due for delivery to the revived agent. " +
-			"Run inside a tmux " +
-			"pane, the creator is auto-captured from $TMUX_PANE and the target defaults " +
-			"to your window's role when it carries any @rk_win_role, else your " +
-			"pane's agent session, else your own pane; --role <role>, --session <ref>, " +
-			"or --pane %N override (mutually exclusive). Outside tmux, --role, " +
-			"--session, or --pane is required. With an explicit target, --target-server " +
-			"names the tmux server on the same machine where the target lives. " +
+			"An explicit target flag (`--role <role>`, `--session <ref>`, or `--pane %N`, " +
+			"mutually exclusive) is required. With an explicit target, --target-server " +
+			"names the server on the same machine where the target lives. " +
 			"--name defaults to a prompt prefix; " +
 			"--deliver (immediate | when-idle | skip-if-busy) and --if-absent are " +
 			"validated at add time and enforced at fire time. --deliver defaults " +
@@ -159,13 +153,13 @@ func newCronAddCmd() *cobra.Command {
 	f.StringVar(&opts.name, "name", "", "Display name (default: a prompt prefix)")
 	f.StringVar(&opts.deliver, "deliver", "", "Delivery policy: immediate|when-idle|skip-if-busy (default immediate; when-idle for a one-shot)")
 	f.StringVar(&opts.ifAbsent, "if-absent", cron.IfAbsentSkip, "Absent-target policy: skip|notify|respawn")
-	f.StringArrayVar(&opts.respawn, "respawn", nil, "With --if-absent respawn: one argv element per occurrence (repeatable). {server} is the target's tmux server, the entry's own unless --target-server names another")
+	f.StringArrayVar(&opts.respawn, "respawn", nil, "With --if-absent respawn: one argv element per occurrence (repeatable). {server} is the target's server, the entry's own unless --target-server names another")
 	f.DurationVar(&opts.freshAfter, "fresh-after", 0, "Restart the target first when it has been idle at least this long (one-shot, role target, --if-absent respawn); 1h matches Claude Code's prompt-cache lifetime")
 	f.BoolVar(&opts.pinned, "pinned", false, "Pin the entry (exempt from orphan expiry)")
-	f.StringVar(&opts.role, "role", "", "Target a server role (the @rk_win_role value, e.g. operator)")
+	f.StringVar(&opts.role, "role", "", "Target a server role (e.g. operator)")
 	f.StringVar(&opts.pane, "pane", "", "Target a pane id (%N)")
 	f.StringVar(&opts.session, "session", "", "Target an agent session ref (e.g. 4fe2abc-…)")
-	f.StringVar(&opts.targetServer, "target-server", "", "Resolve and deliver an explicit target on this tmux server (same machine)")
+	f.StringVar(&opts.targetServer, "target-server", "", "Resolve and deliver an explicit target on this server (same machine)")
 	f.BoolVar(&opts.asJSON, "json", false, "Emit the machine-readable envelope (exactly one JSON document on stdout)")
 	f.StringVar(&opts.wakeOn, "wake-on", "", "agent-state-change: also fire on an actionable agent-state edge. plan-done: every item of --group finished its pipeline (PRs ready for review, not merged)")
 	f.StringVar(&opts.wakeScope, "wake-scope", cron.WakeScopeServer, "Fingerprint scope for --wake-on (only: server)")
@@ -173,34 +167,8 @@ func newCronAddCmd() *cobra.Command {
 	return cmd
 }
 
-// Seams so runCronAdd is testable without a live tmux server: the clock, the
-// caller's pane, the caller-window role read, and the caller-pane session read.
-var (
-	cronNowFn      = time.Now
-	cronTmuxPaneFn = func() string { return os.Getenv("TMUX_PANE") }
-	// cronWindowRoleFn resolves the pane's window and reads its role option.
-	// Any failure degrades the add down the capture ladder — the caller IS
-	// the pane, so that fallback never guesses.
-	cronWindowRoleFn = func(ctx context.Context, paneID, server string) (string, error) {
-		windowID, err := tmux.WindowIDForPane(ctx, paneID, server)
-		if err != nil {
-			return "", err
-		}
-		return tmux.GetWindowOption(ctx, windowID, server, tmux.RoleOption)
-	}
-	// cronPaneSessionFn reads the pane's agent-session option and returns the
-	// parsed ref half ("" when unset or unparseable — tolerance, not error).
-	// A read failure degrades session capture the same way the role read
-	// degrades role capture: a note, then the next rung.
-	cronPaneSessionFn = func(ctx context.Context, paneID, server string) (string, error) {
-		raw, err := tmux.GetPaneOption(ctx, paneID, server, tmux.AgentSessionOption)
-		if err != nil {
-			return "", err
-		}
-		_, ref := tmux.ParseAgentSessionRef(raw)
-		return ref, nil
-	}
-)
+// Seam so runCronAdd is testable with a deterministic clock.
+var cronNowFn = time.Now
 
 // cronAddTimeout bounds the auto-capture option reads (the only subprocesses
 // the verb spawns; the write itself is local disk).
@@ -246,7 +214,7 @@ func runCronAdd(cmd *cobra.Command, payload string, opts cronAddOpts) error {
 		return err
 	}
 	sink := newSink(cmd)
-	target, createdBy, err := cronAddTarget(ctx, slug, sink, opts)
+	target, createdBy, err := cronAddTarget(opts)
 	if err != nil {
 		return err
 	}
@@ -665,16 +633,9 @@ func cronWakeOnFromFlags(cmd *cobra.Command, on, scope string, debounce time.Dur
 	}, nil
 }
 
-// cronAddTarget resolves the entry's target and creator provenance. Explicit
-// flags win; else inside a pane the target defaults down the ladder — the
-// caller window's role when it carries any @rk_win_role, else the caller
-// pane's agent session, else the caller's pane; outside tmux an explicit flag
-// is required (a typed command must not guess). created_by.at is always "now"
-// — it anchors `every` schedules pre-first-delivery, so a zero value would
-// anchor at the Unix epoch and fire at once.
-// created_by.session is the caller pane's parsed agent-session ref whenever
-// one is stamped, regardless of the target kind chosen.
-func cronAddTarget(ctx context.Context, slug string, sink outputSink, opts cronAddOpts) (cron.Target, cron.CreatedBy, error) {
+// cronAddTarget validates the explicit target flag (--role, --pane, or --session)
+// and stamps created_by.at.
+func cronAddTarget(opts cronAddOpts) (cron.Target, cron.CreatedBy, error) {
 	var set []string
 	for _, f := range []struct {
 		name, value string
@@ -690,10 +651,8 @@ func cronAddTarget(ctx context.Context, slug string, sink outputSink, opts cronA
 	if len(set) > 1 {
 		return cron.Target{}, cron.CreatedBy{}, usageError(fmt.Errorf("%s are mutually exclusive", strings.Join(set, " and ")))
 	}
-	// A role value is a tmux option discriminator other verbs read back — the
-	// same name-shape rule session refs already pass through.
 	if opts.role != "" && strings.IndexFunc(opts.role, unicode.IsSpace) >= 0 {
-		return cron.Target{}, cron.CreatedBy{}, usageError(fmt.Errorf("invalid --role value %q: want a non-empty, whitespace-free role (the @rk_win_role value)", opts.role))
+		return cron.Target{}, cron.CreatedBy{}, usageError(fmt.Errorf("invalid --role value %q: want a non-empty, whitespace-free role name", opts.role))
 	}
 	if opts.pane != "" && !tmux.ValidPaneID(opts.pane) {
 		return cron.Target{}, cron.CreatedBy{}, usageError(fmt.Errorf("invalid --pane value %q: want a %%N pane id", opts.pane))
@@ -703,25 +662,6 @@ func cronAddTarget(ctx context.Context, slug string, sink outputSink, opts cronA
 	}
 
 	createdBy := cron.CreatedBy{At: cronNowFn().Unix()}
-	callerPane := ""
-	if !mcp.IsToolChild(ctx) {
-		callerPane = cronTmuxPaneFn()
-	}
-	callerRef := ""
-	if callerPane != "" {
-		if !tmux.ValidPaneID(callerPane) {
-			return cron.Target{}, cron.CreatedBy{}, fmt.Errorf("malformed $TMUX_PANE %q (want a %%N pane id)", callerPane)
-		}
-		createdBy.Pane = callerPane
-		ref, err := cronPaneSessionFn(ctx, callerPane, slug)
-		if err != nil {
-			sink.Notef("pane agent session unreadable (%v) — session capture skipped\n", err)
-		} else if ref != "" {
-			callerRef = ref
-			createdBy.Session = ref
-		}
-	}
-
 	switch {
 	case opts.role != "":
 		return cron.Target{Kind: cron.TargetRole, Role: opts.role}, createdBy, nil
@@ -729,21 +669,9 @@ func cronAddTarget(ctx context.Context, slug string, sink outputSink, opts cronA
 		return cron.Target{Kind: cron.TargetPane, Pane: opts.pane}, createdBy, nil
 	case opts.session != "":
 		return cron.Target{Kind: cron.TargetSession, Session: opts.session}, createdBy, nil
-	case callerPane == "":
-		return cron.Target{}, cron.CreatedBy{}, usageError(fmt.Errorf("not inside a tmux pane ($TMUX_PANE is unset) — pass --role, --pane, or --session to name a target"))
+	default:
+		return cron.Target{}, cron.CreatedBy{}, usageError(fmt.Errorf("pass --role, --pane, or --session to name a target"))
 	}
-
-	role, err := cronWindowRoleFn(ctx, callerPane, slug)
-	if err == nil && role != "" {
-		return cron.Target{Kind: cron.TargetRole, Role: role}, createdBy, nil
-	}
-	if err != nil {
-		sink.Notef("window role unreadable (%v) — target capture degrades down the ladder\n", err)
-	}
-	if callerRef != "" {
-		return cron.Target{Kind: cron.TargetSession, Session: callerRef}, createdBy, nil
-	}
-	return cron.Target{Kind: cron.TargetPane, Pane: callerPane}, createdBy, nil
 }
 
 // truncateRunes returns s cut to at most n runes.

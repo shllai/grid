@@ -466,7 +466,7 @@ func assertSkillTopicCommand(t *testing.T, invocation string) bool {
 	fields := strings.Fields(invocation)[1:]
 	var words []string
 	for _, f := range fields {
-		if strings.HasPrefix(f, "-") || strings.ContainsAny(f, "<>$%=@~/") || f == "QUOTED" {
+		if strings.HasPrefix(f, "-") || strings.ContainsAny(f, "<>$%=@~/:") || f == "QUOTED" {
 			break
 		}
 		words = append(words, f)
@@ -583,9 +583,9 @@ func TestOperatorTopicLoadsToolBundles(t *testing.T) {
 func TestOperatorTopicWorktreeCommands(t *testing.T) {
 	topic := string(skillTopics["operator"])
 	for _, want := range []string{
-		"grid riff -L <server> -- --base origin/<branch> --fetch", "--kind pane",
+		"grid riff -- --base origin/<branch> --fetch", "--kind pane",
 		"wt create --temp <observed-head-sha> --fetch --json", "wt delete <tmp-name> --non-interactive",
-		"grid riff -L <server> -- --pr <n>", "`wt` refuses `--reuse` together with `--base` or `--fetch`",
+		"grid riff -- --pr <n>", "`wt` refuses `--reuse` together with `--base` or `--fetch`",
 	} {
 		if !strings.Contains(topic, want) {
 			t.Errorf("operator topic missing %q", want)
@@ -632,8 +632,9 @@ func TestOperatorHostSkillRules(t *testing.T) {
 		"grid context load operator",
 		"grid context save --name operator",
 		"grid workspace show --json",
-		"grid plan bindings bind <org:project> --json",
-		"grid plan bindings unbind <org:project> --json",
+		"grid plan bind <org:project> --json",
+		"grid plan unbind <org:project> --json",
+		"grid plan bindings --json",
 		"grid term list --json",
 		"--role operator",
 		"--respawn grid --respawn operator --fresh-after 1h",
@@ -682,7 +683,6 @@ func TestPlanTopicRules(t *testing.T) {
 		"**review_cap:**",
 		"**default_repo:**",
 		"**owner_host:**",
-		"--takeover",
 		"--owner-host",
 		"never fails over automatically",
 		"1 build leaf = 1 repo = 1 PR",
@@ -809,8 +809,9 @@ func TestOperatorMultiHostFederationRules(t *testing.T) {
 		"partial: true",
 		"Needs You",
 		"owner_host",
-		"--takeover",
+		"grid plan bind",
 		"grid plan unbind",
+		"grid plan bindings",
 		"grid plan tick",
 		"1-hop delegation",
 		"GRID_MCP_TOOL_CHILD=1",

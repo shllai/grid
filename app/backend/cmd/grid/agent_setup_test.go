@@ -14,7 +14,6 @@ import (
 
 	"grid/internal/selfpath"
 	"grid/internal/testutil"
-	"grid/internal/tmux"
 )
 
 // testLauncherPath is the launcher argument for the two-path hook wiring in
@@ -192,18 +191,22 @@ func readFileOrEmpty(t *testing.T, path string) string {
 
 func TestTmuxShimFreshInstall(t *testing.T) {
 	home := t.TempDir()
-	installShim(t, home, "/opt/homebrew/bin/rk")
+	installShim(t, home, "/opt/homebrew/bin/grid")
 
-	// Shim file: present, executable, marker-owned, exec'ing `mux guard` via the
-	// absolute rk path (second-generation form).
-	shim := readFileOrEmpty(t, tmuxShimPath(home))
-	if !strings.Contains(shim, tmuxShimMarker) {
+	// Retired tmux shim must NOT be installed.
+	if _, err := os.Stat(tmuxShimPath(home)); !os.IsNotExist(err) {
+		t.Errorf("retired tmux shim must not be installed; stat err = %v", err)
+	}
+	// Browser shim file: present, executable, marker-owned, exec'ing `present open`.
+	browserPath := filepath.Join(rkShimsDir(home), browserShimName)
+	shim := readFileOrEmpty(t, browserPath)
+	if !strings.Contains(shim, browserMarker) {
 		t.Errorf("shim missing ownership marker: %q", shim)
 	}
-	if !strings.Contains(shim, `exec "/opt/homebrew/bin/rk" mux guard "$@"`) {
-		t.Errorf("shim missing the mux guard exec line: %q", shim)
+	if !strings.Contains(shim, `exec "/opt/homebrew/bin/grid" present open "$@"`) {
+		t.Errorf("shim missing the present open exec line: %q", shim)
 	}
-	info, err := os.Stat(tmuxShimPath(home))
+	info, err := os.Stat(browserPath)
 	if err != nil {
 		t.Fatalf("stat shim: %v", err)
 	}
@@ -341,7 +344,7 @@ func TestTmuxShimUbuntuBashNonInteractiveLoginAndNoDuplicatePath(t *testing.T) {
 func TestTmuxShimIdempotentReinstall(t *testing.T) {
 	home := t.TempDir()
 	installShim(t, home, "/opt/homebrew/bin/rk")
-	files := []string{tmuxShimPath(home), filepath.Join(home, ".zshenv"), filepath.Join(home, ".bashrc")}
+	files := []string{filepath.Join(rkShimsDir(home), browserShimName), filepath.Join(home, ".zshenv"), filepath.Join(home, ".bashrc")}
 	first := make([]string, len(files))
 	for i, f := range files {
 		first[i] = readFileOrEmpty(t, f)
@@ -374,7 +377,7 @@ func TestTmuxShimIdempotentReinstall(t *testing.T) {
 func TestTmuxShimReinstallRepairsLostExecBit(t *testing.T) {
 	home := t.TempDir()
 	installShim(t, home, "/opt/homebrew/bin/rk")
-	shimPath := tmuxShimPath(home)
+	shimPath := filepath.Join(rkShimsDir(home), browserShimName)
 	content := readFileOrEmpty(t, shimPath)
 	if err := os.Chmod(shimPath, 0o644); err != nil {
 		t.Fatal(err)
@@ -447,7 +450,7 @@ func TestTmuxShimReplacesEditedBlockInPlace(t *testing.T) {
 
 func TestTmuxShimMarkerlessFileUntouched(t *testing.T) {
 	home := t.TempDir()
-	shimPath := tmuxShimPath(home)
+	shimPath := filepath.Join(rkShimsDir(home), browserShimName)
 	if err := os.MkdirAll(filepath.Dir(shimPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +503,7 @@ func TestTmuxShimUninstallRemovesExactly(t *testing.T) {
 		t.Fatalf("applyTmuxShim uninstall error: %v", err)
 	}
 
-	if _, err := os.Stat(tmuxShimPath(home)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(rkShimsDir(home), browserShimName)); !os.IsNotExist(err) {
 		t.Errorf("shim file must be removed; stat err = %v", err)
 	}
 	got := readFileOrEmpty(t, zshenv)
@@ -528,7 +531,7 @@ func TestTmuxShimDryRunWritesNothing(t *testing.T) {
 	if err := applyTmuxShim(sink, bufio.NewReader(strings.NewReader("")), home, "", "/opt/homebrew/bin/rk", false, consent{dryRun: true}); err != nil {
 		t.Fatalf("applyTmuxShim dry-run error: %v", err)
 	}
-	if _, err := os.Stat(tmuxShimPath(home)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(rkShimsDir(home), browserShimName)); !os.IsNotExist(err) {
 		t.Errorf("dry run must not write the shim; stat err = %v", err)
 	}
 	for _, name := range []string{".zshenv", ".bashrc"} {
@@ -553,7 +556,7 @@ func TestTmuxShimNonTTYRefusal(t *testing.T) {
 	if !strings.Contains(err.Error(), "--yes") {
 		t.Errorf("refusal error must name --yes, got: %v", err)
 	}
-	if _, statErr := os.Stat(tmuxShimPath(home)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(rkShimsDir(home), browserShimName)); !os.IsNotExist(statErr) {
 		t.Errorf("refusal must not create the shim; stat err = %v", statErr)
 	}
 }
@@ -641,7 +644,7 @@ func TestTmuxShimUnreadableStartupFileContinues(t *testing.T) {
 func TestTmuxShimUninstallLeavesForeignDirectory(t *testing.T) {
 	home := t.TempDir()
 	installShim(t, home, "/opt/homebrew/bin/rk")
-	shim := tmuxShimPath(home)
+	shim := filepath.Join(rkShimsDir(home), browserShimName)
 	if err := os.Remove(shim); err != nil {
 		t.Fatal(err)
 	}
@@ -863,7 +866,7 @@ func TestTmuxShimUnterminatedBlockRefused(t *testing.T) {
 // must not remove it.
 func TestTmuxShimZeroByteMarkerlessProtected(t *testing.T) {
 	home := t.TempDir()
-	shimPath := tmuxShimPath(home)
+	shimPath := filepath.Join(rkShimsDir(home), browserShimName)
 	if err := os.MkdirAll(filepath.Dir(shimPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -914,7 +917,7 @@ func TestTmuxShimDeclinedWriteSkipsPathBlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("declined install error: %v", err)
 	}
-	if _, statErr := os.Stat(tmuxShimPath(home)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(rkShimsDir(home), browserShimName)); !os.IsNotExist(statErr) {
 		t.Errorf("declined shim must not be written; stat err = %v", statErr)
 	}
 	for _, name := range []string{".zshenv", ".bashrc"} {
@@ -951,10 +954,11 @@ func TestTmuxShimConsentSummaries(t *testing.T) {
 	got := out.String()
 
 	// Shim: one summary line with the path and a line count — never the script.
-	if !strings.Contains(got, "will install the tmux shim at "+tmuxShimPath(home)+" (rk-owned script,") {
+	browserPath := filepath.Join(rkShimsDir(home), browserShimName)
+	if !strings.Contains(got, "will install the "+browserShimName+" shim at "+browserPath+" (rk-owned script,") {
 		t.Errorf("shim summary line missing, got: %q", got)
 	}
-	if strings.Contains(got, tmuxShimMarker) {
+	if strings.Contains(got, browserMarker) {
 		t.Errorf("shim script body leaked into consent output, got: %q", got)
 	}
 
@@ -980,55 +984,15 @@ func TestTmuxShimUpdateSummaryLine(t *testing.T) {
 	// Same home, different rk path → rk-owned shim content changes → update line.
 	var out bytes.Buffer
 	sink := newSinkWriters(&out, &out)
-	if err := applyTmuxShim(sink, bufio.NewReader(strings.NewReader("y\n")), home, "", "/usr/local/bin/rk", false, consent{stdinIsTTY: true}); err != nil {
+	if err := applyTmuxShim(sink, bufio.NewReader(strings.NewReader("y\ny\n")), home, "", "/usr/local/bin/rk", false, consent{stdinIsTTY: true}); err != nil {
 		t.Fatalf("re-install error: %v", err)
 	}
-	if !strings.Contains(out.String(), "will update the rk-owned tmux shim at "+tmuxShimPath(home)) {
+	browserPath := filepath.Join(rkShimsDir(home), browserShimName)
+	if !strings.Contains(out.String(), "will update the rk-owned "+browserShimName+" shim at "+browserPath) {
 		t.Errorf("rk-owned update summary line missing, got: %q", out.String())
 	}
 	if strings.Contains(out.String(), "+++ proposed") {
 		t.Errorf("update consent must not dump the script diff, got: %q", out.String())
-	}
-}
-
-// TestTmuxShimOldGenerationRollsOver pins the generation rollover: a
-// marker-owned shim still exec'ing the pre-move `tmux-guard` form is a content
-// change under the existing consent flow — replace-in-place, marker intact,
-// mode 0755, no migration and no new file. The permanent `tmux-guard` root
-// alias keeps untouched installs working; only a re-run rewrites them.
-func TestTmuxShimOldGenerationRollsOver(t *testing.T) {
-	home := t.TempDir()
-	const rkPath = "/opt/homebrew/bin/rk"
-	oldForm := strings.Replace(tmuxShimScript(rkPath),
-		`exec "`+rkPath+`" mux guard "$@"`,
-		`exec "`+rkPath+`" tmux-guard "$@"`, 1)
-	if !strings.Contains(oldForm, tmuxShimMarker) || !strings.Contains(oldForm, `" tmux-guard "$@"`) {
-		t.Fatal("old-generation fixture is malformed")
-	}
-	writeStub(t, rkShimsDir(home), "tmux", oldForm, 0o755)
-
-	var out bytes.Buffer
-	sink := newSinkWriters(&out, &out)
-	if err := applyTmuxShim(sink, bufio.NewReader(strings.NewReader("y\n")), home, "", rkPath, false, consent{stdinIsTTY: true}); err != nil {
-		t.Fatalf("re-install error: %v", err)
-	}
-	if !strings.Contains(out.String(), "will update the rk-owned tmux shim at "+tmuxShimPath(home)) {
-		t.Errorf("an old-generation shim must register as a content change, got: %q", out.String())
-	}
-
-	shim := readFileOrEmpty(t, tmuxShimPath(home))
-	if !strings.Contains(shim, `exec "`+rkPath+`" mux guard "$@"`) {
-		t.Errorf("shim was not rolled to the new form: %q", shim)
-	}
-	if !strings.Contains(shim, tmuxShimMarker) {
-		t.Errorf("the ownership marker must survive the rollover: %q", shim)
-	}
-	info, err := os.Stat(tmuxShimPath(home))
-	if err != nil {
-		t.Fatalf("stat shim: %v", err)
-	}
-	if info.Mode().Perm() != 0o755 {
-		t.Errorf("shim mode = %v, want 0755", info.Mode().Perm())
 	}
 }
 
@@ -1098,7 +1062,7 @@ func TestTmuxShimDryRunFullBodies(t *testing.T) {
 		t.Errorf("--dry-run must keep the full-body diffs, got: %q", got)
 	}
 	// The shim script itself is the requested preview data on this path.
-	if !strings.Contains(got, tmuxShimMarker) {
+	if !strings.Contains(got, browserMarker) {
 		t.Errorf("--dry-run shim preview should include the script body, got: %q", got)
 	}
 }
@@ -1137,7 +1101,7 @@ func TestGuiDisplayBlockText(t *testing.T) {
 	// DISPLAY, silent on a missing/dangling pointer, stderr discarded so an off
 	// GUI is silent. The block embeds no display number or other GUI state.
 	want := "# >>> grid gui display >>>\n" +
-		`[ -n "$TMUX_PANE" ] && [ -z "${DISPLAY-}" ] && [ -x "$HOME/.local/share/grid/bin/grid" ] && eval "$("$HOME/.local/share/grid/bin/grid" gui env 2>/dev/null)"` + "\n" +
+		`[ -n "${GMUX_TERMINAL_ID-}" ] && [ -z "${DISPLAY-}" ] && [ -x "$HOME/.local/share/grid/bin/grid" ] && eval "$("$HOME/.local/share/grid/bin/grid" gui env 2>/dev/null)"` + "\n" +
 		"# <<< grid gui display <<<\n"
 	if block != want {
 		t.Errorf("block body drifted:\n got: %q\nwant: %q", block, want)
@@ -1414,7 +1378,7 @@ func TestGuiDisplayBlockMalformedRefused(t *testing.T) {
 // gates on its OWN pointer, not on the tmux shim.
 func TestGuiDisplayBlockIndependentOfShim(t *testing.T) {
 	home := t.TempDir()
-	shimPath := tmuxShimPath(home)
+	shimPath := filepath.Join(rkShimsDir(home), browserShimName)
 	if err := os.MkdirAll(filepath.Dir(shimPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1858,21 +1822,11 @@ func TestReplaceSymlinkSweepsStaleTemp(t *testing.T) {
 	}
 }
 
-// --- foreign handlers sharing a file with rk's -------------------------------
+func TestLegacyTmuxShimRetiredOnSetup(t *testing.T) {
+	const rk = "/opt/homebrew/bin/grid"
+	legacyShim := "#!/bin/sh\n# " + tmuxShimMarker + "\nexec \"" + rk + "\" tmux-guard \"$@\"\n"
 
-func stubRealTmuxVersion(t *testing.T, ver tmux.Version, ok bool) {
-	t.Helper()
-	orig := probeRealTmuxVersionFn
-	probeRealTmuxVersionFn = func(string) (tmux.Version, bool) { return ver, ok }
-	t.Cleanup(func() { probeRealTmuxVersionFn = orig })
-}
-
-func TestTmuxShimRetiredOnGuardedTmux(t *testing.T) {
-	const rk = "/opt/homebrew/bin/rk"
-	guarded := tmux.Version{Major: 3, Minor: 8, Fork: 5, Raw: "3.8a-hk5"}
-
-	t.Run("absent shim skipped and browser shims + PATH block installed", func(t *testing.T) {
-		stubRealTmuxVersion(t, guarded, true)
+	t.Run("absent tmux shim stays absent and browser shims + PATH block installed", func(t *testing.T) {
 		home := t.TempDir()
 		var out bytes.Buffer
 		sink := newSinkWriters(&out, &out)
@@ -1880,10 +1834,7 @@ func TestTmuxShimRetiredOnGuardedTmux(t *testing.T) {
 			t.Fatalf("applyManagedShims: %v", err)
 		}
 		if _, err := os.Lstat(tmuxShimPath(home)); !os.IsNotExist(err) {
-			t.Errorf("tmux shim must not be installed on guarded tmux, lstat err = %v", err)
-		}
-		if !strings.Contains(out.String(), "built into tmux 3.8a-hk5") || !strings.Contains(out.String(), "already absent") {
-			t.Errorf("expected built-in / already absent note, got: %q", out.String())
+			t.Errorf("tmux shim must not be installed, lstat err = %v", err)
 		}
 		for _, name := range []string{browserShimName, xdgOpenName} {
 			if _, err := os.Stat(filepath.Join(rkShimsDir(home), name)); err != nil {
@@ -1895,55 +1846,30 @@ func TestTmuxShimRetiredOnGuardedTmux(t *testing.T) {
 		}
 	})
 
-	t.Run("redundant rk-owned shim removed with --yes", func(t *testing.T) {
-		stubRealTmuxVersion(t, guarded, true)
+	t.Run("legacy Grid-owned tmux shim removed with --yes", func(t *testing.T) {
 		home := t.TempDir()
 		shim := tmuxShimPath(home)
-		writeStub(t, filepath.Dir(shim), "tmux", tmuxShimScript(rk), 0o755)
+		writeStub(t, filepath.Dir(shim), "tmux", legacyShim, 0o755)
 		var out bytes.Buffer
 		sink := newSinkWriters(&out, &out)
 		if err := applyManagedShims(sink, bufio.NewReader(strings.NewReader("")), home, "", rk, false, consent{yes: true}, "linux"); err != nil {
 			t.Fatalf("applyManagedShims: %v", err)
 		}
 		if _, err := os.Lstat(shim); !os.IsNotExist(err) {
-			t.Errorf("expected redundant tmux shim to be removed, lstat err = %v", err)
+			t.Errorf("expected retired tmux shim to be removed, lstat err = %v", err)
 		}
-		if !strings.Contains(out.String(), "built into tmux 3.8a-hk5") || !strings.Contains(out.String(), "removed redundant shim") {
-			t.Errorf("expected removed redundant shim note, got: %q", out.String())
+		if !strings.Contains(out.String(), "removed retired Grid tmux shim") {
+			t.Errorf("expected removed retired shim note, got: %q", out.String())
 		}
 		if _, err := os.Stat(filepath.Join(rkShimsDir(home), browserShimName)); err != nil {
-			t.Errorf("expected rk-browser to remain installed: %v", err)
-		}
-		if got := readFileOrEmpty(t, filepath.Join(home, ".zshenv")); !strings.Contains(got, tmuxGuardBlockBegin) {
-			t.Errorf("expected PATH block in .zshenv, got: %q", got)
+			t.Errorf("expected %s to remain installed: %v", browserShimName, err)
 		}
 	})
 
-	t.Run("redundant shim removal declined interactively leaves shim intact", func(t *testing.T) {
-		stubRealTmuxVersion(t, guarded, true)
+	t.Run("dry run previews retired shim removal without deleting", func(t *testing.T) {
 		home := t.TempDir()
 		shim := tmuxShimPath(home)
-		writeStub(t, filepath.Dir(shim), "tmux", tmuxShimScript(rk), 0o755)
-		var out bytes.Buffer
-		sink := newSinkWriters(&out, &out)
-		// "n" declines tmux shim removal, then "y" accepts browser/xdg-open/startup writes.
-		answers := "n\ny\ny\ny\ny\n"
-		if err := applyManagedShims(sink, bufio.NewReader(strings.NewReader(answers)), home, "", rk, false, consent{stdinIsTTY: true}, "linux"); err != nil {
-			t.Fatalf("applyManagedShims: %v", err)
-		}
-		if _, err := os.Stat(shim); err != nil {
-			t.Errorf("declined removal must leave tmux shim intact: %v", err)
-		}
-		if !strings.Contains(out.String(), "redundant shim left in place") {
-			t.Errorf("expected left-in-place note, got: %q", out.String())
-		}
-	})
-
-	t.Run("dry run previews redundant shim removal without deleting", func(t *testing.T) {
-		stubRealTmuxVersion(t, guarded, true)
-		home := t.TempDir()
-		shim := tmuxShimPath(home)
-		writeStub(t, filepath.Dir(shim), "tmux", tmuxShimScript(rk), 0o755)
+		writeStub(t, filepath.Dir(shim), "tmux", legacyShim, 0o755)
 		var out bytes.Buffer
 		sink := newSinkWriters(&out, &out)
 		if err := applyManagedShims(sink, bufio.NewReader(strings.NewReader("")), home, "", rk, false, consent{dryRun: true}, "linux"); err != nil {
@@ -1952,7 +1878,7 @@ func TestTmuxShimRetiredOnGuardedTmux(t *testing.T) {
 		if _, err := os.Stat(shim); err != nil {
 			t.Errorf("dry run must not delete shim: %v", err)
 		}
-		if !strings.Contains(out.String(), "would remove redundant shim") {
+		if !strings.Contains(out.String(), "would remove retired Grid tmux shim") {
 			t.Errorf("expected dry-run removal preview, got: %q", out.String())
 		}
 	})
@@ -1960,7 +1886,6 @@ func TestTmuxShimRetiredOnGuardedTmux(t *testing.T) {
 	t.Run("foreign regular file and symlink are never removed", func(t *testing.T) {
 		for _, kind := range []string{"regular", "symlink"} {
 			t.Run(kind, func(t *testing.T) {
-				stubRealTmuxVersion(t, guarded, true)
 				home := t.TempDir()
 				shim := tmuxShimPath(home)
 				if err := os.MkdirAll(filepath.Dir(shim), 0o755); err != nil {
@@ -1972,7 +1897,7 @@ func TestTmuxShimRetiredOnGuardedTmux(t *testing.T) {
 					}
 				} else {
 					target := filepath.Join(home, "owned-copy")
-					if err := os.WriteFile(target, []byte(tmuxShimScript(rk)), 0o755); err != nil {
+					if err := os.WriteFile(target, []byte(legacyShim), 0o755); err != nil {
 						t.Fatal(err)
 					}
 					if err := os.Symlink(target, shim); err != nil {
@@ -1987,41 +1912,10 @@ func TestTmuxShimRetiredOnGuardedTmux(t *testing.T) {
 				if _, err := os.Lstat(shim); err != nil {
 					t.Errorf("foreign %s must not be removed: %v", kind, err)
 				}
-				if !strings.Contains(out.String(), "non-HexoKit file") {
-					t.Errorf("expected non-HexoKit file note, got: %q", out.String())
+				if !strings.Contains(out.String(), "non-Grid file") {
+					t.Errorf("expected non-Grid file note, got: %q", out.String())
 				}
 			})
-		}
-	})
-
-	t.Run("stock tmux and pre-hk4 still install tmux shim", func(t *testing.T) {
-		for _, ver := range []tmux.Version{
-			{Major: 3, Minor: 8, Fork: 0, Raw: "3.8a"},
-			{Major: 3, Minor: 8, Fork: 3, Raw: "3.8a-hk3"},
-		} {
-			t.Run(ver.Raw, func(t *testing.T) {
-				stubRealTmuxVersion(t, ver, true)
-				home := t.TempDir()
-				var out bytes.Buffer
-				sink := newSinkWriters(&out, &out)
-				if err := applyManagedShims(sink, bufio.NewReader(strings.NewReader("")), home, "", rk, false, consent{yes: true}, "darwin"); err != nil {
-					t.Fatalf("applyManagedShims: %v", err)
-				}
-				if got := readFileOrEmpty(t, tmuxShimPath(home)); !strings.Contains(got, tmuxShimMarker) {
-					t.Errorf("expected tmux shim installed for %s, got: %q", ver.Raw, got)
-				}
-			})
-		}
-	})
-
-	t.Run("defaultProbeRealTmuxVersion detects guarded tmux on PATH", func(t *testing.T) {
-		home := t.TempDir()
-		binDir := t.TempDir()
-		writeStub(t, binDir, "tmux", "#!/bin/sh\necho 'tmux 3.8a-hk5'\n", 0o755)
-		t.Setenv("PATH", binDir)
-		v, ok := defaultProbeRealTmuxVersion(home)
-		if !ok || !v.HasBuiltinKillServerGuard() || v.Raw != "3.8a-hk5" {
-			t.Errorf("defaultProbeRealTmuxVersion = (%+v, %v), want 3.8a-hk5 with built-in guard", v, ok)
 		}
 	})
 }

@@ -24,7 +24,6 @@ func stubDoctorInfraForGmuxTest(t *testing.T) {
 	origGigHook := gigHooksFn
 	origGigVer := gigVersionFn
 	origEvents := eventsStatusFn
-	origAutostart := autostartStatusFn
 	origSupervise := superviseStatusFn
 	origHTTP := doctorHTTPGet
 	origHop := hopListFn
@@ -35,9 +34,6 @@ func stubDoctorInfraForGmuxTest(t *testing.T) {
 	gigVersionFn = func(context.Context) (string, error) { return "v0.7.0", nil }
 	eventsStatusFn = func(context.Context) (gigfacts.HooksStatusResult, error) {
 		return gigfacts.HooksStatusResult{}, nil
-	}
-	autostartStatusFn = func(context.Context) (autostart.Status, error) {
-		return autostart.Status{}, nil
 	}
 	superviseStatusFn = func(context.Context) (autostart.SuperviseStatus, error) {
 		return autostart.SuperviseStatus{}, nil
@@ -53,7 +49,6 @@ func stubDoctorInfraForGmuxTest(t *testing.T) {
 		gigHooksFn = origGigHook
 		gigVersionFn = origGigVer
 		eventsStatusFn = origEvents
-		autostartStatusFn = origAutostart
 		superviseStatusFn = origSupervise
 		doctorHTTPGet = origHTTP
 		hopListFn = origHop
@@ -72,11 +67,6 @@ func TestGridDoctorGmuxdPrimaryAndTmuxOptional(t *testing.T) {
 	origGridDir := gridStoreDirFn
 	origFindTmux := tmuxRealFindFn
 	origTmuxVer := tmuxVersionProbe
-	origDriftList := tmuxServerList
-	origEphemeral := ephemeralServersList
-	origLegacy := legacyOptionsScan
-	origConf := tmuxConfigClassify
-	origUserOwned := tmuxUserOwnedPath
 	origDaemonEnv := daemonGlobalEnv
 	t.Cleanup(func() {
 		gmuxdLookPathFn = origLookPath
@@ -85,11 +75,6 @@ func TestGridDoctorGmuxdPrimaryAndTmuxOptional(t *testing.T) {
 		gridStoreDirFn = origGridDir
 		tmuxRealFindFn = origFindTmux
 		tmuxVersionProbe = origTmuxVer
-		tmuxServerList = origDriftList
-		ephemeralServersList = origEphemeral
-		legacyOptionsScan = origLegacy
-		tmuxConfigClassify = origConf
-		tmuxUserOwnedPath = origUserOwned
 		daemonGlobalEnv = origDaemonEnv
 	})
 
@@ -136,10 +121,8 @@ func TestGridDoctorGmuxdPrimaryAndTmuxOptional(t *testing.T) {
 		if !tmuxRow.OK || !strings.Contains(tmuxRow.Note, "optional") {
 			t.Errorf("tmux row = %+v, want OK=true with optional note", tmuxRow)
 		}
-		for _, secondary := range []string{"tmux guard", "ephemeral servers", "legacy tmux options", "tmux config", "locale"} {
-			if row, ok := byName[secondary]; !ok || !row.OK {
-				t.Errorf("secondary row %q = %+v (present=%v), want OK=true", secondary, row, ok)
-			}
+		if row, ok := byName["locale"]; !ok || !row.OK {
+			t.Errorf("secondary row %q = %+v (present=%v), want OK=true", "locale", row, ok)
 		}
 	})
 
@@ -152,11 +135,6 @@ func TestGridDoctorGmuxdPrimaryAndTmuxOptional(t *testing.T) {
 		tmuxVersionProbe = func(context.Context) (tmux.Version, bool) {
 			return tmux.Version{Major: 3, Minor: 8, Raw: "3.8a-hk4"}, true
 		}
-		tmuxServerList = func(context.Context) ([]string, error) { return nil, nil }
-		ephemeralServersList = func(context.Context) ([]string, error) { return nil, nil }
-		legacyOptionsScan = func(context.Context) ([]legacyOptionsScanResult, error) { return nil, nil }
-		tmuxUserOwnedPath = func() bool { return false }
-		tmuxConfigClassify = func(string) (tmux.ConfState, error) { return tmux.ConfManagedCurrent, nil }
 		daemonGlobalEnv = func(context.Context) (map[string]string, error) { return nil, nil }
 
 		report := runDoctorChecks()

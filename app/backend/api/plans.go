@@ -295,60 +295,54 @@ func (s *Server) planBoundProject(ctx context.Context, server string) (string, e
 	if s.plans.boundProject != nil {
 		return s.plans.boundProject(ctx, server)
 	}
-	if s.useGridPlans() {
-		pb := s.PlanBindingsService()
-		if pb == nil {
-			return "", errors.New("plan bindings service unavailable")
-		}
-		resp, err := pb.List(ctx)
-		if err != nil {
-			return "", err
-		}
-		if len(resp.Bindings) == 0 {
-			return "", nil
-		}
-		return resp.Bindings[0].PlanKey, nil
+	pb := s.PlanBindingsService()
+	if pb == nil {
+		return "", errors.New("plan bindings service unavailable")
 	}
-	return tmux.GetPlanProject(ctx, server)
+	resp, err := pb.List(ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(resp.Bindings) == 0 {
+		return "", nil
+	}
+	return resp.Bindings[0].PlanKey, nil
 }
 
 func (s *Server) planBindProject(ctx context.Context, server, slug string) error {
 	if s.plans.bindProject != nil {
 		return s.plans.bindProject(ctx, server, slug)
 	}
-	if s.useGridPlans() {
-		pb := s.PlanBindingsService()
-		if pb == nil {
-			return errors.New("plan bindings service unavailable")
+	pb := s.PlanBindingsService()
+	if pb == nil {
+		return errors.New("plan bindings service unavailable")
+	}
+	pk, err := serverruntime.ResolvePlanKeyFromContext("", "", slug, "")
+	if err != nil {
+		return fmt.Errorf("invalid plan binding key %q: %w", slug, err)
+	}
+	for range 5 {
+		cur, lerr := pb.List(ctx)
+		if lerr != nil {
+			return lerr
 		}
-		pk, err := serverruntime.ResolvePlanKeyFromContext("", "", slug, "")
-		if err != nil {
-			return fmt.Errorf("invalid plan binding key %q: %w", slug, err)
-		}
-		for range 5 {
-			cur, lerr := pb.List(ctx)
-			if lerr != nil {
-				return lerr
-			}
-			for _, b := range cur.Bindings {
-				if b.PlanKey == pk.String() {
-					return nil
-				}
-			}
-			_, berr := pb.Bind(ctx, gridv2.BindPlanReq{
-				ExpectedRev: cur.Rev,
-				PlanKey:     pk.String(),
-			})
-			if berr == nil {
+		for _, b := range cur.Bindings {
+			if b.PlanKey == pk.String() {
 				return nil
 			}
-			if !errors.Is(berr, planbindings.ErrRevConflict) {
-				return berr
-			}
 		}
-		return fmt.Errorf("plan binding CAS conflict for %s", pk.String())
+		_, berr := pb.Bind(ctx, gridv2.BindPlanReq{
+			ExpectedRev: cur.Rev,
+			PlanKey:     pk.String(),
+		})
+		if berr == nil {
+			return nil
+		}
+		if !errors.Is(berr, planbindings.ErrRevConflict) {
+			return berr
+		}
 	}
-	return tmux.SetPlanProject(ctx, server, slug)
+	return fmt.Errorf("plan binding CAS conflict for %s", pk.String())
 }
 
 func (s *Server) planIssueWindows(ctx context.Context, server string) ([]tmux.PlanIssueWindow, error) {

@@ -115,7 +115,7 @@ describe("DaemonAutostartRow", () => {
     });
     setDaemonAutostartMock.mockRejectedValue(
       new Error(
-        "daemon autostart: could not enable lingering for sahil\nRun this, then re-run 'xk daemon autostart on':\n  sudo loginctl enable-linger sahil",
+        "daemon supervise: could not enable lingering for sahil\nRun this, then re-run 'grid daemon supervise on':\n  sudo loginctl enable-linger sahil",
       ),
     );
 

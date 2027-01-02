@@ -389,7 +389,7 @@ func TestCodeExecNoHostHint(t *testing.T) {
 	if stdout != "" {
 		t.Errorf("stdout = %q, want empty on failure", stdout)
 	}
-	want := "error: no live editor — open the code lens on /nope (or check `xk doctor`)"
+	want := "error: no live editor — open the code lens on /nope (or check `grid doctor`)"
 	if !strings.Contains(stderr, want) {
 		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
 	}
@@ -413,7 +413,7 @@ func TestCodeExecAmbiguousHostsListThem(t *testing.T) {
 }
 
 func TestCodeExecResolutionErrorEnvelope(t *testing.T) {
-	const noEditor = "no live editor — open the code lens on /nope (or check `xk doctor`)"
+	const noEditor = "no live editor — open the code lens on /nope (or check `grid doctor`)"
 	cases := []struct {
 		name    string
 		flags   []string
@@ -503,7 +503,7 @@ func TestCodeExecVersionSkewWarning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("exec error: %v", err)
 	}
-	want := "code bridge extension v3.18.0 is older than the bundled v3.19.0 — run xk code-server update"
+	want := "code bridge extension v3.18.0 is older than the bundled v3.19.0 — run grid code-server update"
 	if !strings.Contains(stderr, want) {
 		t.Errorf("stderr = %q, want the skew warning %q", stderr, want)
 	}
@@ -765,235 +765,6 @@ func rawArgs(args []json.RawMessage) string {
 		parts[i] = string(a)
 	}
 	return "[" + strings.Join(parts, ", ") + "]"
-}
-
-// --- --tab ---
-
-// withCodeTabSeams pins the --tab arm's tmux reads: the own-tab resolver and
-// the @rk_win_code_root read. windowID is what the address resolves to;
-// codeRoot is the option's value.
-func withCodeTabSeams(t *testing.T, windowID, server, codeRoot string) {
-	t.Helper()
-	origTMUX := ownTabOriginalTMUXFn
-	origRun := ownTabRunOutputFn
-	origGet := codeGetWindowOptionFn
-	ownTabOriginalTMUXFn = func() string { return "/tmp/tmux-1000/dev,123,0" }
-	ownTabRunOutputFn = func(_ context.Context, args []string) ([]byte, error) {
-		joined := strings.Join(args, " ")
-		if strings.Contains(joined, "#{window_id}") {
-			return []byte(windowID + "\n"), nil
-		}
-		return nil, fmt.Errorf("unexpected tmux read: %s", joined)
-	}
-	codeGetWindowOptionFn = func(_ context.Context, _, _, option string) (string, error) {
-		if option != "@rk_win_code_root" {
-			return "", fmt.Errorf("unexpected option read: %s", option)
-		}
-		return codeRoot, nil
-	}
-	t.Cleanup(func() {
-		ownTabOriginalTMUXFn = origTMUX
-		ownTabRunOutputFn = origRun
-		codeGetWindowOptionFn = origGet
-	})
-	_ = server
-}
-
-func TestCodeExecTabCodeRootWinsOverCwd(t *testing.T) {
-	stateHome := installCodeBridgeEnv(t)
-	startFakeCodeHost(t, stateHome, "aa01", "/w/proj", "3.19.0", codeStartedAgo(time.Minute))
-	other := startFakeCodeHost(t, stateHome, "bb02", "/elsewhere", "3.19.0", codeStartedAgo(time.Minute))
-	other.commands = []string{"x.other"}
-	withCodeTargetFolder(t, "/elsewhere")
-	withCodeTabSeams(t, "@9", "dev", "/w/proj")
-	t.Setenv("TMUX_PANE", "%3")
-
-	stdout, _, err := runCodeCmd(t, "exec", "--tab", "@9", "x.y")
-	if err != nil {
-		t.Fatalf("exec --tab: %v", err)
-	}
-	if stdout != "null\n" {
-		t.Errorf("stdout = %q", stdout)
-	}
-	// The /w/proj host answered (its fake recorded the command).
-	if _, ok := other.commandRequest("x.y"); ok {
-		t.Errorf("the cwd host answered; want the @rk_win_code_root host")
-	}
-}
-
-// --tab =session:window rides the same resolver as the rk tab family: the
-// target reaches tmux verbatim as one display-message read (no tabaddr parse).
-func TestCodeExecTabSessionWindowTarget(t *testing.T) {
-	stateHome := installCodeBridgeEnv(t)
-	startFakeCodeHost(t, stateHome, "aa01", "/w/proj", "3.19.0", codeStartedAgo(time.Minute))
-	withCodeTargetFolder(t, "/elsewhere")
-	withCodeTabSeams(t, "@9", "dev", "/w/proj")
-	inner := ownTabRunOutputFn
-	var targets []string
-	ownTabRunOutputFn = func(ctx context.Context, args []string) ([]byte, error) {
-		for i, a := range args {
-			if a == "-pt" && i+1 < len(args) {
-				targets = append(targets, args[i+1])
-			}
-		}
-		return inner(ctx, args)
-	}
-	t.Setenv("TMUX_PANE", "%3")
-
-	stdout, _, err := runCodeCmd(t, "exec", "--tab==boot:0", "x.y")
-	if err != nil {
-		t.Fatalf("exec --tab =boot:0: %v", err)
-	}
-	if stdout != "null\n" {
-		t.Errorf("stdout = %q", stdout)
-	}
-	if len(targets) != 1 || targets[0] != "=boot:0" {
-		t.Errorf("display-message targets = %v, want [=boot:0]", targets)
-	}
-}
-
-func TestCodeExecTabEmptyRootFallsThrough(t *testing.T) {
-	stateHome := installCodeBridgeEnv(t)
-	startFakeCodeHost(t, stateHome, "aa01", "/elsewhere", "3.19.0", codeStartedAgo(time.Minute))
-	withCodeTargetFolder(t, "/elsewhere")
-	withCodeTabSeams(t, "@9", "dev", "")
-	t.Setenv("TMUX_PANE", "%3")
-
-	_, stderr, err := runCodeCmd(t, "exec", "--tab=@9", "x.y")
-	if err != nil {
-		t.Fatalf("exec --tab with an empty root: %v", err)
-	}
-	if !strings.Contains(stderr, "tab @9 has no @rk_win_code_root") {
-		t.Errorf("stderr = %q, want the fall-through note", stderr)
-	}
-}
-
-func TestCodeExecTabEditorConflictExitsTwo(t *testing.T) {
-	installCodeBridgeEnv(t)
-	if _, _, err := runCodeCmd(t, "exec", "--tab", "--editor", "aa01", "x.y"); err == nil || exitCode(err) != exitUsage {
-		t.Errorf("--tab --editor: err = %v (code %d), want exit 2", err, exitCode(err))
-	}
-	if _, _, err := runCodeCmd(t, "exec", "--tab=@9", "--folder", "/x", "x.y"); err == nil || exitCode(err) != exitUsage {
-		t.Errorf("--tab --folder: err = %v (code %d), want exit 2", err, exitCode(err))
-	}
-}
-
-func TestCodeExecTabOutsideTmuxExitsOne(t *testing.T) {
-	stateHome := installCodeBridgeEnv(t)
-	startFakeCodeHost(t, stateHome, "aa01", "/x", "3.19.0", codeStartedAgo(time.Minute))
-	withCodeTargetFolder(t, "/x")
-	withCodeTabSeams(t, "@9", "dev", "/x")
-	t.Setenv("TMUX_PANE", "")
-
-	_, _, err := runCodeCmd(t, "exec", "--tab", "x.y")
-	if err == nil || exitCode(err) != 1 {
-		t.Fatalf("err = %v (code %d), want exit 1", err, exitCode(err))
-	}
-}
-
-func TestCodeCommandsTabArm(t *testing.T) {
-	stateHome := installCodeBridgeEnv(t)
-	h := startFakeCodeHost(t, stateHome, "aa01", "/w/proj", "3.19.0", codeStartedAgo(time.Minute))
-	h.commands = []string{"only.on.proj"}
-	startFakeCodeHost(t, stateHome, "bb02", "/elsewhere", "3.19.0", codeStartedAgo(time.Minute))
-	withCodeTargetFolder(t, "/elsewhere")
-	withCodeTabSeams(t, "@9", "dev", "/w/proj")
-	t.Setenv("TMUX_PANE", "%3")
-
-	stdout, _, err := runCodeCmd(t, "commands", "--tab=@9")
-	if err != nil {
-		t.Fatalf("commands --tab: %v", err)
-	}
-	if stdout != "only.on.proj\n" {
-		t.Errorf("stdout = %q, want the code-root host's commands", stdout)
-	}
-}
-
-// --- tab identity ---
-
-// Two hosts on one folder (two tabs on one worktree), caller's pane in @5:
-// the no-flag default resolves the caller's own tab and picks the @5 host
-// directly — no folder ambiguity, no using-editor note.
-func TestCodeExecOwnTabDefaultPicksCallerTab(t *testing.T) {
-	stateHome := installCodeBridgeEnv(t)
-	aa := startFakeCodeHostRecord(t, stateHome, codebridge.HostRecord{
-		HostID: "aa01", Folder: "/wt", Tab: "@3", Server: "dev",
-		ExtVersion: "3.19.0", StartedAt: codeStartedAgo(time.Minute),
-	})
-	bb := startFakeCodeHostRecord(t, stateHome, codebridge.HostRecord{
-		HostID: "bb02", Folder: "/wt", Tab: "@5", Server: "dev",
-		ExtVersion: "3.19.0", StartedAt: codeStartedAgo(time.Minute),
-	})
-	withCodeTargetFolder(t, "/wt")
-	withCodeTabSeams(t, "@5", "dev", "")
-	t.Setenv("TMUX_PANE", "%3")
-
-	stdout, stderr, err := runCodeCmd(t, "exec", "x.y")
-	if err != nil {
-		t.Fatalf("exec error: %v (stderr: %s)", err, stderr)
-	}
-	if stdout != "null\n" {
-		t.Errorf("stdout = %q, want the result", stdout)
-	}
-	if _, ok := bb.commandRequest("x.y"); !ok {
-		t.Error("the @5 host never received the command; want the caller's own tab picked")
-	}
-	if _, ok := aa.commandRequest("x.y"); ok {
-		t.Error("the @3 host answered; want the caller's @5 host")
-	}
-	if strings.Contains(stderr, "using editor") {
-		t.Errorf("stderr = %q, want no using-editor note (tab-direct is not the fallback)", stderr)
-	}
-}
-
-// The same two hosts from outside tmux with an explicit --folder: no tab hit,
-// two exact folder matches — ambiguous, and the listing carries each tab.
-func TestCodeExecFolderSameFolderHostsAmbiguousListsTabs(t *testing.T) {
-	stateHome := installCodeBridgeEnv(t)
-	startFakeCodeHostRecord(t, stateHome, codebridge.HostRecord{
-		HostID: "aa01", Folder: "/wt", Tab: "@3", Server: "dev",
-		ExtVersion: "3.19.0", StartedAt: codeStartedAgo(time.Minute),
-	})
-	startFakeCodeHostRecord(t, stateHome, codebridge.HostRecord{
-		HostID: "bb02", Folder: "/wt", Tab: "@5", Server: "dev",
-		ExtVersion: "3.19.0", StartedAt: codeStartedAgo(time.Minute),
-	})
-	t.Setenv("TMUX_PANE", "")
-
-	_, stderr, err := runCodeCmd(t, "exec", "__ping", "--folder", "/wt")
-	if err == nil || exitCode(err) != 1 {
-		t.Fatalf("err = %v (code %d), want operational exit 1", err, exitCode(err))
-	}
-	for _, want := range []string{"aa01  /wt  @3", "bb02  /wt  @5"} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("stderr = %q, want it to list %q", stderr, want)
-		}
-	}
-}
-
-// An explicit --folder skips the own-tab step: the caller's pane is in @5 and
-// a host carries that tab on /other, yet --folder /wt must select the /wt
-// host, not the tab's.
-func TestCodeExecFolderFlagSkipsOwnTab(t *testing.T) {
-	stateHome := installCodeBridgeEnv(t)
-	aa := startFakeCodeHost(t, stateHome, "aa01", "/wt", "3.19.0", codeStartedAgo(time.Minute))
-	bb := startFakeCodeHostRecord(t, stateHome, codebridge.HostRecord{
-		HostID: "bb02", Folder: "/other", Tab: "@5", Server: "dev",
-		ExtVersion: "3.19.0", StartedAt: codeStartedAgo(time.Minute),
-	})
-	withCodeTabSeams(t, "@5", "dev", "")
-	t.Setenv("TMUX_PANE", "%3")
-
-	_, _, err := runCodeCmd(t, "exec", "x.y", "--folder", "/wt")
-	if err != nil {
-		t.Fatalf("exec --folder error: %v", err)
-	}
-	if _, ok := aa.commandRequest("x.y"); !ok {
-		t.Error("the /wt host never received the command; want --folder to decide")
-	}
-	if _, ok := bb.commandRequest("x.y"); ok {
-		t.Error("the own-tab host answered; --folder must skip the own-tab step")
-	}
 }
 
 func TestCodeEditorsTableTabColumns(t *testing.T) {

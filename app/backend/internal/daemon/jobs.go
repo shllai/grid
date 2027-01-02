@@ -199,7 +199,7 @@ func RunJob(ctx context.Context, window string, argv []string) (target JobTarget
 
 	// 1. Daemon gate — never birth a tmux server as a side effect.
 	if !jobDaemonRunning(cmdCtx) {
-		return target, false, fmt.Errorf("Grid daemon is not running — start it with `grid serve -d`")
+		return target, false, fmt.Errorf("Grid daemon is not running — start it with `grid daemon start`")
 	}
 
 	// 1b. Pre-spawn executable validation — fail closed before creating or

@@ -1,20 +1,23 @@
 # Agent hook integrations
 
-HexoKit learns what an agent pane is doing from **harness hooks**: small entries written into each agent CLI's native config, which fire `xk agent hook` on lifecycle events. The hook writes two tmux pane options — `@rk_pane_agent_state` (`active|waiting|idle` with a timestamp) and `@rk_pane_agent_session` (the `agent:session-id` identity). Codex also uses bounded, read-only transcript and runtime observations to distinguish human attention from autonomous work.
+Grid learns what an agent terminal Tab is doing from **harness hooks**: small entries written into each agent CLI's native config via `gig`'s hooks relay, which fire `grid agent hook --gig-event` on lifecycle events. The hook writes Grid's ephemeral agent-state telemetry sidecars under `$XDG_STATE_HOME/grid/agent-state/` (`active|waiting|idle` with a timestamp and `agent:session-id` identity). Codex also uses bounded, read-only transcript and runtime observations to distinguish human attention from autonomous work.
 
-**gig owns the per-CLI half.** `xk agent setup` asks `gig events install --by hexokit` to place one command for every lifecycle moment of every installed CLI; it no longer carries a table of agent CLIs, their config formats or their native events. Adding a CLI or a vendor event needs a gig update, not a hexokit release. Which native event a CLI reports, where its config lives, and the version its facts were verified against are on gig's [Supported agent CLIs](https://hexokit.com/gig/clis/#lifecycle-events) page (§ Lifecycle events); `gig events status` shows what is installed, current and runnable on this machine.
+**gig owns the per-CLI half.** `grid agent setup` installs gig's shared relay hooks (`gig hooks install --adopt grid`) and subscribes Grid (`gig hooks subscribe --by grid -- <grid> agent hook --gig-event`); Grid no longer carries a per-CLI table of config formats or native events. Adding a CLI or a vendor event needs a gig update, not a Grid release. `gig hooks status` shows what is installed, current and runnable on this machine.
 
-Every CLI gets the **same installed command** — `xk agent hook` with that CLI's payload facts as flags — so hook *logic* fixes ship with `xk update`. gig builds each entry in the CLI's native config format: a `/bin/sh -c` wrapper that discards output and always exits 0 (OpenCode is the one exception — gig's plugin there spawns the argv directly, with no shell wrapper). Installs are idempotent, preserve your existing configuration and show a summary before writing. Only CLIs gig considers installed are wired.
+**Upgrading installed integrations & refreshing running sessions.**
+When upgrading from an older Grid version, `grid update --post-swap` and `grid agent setup` idempotently migrate previously installed Grid-managed integrations while preserving unrelated settings, user-owned files/symlinks, and separate HexoKit (`xk`/`rk`/`hexokit`) installations:
 
-**Upgrading xk needs no setup.** The installed line calls the xk binary, so new hook behavior arrives with the upgrade. The line carries `--hook-format=N`, which changes only when the line itself does — re-running `xk agent setup` after an ordinary upgrade writes nothing, so Codex does not ask you to re-trust its hooks and no session needs a restart.
+- Grid-managed `agent-hook` invocations (both the `grid` gig subscriber and any legacy direct Grid `agent-hook` lines in `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/settings.json`, `~/.copilot/hooks.json`, `~/.config/github-copilot/hooks.json`, and `~/.cursor/hooks.json`) are rewritten to `grid agent hook`.
+- Grid-managed browser shims (`grid-browser` and `xdg-open` on Linux) are rewritten from `grid browse` to `grid present open`, and any retired Grid `tmux` guard shim is removed.
+- Grid-managed legacy autostart registrations (`grid-daemon.service` / `ai.shll.grid.daemon.plist`) are migrated to `grid daemon supervise`.
 
-**`xk agent teardown`** removes every hook HexoKit installed: gig's (`gig events rm --by hexokit`) and the ones an older `xk` wrote itself under the run-kit mark. It shows what it will remove first and keeps everything else in each file. Machines set up before hooks moved to gig run it once:
+Because agent harnesses snapshot hook configurations at session startup, **already-running sessions that cached older `agent-hook` commands will keep invoking the cached command until refreshed**:
 
-```sh
-xk agent teardown && xk agent setup
-```
+1. Restart running Claude Code, Gemini CLI, Copilot CLI, or OpenCode sessions (or open a fresh terminal Tab) so the harness reloads the migrated hook config.
+2. In **Codex**, open `codex`, run `/hooks`, and re-trust the updated entries if prompted.
+3. Open a new shell (or re-source your shell profile) to load updated browser/GUI shell blocks.
 
-Until then the old hooks keep working beside gig's — both write the same state — and `xk agent setup` and `xk doctor` point at teardown. `xk agent setup --uninstall` removes the hooks the same way, plus everything else setup installed.
+**`grid agent teardown`** unsubscribes Grid from gig's relay (`gig hooks unsubscribe --by grid`) while keeping gig's shared relay hooks intact for other subscribed tools (including HexoKit). `grid agent setup --uninstall` removes the hooks, browser shims, PATH block, GUI display block, and context provider.
 
 ## What each hook writes
 

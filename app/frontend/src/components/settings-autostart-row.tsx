@@ -15,8 +15,8 @@ import { useSettingsHostScope } from "@/contexts/settings-host-scope-context";
 import { runWithHostConnection } from "@/lib/host-connection";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
-export const AUTOSTART_ON_COMMAND = "xk daemon autostart on";
-export const AUTOSTART_OFF_COMMAND = "xk daemon autostart off";
+export const AUTOSTART_ON_COMMAND = "grid daemon supervise on";
+export const AUTOSTART_OFF_COMMAND = "grid daemon supervise off";
 
 const AUTOSTART_TOGGLE_ID = "settings-daemon-autostart-toggle";
 const AUTORESTORE_TOGGLE_ID = "settings-daemon-autorestore-toggle";

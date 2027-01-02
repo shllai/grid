@@ -1,0 +1,33 @@
+# SHL-259: Simplify plan bindings & presentation, migrate integrations, retire legacy commands.
+mkdir -p "$HOME/.config/grid" && printf 'canonical_origin: https://demo.tailnet.ts.net\n' > "$HOME/.config/grid/config.yaml"
+GRID_MUX_SPAWN_MODE=direct GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 gridd >/dev/null 2>&1 & echo $! > "$HOME/gridd.pid"; for i in $(seq 1 50); do curl -sf "http://127.0.0.1:$DEMO_LINEAR_PORT/api/health" >/dev/null 2>&1 && break; sleep 0.1; done
+
+# 1. Retired legacy root commands & subcommands are removed (while `grid skill tutorial` stays).
+for cmd in status role agent-hook tmux-guard tutorial browse; do grid "$cmd" --help >/dev/null 2>&1 && echo "$cmd: PRESENT" || echo "$cmd: REMOVED"; done
+grid daemon --help | grep -E '^\s+(start|stop|restart|status|supervise|autostart|run)\s+'
+grid operator --help | grep -E '^\s+(assign|status|adopt|brief|check)\s+'
+grid skill tutorial | head -n 3
+
+# 2. Multi-plan host bindings: `grid plan bind <org:project>`, bare `grid plan bindings`, `grid plan unbind <org:project>`.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid plan bind shllai:plan-alpha
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid plan bind acme:plan-beta
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid plan bindings
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid plan unbind acme:plan-beta
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid plan bindings
+
+# 3. `grid present` on Grid Pages v2 webview Tabs with caller-Page placement & live `/present/*` serving.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid page create --title "CallerPage" --tab-title "Shell" --kind terminal --cwd "$HOME" --cmd /bin/sh --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(r["page"]["id"]); print(r["tab"]["id"])' > "$HOME/caller.txt"
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid page create --title "OtherPage" --tab-title "Other" --kind webview --url https://other.example --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(r["page"]["id"]); print(r["tab"]["id"])' > "$HOME/other.txt"
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid workspace select --page "$(head -n1 "$HOME/other.txt")"
+mkdir -p "$HOME/report"; printf '<h1>SHL-259 Present OK</h1>\n' > "$HOME/report/index.html"
+sock="$XDG_STATE_HOME/grid/mux/gmux.sock"; tid=$(python3 -c 'import sqlite3,os; c=sqlite3.connect(os.path.join(os.environ["XDG_STATE_HOME"],"grid","grid","state.db")); print(c.execute("SELECT terminal_id FROM tabs WHERE id=?", (open(os.path.join(os.environ["HOME"],"caller.txt")).read().splitlines()[1],)).fetchone()[0])'); url=$(GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 GMUX_SOCKET="$sock" GMUX_TERMINAL_ID="$tid" grid present "$HOME/report/index.html"); echo "presented: $url"; curl -sf "http://127.0.0.1:$DEMO_LINEAR_PORT$url"
+
+# 4. `grid present open` (hidden browser shim entry point): refuses javascript: and attaches URLs on caller Page.
+grid present open "javascript:alert(1)" 2>&1 || true
+sock="$XDG_STATE_HOME/grid/mux/gmux.sock"; tid=$(python3 -c 'import sqlite3,os; c=sqlite3.connect(os.path.join(os.environ["XDG_STATE_HOME"],"grid","grid","state.db")); print(c.execute("SELECT terminal_id FROM tabs WHERE id=?", (open(os.path.join(os.environ["HOME"],"caller.txt")).read().splitlines()[1],)).fetchone()[0])'); GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 GMUX_SOCKET="$sock" GMUX_TERMINAL_ID="$tid" grid present open https://example.org/from-shim
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab list --page "$(head -n1 "$HOME/caller.txt")"
+
+# 5. `grid context save` resolves verified `$GMUX_TERMINAL_ID` + `$GMUX_SOCKET` and stamps canonical `tab_url`.
+sock="$XDG_STATE_HOME/grid/mux/gmux.sock"; tid=$(python3 -c 'import sqlite3,os; c=sqlite3.connect(os.path.join(os.environ["XDG_STATE_HOME"],"grid","grid","state.db")); print(c.execute("SELECT terminal_id FROM tabs WHERE id=?", (open(os.path.join(os.environ["HOME"],"caller.txt")).read().splitlines()[1],)).fetchone()[0])'); id=$(printf 'SHL-259 handoff note\n' | GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 GMUX_SOCKET="$sock" GMUX_TERMINAL_ID="$tid" grid context save --name shl259); echo "saved context id: $id"; grid context load shl259
+
+kill -TERM "$(cat "$HOME/gridd.pid")" 2>/dev/null || true

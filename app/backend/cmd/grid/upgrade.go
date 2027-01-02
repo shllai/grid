@@ -385,7 +385,9 @@ func runUpdatePostSwap(cmd *cobra.Command, ctx context.Context, sink outputSink)
 		}); repointErr != nil {
 			sink.Notef("warning: could not re-point hook launcher: %v\n", repointErr)
 		}
-		refreshStaleAutostart(ctx, sink)
+		home, _ := migrateUserHomeDirFn()
+		hookBin := resolveHookBinForMigration(home, stableBin)
+		migrateInstalledIntegrations(ctx, sink, hookBin)
 		if supErr := refreshAndRestartSupervisedGridd(ctx, sink); supErr != nil {
 			cliErr = supErr
 		}
@@ -406,33 +408,6 @@ func runUpdatePostSwap(cmd *cobra.Command, ctx context.Context, sink outputSink)
 	}
 	runUpdateCodeServerLeg(cmd, sink)
 	return errors.Join(cliErr, desktopErr)
-}
-
-// refreshStaleAutostart rewrites an enabled-but-stale OS autostart registration
-// (e.g. a systemd unit or LaunchAgent still pointing at a deleted Homebrew
-// binary after a Brew → shll migration). Strictly best-effort: unsupported
-// platforms skip silently and errors warn without failing --post-swap.
-func refreshStaleAutostart(ctx context.Context, sink outputSink) {
-	b, err := autostartBackendFn()
-	if err != nil {
-		return
-	}
-	asCtx, cancel := context.WithTimeout(ctx, autostartRefreshTimeout)
-	defer cancel()
-
-	st, err := b.Status(asCtx)
-	if err != nil {
-		sink.Notef("warning: could not check daemon autostart status: %v\n", err)
-		return
-	}
-	if !st.IsActive() || !st.Stale {
-		return
-	}
-	if _, err := b.On(asCtx, autostart.OnOptions{Now: false, NonInteractive: true}); err != nil {
-		sink.Notef("warning: could not refresh stale daemon autostart registration: %v\n", err)
-		return
-	}
-	sink.Notef("Refreshed daemon autostart registration.\n")
 }
 
 // refreshAndRestartSupervisedGridd refreshes stale OS-supervised gridd
@@ -618,7 +593,7 @@ func repointLauncherAfterUpgrade(sink outputSink, oldExe, brewBinPath string) bo
 func runUpdateCodeServerLeg(cmd *cobra.Command, sink outputSink) {
 	home, err := codeServerUserHomeFn()
 	if err != nil {
-		sink.Notef("warning: code-server leg skipped (home unresolvable: %v) — run `xk code-server update` manually\n", err)
+		sink.Notef("warning: code-server leg skipped (home unresolvable: %v) — run `grid code-server update` manually\n", err)
 		return
 	}
 	if _, err := os.Stat(codeserver.BinDir(home)); errors.Is(err, fs.ErrNotExist) {

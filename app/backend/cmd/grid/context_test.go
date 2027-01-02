@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -92,11 +91,7 @@ func TestContextCLISaveAndLoad(t *testing.T) {
 func TestContextCLISaveJSONWithFailedFacts(t *testing.T) {
 	dir := isolateContextHome(t)
 	t.Chdir(t.TempDir())
-	t.Setenv("TMUX_PANE", "%5")
 	t.Setenv("PATH", t.TempDir())
-	setContextPaneReader(t, func(context.Context, string, string) (string, string, error) {
-		return "", "", errors.New("pane disappeared")
-	})
 	out, stderr, code := runContextTest(t, strings.NewReader("Take over"), "save", "--json")
 	var envelope struct {
 		OK     bool
@@ -115,7 +110,7 @@ func TestContextCLISaveJSONWithFailedFacts(t *testing.T) {
 	if err := json.Unmarshal(envelope.Result["path"], &path); err != nil || path != filepath.Join(dir, id+".md") {
 		t.Fatalf("receipt path = %q, %v", path, err)
 	}
-	if !strings.Contains(stderr, "pane disappeared") || !strings.Contains(stderr, "git revision capture skipped") {
+	if !strings.Contains(stderr, "git revision capture skipped") {
 		t.Errorf("save stderr = %q", stderr)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -161,7 +156,7 @@ func TestContextCLIRefusals(t *testing.T) {
 	defer master.Close()
 	defer stdin.Close()
 	out, stderr, code := runContextTest(t, stdin, "save")
-	if code != 2 || out != "" || !strings.Contains(stderr, "xk context save < note.md") {
+	if code != 2 || out != "" || !strings.Contains(stderr, "grid context save < note.md") {
 		t.Errorf("TTY refusal stdout = %q, stderr = %q, exit %d", out, stderr, code)
 	}
 }

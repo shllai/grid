@@ -57,7 +57,7 @@ func TestCronListEmpty(t *testing.T) {
 	stubCronDir(t)
 	stubCronTMUX(t)
 
-	stdout, _, err := runCronCmd(t, "list")
+	stdout, _, err := runCronCmd(t, "list", "-L", "work")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestCronListEmpty(t *testing.T) {
 		t.Errorf("stdout = %q, want header only", stdout)
 	}
 
-	stdout, _, err = runCronCmd(t, "list", "--json")
+	stdout, _, err = runCronCmd(t, "list", "-L", "work", "--json")
 	if err != nil {
 		t.Fatalf("list --json: %v, want exit 0", err)
 	}
@@ -88,7 +88,7 @@ func TestCronListRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stdout, _, err := runCronCmd(t, "list")
+	stdout, _, err := runCronCmd(t, "list", "-L", "work")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestCronListJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stdout, _, err := runCronCmd(t, "list", "--json")
+	stdout, _, err := runCronCmd(t, "list", "-L", "work", "--json")
 	if err != nil {
 		t.Fatalf("list --json: %v, want exit 0", err)
 	}
@@ -166,7 +166,7 @@ entries:
     deliver: skip-if-busy
 `)
 
-	stdout, _, err := runCronCmd(t, "list")
+	stdout, _, err := runCronCmd(t, "list", "-L", "work")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -174,7 +174,7 @@ entries:
 		t.Errorf("stdout missing the skip-if-busy DELIVER cell:\n%s", stdout)
 	}
 
-	stdout, _, err = runCronCmd(t, "list", "--json")
+	stdout, _, err = runCronCmd(t, "list", "-L", "work", "--json")
 	if err != nil {
 		t.Fatalf("list --json: %v, want exit 0", err)
 	}
@@ -195,7 +195,7 @@ func TestCronListJSONIntentFields(t *testing.T) {
 	stubCronTMUX(t)
 	writeCronFixture(t, dir, "work", cronListFixture)
 
-	stdout, _, err := runCronCmd(t, "list", "--json")
+	stdout, _, err := runCronCmd(t, "list", "-L", "work", "--json")
 	if err != nil {
 		t.Fatalf("list --json: %v, want exit 0", err)
 	}
@@ -289,7 +289,7 @@ entries:
     payload: "x"
 `)
 
-	stdout, stderr, err := runCronCmd(t, "list", "--json")
+	stdout, stderr, err := runCronCmd(t, "list", "-L", "work", "--json")
 	if err != nil {
 		t.Fatalf("list: %v — a corrupt entry must not fail the listing (want exit 0)", err)
 	}
@@ -328,7 +328,7 @@ entries:
     muted_until: 1756999900
 `)
 
-	stdout, _, err := runCronCmd(t, "list")
+	stdout, _, err := runCronCmd(t, "list", "-L", "work")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -340,7 +340,7 @@ entries:
 		t.Errorf("expired lease row renders a muted flag:\n%s", stdout)
 	}
 
-	stdout, _, err = runCronCmd(t, "list", "--json")
+	stdout, _, err = runCronCmd(t, "list", "-L", "work", "--json")
 	if err != nil {
 		t.Fatalf("list --json: %v, want exit 0", err)
 	}
@@ -370,15 +370,15 @@ func TestCronListJSONWakeOnRoundTrip(t *testing.T) {
 	stubCronAddSeams(t, "", nil)
 	t.Setenv("TMUX_PANE", "%12")
 
-	if _, _, err := runCronCmd(t, "add", "waking", "--every", "1h",
+	if _, _, err := runCronCmd(t, "add", "waking", "--every", "1h", "-L", "work", "--pane", "%12",
 		"--wake-on", "agent-state-change", "--wake-debounce", "2m"); err != nil {
 		t.Fatalf("add with --wake-on: %v", err)
 	}
-	if _, _, err := runCronCmd(t, "add", "plain", "--every", "1h"); err != nil {
+	if _, _, err := runCronCmd(t, "add", "plain", "--every", "1h", "-L", "work", "--pane", "%12"); err != nil {
 		t.Fatalf("add without --wake-on: %v", err)
 	}
 
-	stdout, _, err := runCronCmd(t, "list", "--json")
+	stdout, _, err := runCronCmd(t, "list", "-L", "work", "--json")
 	if err != nil {
 		t.Fatalf("list --json: %v", err)
 	}
@@ -418,7 +418,7 @@ entries:
     target: { kind: pane, pane: "%42" }
     payload: "sweep"
 `)
-	stdout, _, err := runCronCmd(t, "list")
+	stdout, _, err := runCronCmd(t, "list", "-L", "work")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -426,7 +426,7 @@ entries:
 		t.Errorf("table:\n%s", stdout)
 	}
 
-	stdout, _, err = runCronCmd(t, "list", "--json")
+	stdout, _, err = runCronCmd(t, "list", "-L", "work", "--json")
 	if err != nil {
 		t.Fatalf("list --json: %v", err)
 	}
@@ -461,7 +461,7 @@ entries:
 `)
 	summary := "once " + time.Unix(1796475600, 0).Format(time.RFC3339)
 
-	stdout, _, err := runCronCmd(t, "list")
+	stdout, _, err := runCronCmd(t, "list", "-L", "work")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -469,7 +469,7 @@ entries:
 		t.Errorf("list = %q, want the %q schedule and the when-idle policy", stdout, summary)
 	}
 
-	stdout, _, err = runCronCmd(t, "list", "--json")
+	stdout, _, err = runCronCmd(t, "list", "-L", "work", "--json")
 	if err != nil {
 		t.Fatalf("list --json: %v", err)
 	}
@@ -515,12 +515,12 @@ func TestCronListTargetServer(t *testing.T) {
 	body := strings.Replace(cronListFixture, `pane: "%42" }`, `pane: "%42", server: work }`, 1)
 	body = strings.Replace(body, "role: operator }", "role: operator, server: home }", 1)
 	writeCronFixture(t, dir, "work", body)
-	stdout, _, err := runCronCmd(t, "list")
+	stdout, _, err := runCronCmd(t, "list", "-L", "work")
 	if err != nil || !strings.Contains(stdout, "role:operator@home") ||
 		!strings.Contains(stdout, "pane:%42 ") || strings.Contains(stdout, "pane:%42@work") {
 		t.Fatalf("list stdout = %q, err = %v", stdout, err)
 	}
-	stdout, _, err = runCronCmd(t, "list", "--json")
+	stdout, _, err = runCronCmd(t, "list", "-L", "work", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}

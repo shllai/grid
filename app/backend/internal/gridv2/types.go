@@ -1073,6 +1073,32 @@ func ValidateNewTabSpec(spec NewTabSpec) error {
 	return nil
 }
 
+func validateWebviewURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed != raw {
+		return fmt.Errorf("%w: webview url %q must be a valid http(s) URL or same-origin /path", ErrValidation, raw)
+	}
+	for _, r := range raw {
+		if r <= 0x20 || r == 0x7f {
+			return fmt.Errorf("%w: webview url %q contains control or whitespace characters", ErrValidation, raw)
+		}
+	}
+	if strings.HasPrefix(raw, "/") {
+		if strings.HasPrefix(raw, "//") {
+			return fmt.Errorf("%w: webview url %q must not be protocol-relative", ErrValidation, raw)
+		}
+		if _, err := url.Parse(raw); err != nil {
+			return fmt.Errorf("%w: webview url %q is invalid: %v", ErrValidation, raw, err)
+		}
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%w: webview url %q must be a valid http(s) URL or same-origin /path", ErrValidation, raw)
+	}
+	return nil
+}
+
 func validateTabKindPayload(
 	kind TabKind,
 	term *TerminalTabSpec,
@@ -1094,9 +1120,8 @@ func validateTabKindPayload(
 		if web == nil || strings.TrimSpace(web.URL) == "" {
 			return fmt.Errorf("%w: webview tab requires a non-empty url", ErrValidation)
 		}
-		u, err := url.Parse(web.URL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Errorf("%w: webview url %q must be a valid http(s) URL", ErrValidation, web.URL)
+		if err := validateWebviewURL(web.URL); err != nil {
+			return err
 		}
 		return nil
 	case TabPlan:
