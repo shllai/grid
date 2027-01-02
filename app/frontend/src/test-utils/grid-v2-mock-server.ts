@@ -20,6 +20,7 @@ import {
   deriveWorkspaceSelection,
   findPaneById,
   findPaneByTab,
+  isTabRestorable,
   isValidOpId,
   isValidPageId,
   isValidPlanKey,
@@ -52,7 +53,11 @@ import {
   type ReconciledWorkspaceV2,
   type ReorderPagesReqV2,
   type ResolvedTabV2,
+  type RespawnTabBatchResultV2,
   type RespawnTabReqV2,
+  type RespawnTabsBatchReqV2,
+  type RespawnTabsBatchRespV2,
+  type ResumableAgentV2,
   type SelectReqV2,
   type SetHostOperatorReqV2,
   type SetHostOperatorRespV2,
@@ -65,6 +70,7 @@ import {
   type TabKind,
   type TabMutationRespV2,
   type TabV2,
+  type TerminalLiveState,
   type UnbindPlanReqV2,
   type UnbindPlanRespV2,
   type UpdatePageReqV2,
@@ -92,6 +98,7 @@ export interface MockV2HostState {
   ops: Map<string, RecordedOp>;
   issueLinks: Array<{ plan_key: string; issue_key: string; tab_id: string }>;
   nextSeq: number;
+  failRespawnErrors?: Map<string, string>;
   fault?: {
     status: number;
     body: GridV2ApiError;
@@ -650,6 +657,43 @@ export class GridV2MockServer {
     }
   }
 
+  markTerminalsLost(
+    hostId: string,
+    entries: Array<{
+      tabId: string;
+      state?: TerminalLiveState;
+      lastCwd?: string;
+      resumableAgent?: ResumableAgentV2;
+    }>,
+  ): void {
+    const state = this.hosts.get(hostId);
+    if (!state?.snapshot.tabs) return;
+    for (const item of entries) {
+      const rec = state.snapshot.tabs[item.tabId];
+      if (!rec?.terminal) continue;
+      rec.terminal.state = item.state ?? "restorable";
+      rec.terminal.restorable = true;
+      if (item.lastCwd !== undefined) {
+        rec.terminal.last_cwd = item.lastCwd;
+      } else if (!rec.terminal.last_cwd && rec.terminal.cwd) {
+        rec.terminal.last_cwd = rec.terminal.cwd;
+      }
+      if (item.resumableAgent) {
+        rec.terminal.resumable_agent = deepClone(item.resumableAgent);
+      } else {
+        delete rec.terminal.resumable_agent;
+      }
+    }
+  }
+
+  setRespawnTabError(hostId: string, tabId: string, error: string | null): void {
+    const state = this.hosts.get(hostId);
+    if (!state) return;
+    if (!state.failRespawnErrors) state.failRespawnErrors = new Map();
+    if (error === null) state.failRespawnErrors.delete(tabId);
+    else state.failRespawnErrors.set(tabId, error);
+  }
+
   bumpExternalRev(hostId: string): number {
     const state = this.hosts.get(hostId);
     if (!state?.snapshot.workspace) return 0;
@@ -1112,14 +1156,19 @@ export class GridV2MockServer {
     if (upperMethod === "GET" && pathname === "/api/grid/workspace") {
       if (state.snapshot.workspace) {
         state.snapshot.selection = deriveWorkspaceSelection(state.snapshot.workspace);
+        let lostCount = 0;
         if (state.snapshot.tabs) {
           for (const [tid, rec] of Object.entries(state.snapshot.tabs)) {
             const tab = state.snapshot.workspace.tabs[tid];
             if (tab) {
               rec.title = resolveTabDisplayTitle(tab, rec);
             }
+            if (isTabRestorable(rec)) {
+              lostCount++;
+            }
           }
         }
+        state.snapshot.lost_terminal_count = lostCount;
       }
       return { status: 200, body: deepClone(state.snapshot) };
     }
@@ -2245,6 +2294,83 @@ export class GridV2MockServer {
       return commit(resp);
     }
 
+    // POST /api/grid/tabs/respawn-batch
+    if (pathname === "/api/grid/tabs/respawn-batch") {
+      const req = rawBody as RespawnTabsBatchReqV2;
+      if (!Array.isArray(req.tab_ids) || req.tab_ids.length === 0) {
+        return this.error(400, {
+          code: "invalid_request",
+          error: "tab_ids must be a non-empty array",
+        });
+      }
+      const results: RespawnTabBatchResultV2[] = [];
+      let anyRespawned = false;
+      for (const tabId of req.tab_ids) {
+        const tab = doc.tabs[tabId];
+        if (!tab || tab.kind !== "terminal") {
+          results.push({
+            tab_id: tabId,
+            status: "error",
+            error: `terminal tab ${tabId} not found`,
+          });
+          continue;
+        }
+        const injectedErr = state.failRespawnErrors?.get(tabId);
+        if (injectedErr) {
+          results.push({
+            tab_id: tabId,
+            status: "error",
+            error: injectedErr,
+          });
+          continue;
+        }
+        const rec = state.snapshot.tabs?.[tabId];
+        if (rec?.terminal && !isTabRestorable(rec)) {
+          results.push({
+            tab_id: tabId,
+            status: "skipped",
+            reason: "already_live",
+            cwd: rec.terminal.cwd,
+          });
+          continue;
+        }
+        const resolvedCwd =
+          rec?.terminal?.last_cwd ||
+          rec?.terminal?.cwd ||
+          tab.terminal?.spawn?.cwd ||
+          doc.default_cwd;
+        const resumedAgent =
+          req.resume_agents && rec?.terminal?.resumable_agent
+            ? deepClone(rec.terminal.resumable_agent)
+            : undefined;
+        if (rec?.terminal) {
+          rec.terminal.state = "live";
+          rec.terminal.restorable = false;
+          if (resolvedCwd) rec.terminal.cwd = resolvedCwd;
+          delete rec.terminal.resumable_agent;
+          if (req.cols) rec.terminal.cols = req.cols;
+          if (req.rows) rec.terminal.rows = req.rows;
+        }
+        anyRespawned = true;
+        results.push({
+          tab_id: tabId,
+          status: "respawned",
+          ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
+          ...(resumedAgent ? { resumed_agent: resumedAgent } : {}),
+        });
+      }
+      const resp: RespawnTabsBatchRespV2 = {
+        workspace: doc,
+        selection: deriveWorkspaceSelection(doc),
+        results,
+        idempotent_replay: false,
+      };
+      if (!anyRespawned) {
+        return { status: 200, body: deepClone(resp) };
+      }
+      return commit(resp);
+    }
+
     // POST /api/grid/tabs/{tabId}/respawn
     const tabRespawnMatch = pathname.match(/^\/api\/grid\/tabs\/([^/]+)\/respawn$/);
     if (tabRespawnMatch) {
@@ -2261,6 +2387,8 @@ export class GridV2MockServer {
       const rec = state.snapshot.tabs?.[tabId];
       if (rec?.terminal) {
         rec.terminal.state = "live";
+        rec.terminal.restorable = false;
+        delete rec.terminal.resumable_agent;
         if (req.cols) rec.terminal.cols = req.cols;
         if (req.rows) rec.terminal.rows = req.rows;
       }

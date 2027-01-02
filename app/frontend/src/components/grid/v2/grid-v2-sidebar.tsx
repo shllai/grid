@@ -67,6 +67,7 @@ import {
 } from "@/lib/grid-v2-view-adapters";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 import {
+  countLostTerminals,
   deriveWorkspaceSelection,
   type NewTabSpec,
   type PageV2,
@@ -187,6 +188,27 @@ function SparklesIcon({ size = 13, className = "" }: { size?: number; className?
   );
 }
 
+function InfoIcon({ size = 12, className = "" }: { size?: number; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 16v-4" />
+      <path d="M12 8h.01" />
+    </svg>
+  );
+}
+
 function hostStatusDotClass(entry: GridV2HostEntry): string {
   if (entry.available) return "bg-accent-green";
   switch (entry.status) {
@@ -211,6 +233,7 @@ export interface GridV2SidebarProps {
   onOpenPlan?: (slugId: string) => void;
   onOpenPlanQueue?: (slugId: string) => void;
   onOpenWorkspace?: (hostId: string) => void;
+  onSyncWorkspaceRoute?: (hostId: string, tabId?: string | null) => void;
   onOpenHostOverview?: () => void;
   onOpenWelcome?: () => void;
   onOpenSettings?: () => void;
@@ -228,6 +251,7 @@ export function GridV2Sidebar({
   onOpenPlan,
   onOpenPlanQueue,
   onOpenWorkspace,
+  onSyncWorkspaceRoute,
   onOpenHostOverview,
   onOpenWelcome,
   onOpenSettings,
@@ -277,11 +301,12 @@ export function GridV2Sidebar({
           error: null,
           errorCode: null,
         };
+        const hasActiveIdentity = Boolean(hostConn.origin || hostConn.hostId);
         const isCurrent =
           hostKeyForConnection(baseConn) === activeKey ||
-          srv.id === hostConn.hostId ||
-          srv.current ||
-          srv.active;
+          (Boolean(origin) && Boolean(hostConn.origin) && origin === hostConn.origin.replace(/\/+$/, "")) ||
+          (Boolean(srv.id) && Boolean(hostConn.hostId) && srv.id === hostConn.hostId) ||
+          (!hasActiveIdentity && Boolean(srv.current));
         const entryConn = isCurrent
           ? {
               ...baseConn,
@@ -313,6 +338,7 @@ export function GridV2Sidebar({
           selection: isCurrent ? sel : { visible_tab_ids: [] },
           pages: isCurrent ? pages : [],
           reconciledTabs: isCurrent ? (propWorkspaceData?.tabs ?? {}) : {},
+          lostTerminalCount: isCurrent ? countLostTerminals(propWorkspaceData) : 0,
         };
       });
     }
@@ -344,6 +370,7 @@ export function GridV2Sidebar({
             selection: { visible_tab_ids: [] },
             pages: [],
             reconciledTabs: {},
+            lostTerminalCount: 0,
           },
         ];
       }
@@ -382,6 +409,7 @@ export function GridV2Sidebar({
         selection: sel,
         pages,
         reconciledTabs: propWorkspaceData?.tabs ?? {},
+        lostTerminalCount: countLostTerminals(propWorkspaceData),
       },
     ];
   }, [propWorkspaceData, ctx, propMutating, hostConn, shellHosts]);
@@ -858,14 +886,16 @@ export function GridV2Sidebar({
             onSelectPage: (pageId) => {
               expandPage(entry.hostKey, pageId);
               unfocusNonSplitClientTab();
+              const page = entry.workspace?.pages[pageId];
+              const targetTabId =
+                page?.focused_tab_id ?? models.find((m) => m.pageId === pageId)?.tabs[0]?.tabId ?? null;
               if (ctx) {
                 void ctx.selectHostPage(entry.hostKey, pageId);
+                if (isActiveHost && entry.hostId) {
+                  onSyncWorkspaceRoute?.(entry.hostId, targetTabId);
+                }
               } else if (propOnSelectPage) {
-                const page = entry.workspace?.pages[pageId];
-                propOnSelectPage(
-                  pageId,
-                  page?.focused_tab_id ?? models.find((m) => m.pageId === pageId)?.tabs[0]?.tabId ?? null,
-                );
+                propOnSelectPage(pageId, targetTabId);
               }
               onDestinationSelected?.();
             },
@@ -873,6 +903,9 @@ export function GridV2Sidebar({
               unfocusNonSplitClientTab();
               if (ctx) {
                 void ctx.selectHostTab(entry.hostKey, tabId);
+                if (isActiveHost && entry.hostId) {
+                  onSyncWorkspaceRoute?.(entry.hostId, tabId);
+                }
               } else if (propOnSelectPage) {
                 const tab = entry.workspace?.tabs[tabId];
                 if (tab) propOnSelectPage(tab.page_id, tabId);
@@ -951,6 +984,33 @@ export function GridV2Sidebar({
 
           const statusLabel = formatHostStatusLabel(entry);
           const canCreateOnHost = canMutate || Boolean(propOnCreatePage);
+          const lostTerminalCount =
+            typeof entry.lostTerminalCount === "number"
+              ? entry.lostTerminalCount
+              : countLostTerminals(entry.workspaceData);
+
+          const openHostOverviewTab = (focusRestore = false) => {
+            if (clientTabs) {
+              clientTabs.openClientTab({
+                kind: "host-overview",
+                hostKey: entry.hostKey,
+                hostId: entry.hostId,
+                hostName: entry.name,
+                ...(focusRestore
+                  ? {
+                      meta: {
+                        focusSection: "restore",
+                        focusRestoreSeq: Date.now(),
+                      },
+                    }
+                  : {}),
+              });
+            }
+            if (!ctx && onOpenHostOverview) {
+              onOpenHostOverview();
+            }
+            onDestinationSelected?.();
+          };
 
           return (
             <section
@@ -1063,6 +1123,38 @@ export function GridV2Sidebar({
                   />
                 </button>
 
+                {/* Post-reboot Restore N pill */}
+                {entry.available && lostTerminalCount > 0 && (
+                  <button
+                    type="button"
+                    data-testid={`grid-v2-host-restore-pill-${entry.hostKey}`}
+                    aria-label={`Restore ${lostTerminalCount} lost terminal${lostTerminalCount === 1 ? "" : "s"} on ${entry.name}`}
+                    title={`Restore ${lostTerminalCount} lost terminal${lostTerminalCount === 1 ? "" : "s"} on ${entry.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openHostOverviewTab(true);
+                    }}
+                    className="shrink-0 rounded-full border border-signal-yellow/60 bg-signal-yellow/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-signal-yellow hover:bg-signal-yellow/25 transition-colors tabular-nums"
+                  >
+                    Restore {lostTerminalCount}
+                  </button>
+                )}
+
+                {/* Host info button — opens ephemeral <host> · Host client-local tab */}
+                <button
+                  type="button"
+                  data-testid={`grid-v2-host-info-btn-${entry.hostKey}`}
+                  aria-label={`Host overview for ${entry.name}`}
+                  title={`${entry.name} · Host`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openHostOverviewTab(false);
+                  }}
+                  className="w-5 h-6 coarse:w-7 coarse:h-7 shrink-0 rounded flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-bg-well transition-colors"
+                >
+                  <InfoIcon size={12} />
+                </button>
+
                 {/* Host + New Page button (bubbles new_page drops to the host section) */}
                 {canCreateOnHost && (
                   <button
@@ -1077,9 +1169,15 @@ export function GridV2Sidebar({
                       e.stopPropagation();
                       if (!entry.available) return;
                       if (ctx) {
-                        void ctx.createSoloPageOnHost(entry.hostKey, {
-                          kind: "terminal",
-                        });
+                        void ctx
+                          .createSoloPageOnHost(entry.hostKey, {
+                            kind: "terminal",
+                          })
+                          .then((created) => {
+                            if (created && isActiveHost && entry.hostId) {
+                              onSyncWorkspaceRoute?.(entry.hostId, created.tab.id);
+                            }
+                          });
                       } else if (propOnCreatePage) {
                         propOnCreatePage();
                       }

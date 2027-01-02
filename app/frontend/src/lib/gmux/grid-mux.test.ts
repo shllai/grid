@@ -286,6 +286,79 @@ describe("GridTerminalMux", () => {
     mux.close();
   });
 
+  it("subscribes readOnly while hidden on reconnect and upgrades cleanly when visible again", () => {
+    const mux = new GridTerminalMux();
+    const handle = mux.subscribe({ target: "tab_1", priority: "high" });
+    const ws1 = MockWebSocket.instances[0];
+    ws1.simulateOpen();
+
+    // Hide the view (e.g. Electron cached background host view) before daemon restart.
+    Object.defineProperty(document, "visibilityState", {
+      value: "hidden",
+      configurable: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    ws1.close();
+    vi.advanceTimersByTime(1000);
+    const ws2 = MockWebSocket.instances[1];
+    ws2.simulateOpen();
+
+    // Hidden view must reconnect readOnly so it cannot steal ownership from a foreground window.
+    const reconnectSub = ws2.sent.find((m) => m.op === "subscribe");
+    expect(reconnectSub).toMatchObject({
+      op: "subscribe",
+      id: handle.id,
+      target: "tab_1",
+      priority: "paused",
+      readOnly: true,
+    });
+
+    // When the view becomes visible again, it unsubscribes and re-subscribes without readOnly.
+    ws2.sent.length = 0;
+    Object.defineProperty(document, "visibilityState", {
+      value: "visible",
+      configurable: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(ws2.sent.slice(0, 2)).toEqual([
+      { op: "unsubscribe", id: handle.id },
+      { op: "subscribe", id: handle.id, target: "tab_1", priority: "high" },
+    ]);
+
+    mux.close();
+  });
+
+  it("reconnects readOnly when stream was an observer before disconnect so it never steals ownership", () => {
+    const mux = new GridTerminalMux();
+    const handle = mux.subscribe({ target: "tab_obs", priority: "high" });
+    const ws1 = MockWebSocket.instances[0];
+    ws1.simulateOpen();
+    ws1.simulateJson({
+      op: "subscribed",
+      id: handle.id,
+      target: "tab_obs",
+      priority: "high",
+      effectiveMaxFps: 60,
+      isOwner: false,
+    });
+
+    ws1.close();
+    vi.advanceTimersByTime(1000);
+    const ws2 = MockWebSocket.instances[1];
+    ws2.simulateOpen();
+
+    expect(ws2.sent[0]).toMatchObject({
+      op: "subscribe",
+      id: handle.id,
+      target: "tab_obs",
+      readOnly: true,
+    });
+    expect(ws2.sent[0].takeOwnership).toBeUndefined();
+
+    mux.close();
+  });
+
   it("blocks resize and input frames after ownershipChanged demotes owner until regained", () => {
     const mux = new GridTerminalMux();
     const handle = mux.subscribe({ target: "sfc_1" });

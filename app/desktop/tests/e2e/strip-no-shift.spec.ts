@@ -79,8 +79,34 @@ test.beforeEach(async () => {
   page = await pageByOrigin(app, hostOrigins().a, READY_TIMEOUT);
   await page.waitForLoadState("load");
   // Host squares mount in SidebarHead on sidebar-bearing routes.
+  const healthSettled = page.waitForResponse(
+    (res) => res.url().includes("/api/health") && res.status() === 200,
+    { timeout: READY_TIMEOUT },
+  );
   await page.goto(new URL("/workspace", hostOrigins().a).href);
   await expect(page.getByTestId("shell-host-square")).toHaveCount(2, { timeout: READY_TIMEOUT });
+  await healthSettled;
+  await expect(page.getByTestId("grid-v2-shell")).toHaveAttribute(
+    "data-host-id",
+    /^host_/,
+    { timeout: READY_TIMEOUT },
+  );
+  await expect(
+    page.getByTestId("shell-nameplate").getByRole("img", { name: "Connected" }),
+  ).toBeVisible({ timeout: READY_TIMEOUT });
+  // Wait for initial TopBar slot / sidebar-head width layout to settle before
+  // capturing the resting baseline for hover/chord shift assertions.
+  let prev = await strip();
+  await expect
+    .poll(async () => {
+      const next = await strip();
+      const flat = (s: { squares: Box[]; nameplate: Box }) =>
+        [...s.squares, s.nameplate].flatMap((b) => [b.x, b.y, b.width, b.height]);
+      const delta = flat(next).reduce((m, v, i) => Math.max(m, Math.abs(v - flat(prev)[i])), 0);
+      prev = next;
+      return delta;
+    })
+    .toBeLessThanOrEqual(EPSILON_PX);
 });
 
 test.afterEach(async () => {

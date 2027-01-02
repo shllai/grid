@@ -12,10 +12,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GearIcon, HostSectionIcon, KeyboardIcon } from "@/components/sidebar/icons";
 import { statusDotState } from "@/components/pr-status-model";
+import { Tip } from "@/components/tip";
+import { useOptionalChromeState } from "@/contexts/chrome-context";
 import {
   clientTabKindMeta,
   useOptionalClientTabs,
 } from "@/contexts/client-tabs-context";
+import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import {
   formatHostStatusLabel,
   useGridV2Workspace,
@@ -164,6 +167,9 @@ export function GridV2Footer({ compact = false }: GridV2FooterProps) {
   } = useGridV2Workspace();
   const clientTabs = useOptionalClientTabs();
   const activeClientTab = clientTabs?.activeClientTab ?? null;
+  const chromeState = useOptionalChromeState();
+  const sidebarOpen = chromeState?.sidebarOpen ?? false;
+  const { isOpen: settingsOpen, openSettings, closeSettings } = useSettingsDialog();
 
   const [popover, setPopover] = useState<"hosts" | "activity" | "shortcuts" | null>(null);
   const hostBtnRef = useRef<HTMLButtonElement>(null);
@@ -406,6 +412,25 @@ export function GridV2Footer({ compact = false }: GridV2FooterProps) {
           <HostSectionIcon size={12} />
           <span>{activitySummary.text}</span>
         </button>
+
+        {!compact && sidebarOpen && (
+          <Tip label="Settings">
+            <button
+              type="button"
+              aria-label="Open settings"
+              aria-pressed={settingsOpen}
+              data-testid="grid-v2-footer-settings-btn"
+              onClick={() => (settingsOpen ? closeSettings() : openSettings())}
+              className={`hidden sm:inline-flex items-center justify-center rounded p-1 transition-colors ${
+                settingsOpen
+                  ? "text-text-primary bg-bg-well"
+                  : "text-text-secondary hover:text-text-primary hover:bg-bg-chrome-raised"
+              }`}
+            >
+              <GearIcon size={13} />
+            </button>
+          </Tip>
+        )}
 
         {!compact && (
           <button

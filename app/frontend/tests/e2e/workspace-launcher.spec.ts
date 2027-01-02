@@ -448,11 +448,12 @@ test.describe("workspace & hop launcher v2", () => {
 
   /**
    * Proves: always-on `↻ Scan` (with `-p` preview + `-g` group), lazy `⑂ N`
-   * worktrees, inline `×` → `Confirm rm`, and Host Overview `REPOS (HOP)`
-   * always-on `↻ Scan` all work cleanly.
+   * worktrees, inline `×` → `Confirm rm`, and ephemeral Host Overview tab
+   * `REPOS (HOP)` always-on `↻ Scan` all work cleanly.
    *
    * Steps:
-   * 1. Mock backend (`ready`) in plain browser; navigate to `/`.
+   * 1. Mock backend (`ready`) in plain browser; navigate to `/` and open the
+   *    ephemeral `<host> · Host` tab via `grid-v2-nav-host-overview`.
    * 2. Verify Host Overview `REPOS (HOP)` exposes `↻ Scan` toggle, click it,
    *    and run `Preview (-p)` → preview output renders without changing list.
    * 3. Open `Workspace: New Launcher` via `Cmd+K`, expand `⑂ 2` worktrees on
@@ -463,6 +464,7 @@ test.describe("workspace & hop launcher v2", () => {
     const { scanBodies, rmBodies } = await mockBackend(page, "ready");
     await page.goto("/");
 
+    await page.getByTestId("grid-v2-nav-host-overview").click();
     const hopSection = page.getByTestId("host-hop-section");
     await expect(hopSection).toBeVisible();
     await hopSection.getByTestId("host-hop-scan-toggle").click();

@@ -693,6 +693,7 @@ export function GridV2TabRow({
         <button
           type="button"
           data-testid={selectTestId}
+          data-page-title={isSolo && isActiveHost ? pageModel.title : undefined}
           data-tab-state={tabState}
           onClick={() => callbacks.onSelectTab(item.tabId)}
           title={`${displayTitle}${isUnread ? " · unread" : ""}`}
@@ -1081,6 +1082,7 @@ export function GridV2PageGroup({
           <button
             type="button"
             data-testid={`grid-v2-select-page-${pageModel.pageId}`}
+            data-page-title={isActiveHost ? pageModel.title : undefined}
             onClick={() => callbacks.onSelectPage(pageModel.pageId)}
             className="flex items-center gap-1.5 flex-1 min-w-0 text-left py-1 pr-1"
           >

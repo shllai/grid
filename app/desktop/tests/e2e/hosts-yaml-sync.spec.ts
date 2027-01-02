@@ -249,7 +249,7 @@ test("Switch to Host keeps workspace while hosts.configure lands on ?settings=ho
     await expect(pageB.getByRole("button", { name: "Open settings" })).toBeVisible({
       timeout: READY_TIMEOUT,
     });
-    await expect(pageB.getByTestId("grid-v2-client-pane")).toHaveCount(0);
+    await expect(pageB.getByTestId("grid-v2-client-view-settings")).toHaveCount(0);
 
     // Warm view configure: switch back to A, then call hosts.configure(LOCAL_B_ID) -> opens Settings on warm B without reloading.
     await pageB.evaluate(() => {
@@ -266,7 +266,9 @@ test("Switch to Host keeps workspace while hosts.configure lands on ?settings=ho
       LOCAL_B_ID,
     );
     expect(warmRes).toEqual({ ok: true });
-    await expect(pageB.getByTestId("grid-v2-client-pane")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(pageB.getByTestId("grid-v2-client-view-settings")).toBeVisible({
+      timeout: READY_TIMEOUT,
+    });
     const marker = await pageB.evaluate(
       () => (window as unknown as { __warmMarker?: string }).__warmMarker,
     );

@@ -1848,14 +1848,22 @@ export function useHostMetrics(): MetricsSnapshot | null {
   return ctx;
 }
 
+export function useOptionalHostMetrics(): MetricsSnapshot | null {
+  return useContext(HostMetricsContext) ?? null;
+}
+
 /** Host-global listening services from the state socket's `services` global
- *  event. Available on EVERY route — the Host host-console home (`/`) consumes
- *  it for the SERVICES zone. Returns `[]` before the first services tick (never
- *  null), so consumers can map over it unconditionally. */
+ *  event. Available on EVERY route — the Host Overview client tab consumes
+ *  it for the Listening Services zone. Returns `[]` before the first services
+ *  tick (never null), so consumers can map over it unconditionally. */
 export function useHostServices(): Service[] {
   const ctx = useContext(HostServicesContext);
   if (ctx === undefined) throw new Error("useHostServices must be used within SessionProvider");
   return ctx;
+}
+
+export function useOptionalHostServices(): Service[] {
+  return useContext(HostServicesContext) ?? [];
 }
 
 /** Host-global code-server signal from the state socket's `code-server` global

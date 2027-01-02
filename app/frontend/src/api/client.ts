@@ -6,6 +6,7 @@ import {
   getEffectiveHostConnection,
   hostFetch,
   resolveHostHttpUrl,
+  type HostConnection,
 } from "@/lib/host-connection";
 
 export type { ProjectSession };
@@ -20,8 +21,12 @@ function withServer(url: string, server: string): string {
 const inFlight = new Map<string, Promise<Response>>();
 
 /** Deduplicate concurrent GET requests to the same host-resolved URL. Non-GET requests pass through. */
-export async function deduplicatedFetch(url: string, init?: RequestInit): Promise<Response> {
-  const conn = getEffectiveHostConnection();
+export async function deduplicatedFetch(
+  url: string,
+  init?: RequestInit,
+  connOverride?: HostConnection,
+): Promise<Response> {
+  const conn = connOverride ?? getEffectiveHostConnection();
   const method = init?.method?.toUpperCase() ?? "GET";
   if (method !== "GET") return hostFetch(url, init, conn);
 
@@ -221,8 +226,8 @@ export interface HealthResponse {
   capabilities?: HealthCapabilities;
 }
 
-export async function getHealth(): Promise<HealthResponse> {
-  const res = await deduplicatedFetch("/api/health");
+export async function getHealth(conn?: HostConnection): Promise<HealthResponse> {
+  const res = await deduplicatedFetch("/api/health", undefined, conn);
   if (!res.ok) await throwOnError(res);
   return res.json();
 }
@@ -251,8 +256,8 @@ export interface DaemonAutostartResponse {
   error?: string;
 }
 
-export async function getDaemonAutostart(): Promise<DaemonAutostartResponse> {
-  const res = await deduplicatedFetch("/api/daemon/autostart");
+export async function getDaemonAutostart(conn?: HostConnection): Promise<DaemonAutostartResponse> {
+  const res = await deduplicatedFetch("/api/daemon/autostart", undefined, conn);
   if (!res.ok) await throwOnError(res);
   return res.json();
 }
@@ -2345,10 +2350,13 @@ function parseHopReposResponse(raw: unknown): HopReposResponse {
  * Degrades cleanly to `{ status: "missing", repos: [] }` on 404/network error
  * so older daemons or offline states never break workspace creation sheets.
  */
-export async function getHopRepos(opts?: { trees?: boolean }): Promise<HopReposResponse> {
+export async function getHopRepos(
+  opts?: { trees?: boolean },
+  conn?: HostConnection,
+): Promise<HopReposResponse> {
   try {
     const url = opts?.trees ? "/api/hop/repos?trees=1" : "/api/hop/repos";
-    const res = await deduplicatedFetch(url);
+    const res = await deduplicatedFetch(url, undefined, conn);
     if (!res.ok) return { status: "missing", repos: [] };
     const body: unknown = await res.json();
     return parseHopReposResponse(body);
@@ -2360,6 +2368,7 @@ export async function getHopRepos(opts?: { trees?: boolean }): Promise<HopReposR
 export async function scanHopRepos(
   dir: string,
   depthOrOpts?: number | HopScanOptions,
+  conn?: HostConnection,
 ): Promise<HopScanResponse> {
   const opts: HopScanOptions =
     typeof depthOrOpts === "number" ? { depth: depthOrOpts } : (depthOrOpts ?? {});
@@ -2367,11 +2376,15 @@ export async function scanHopRepos(
   if (opts.depth !== undefined) payload.depth = opts.depth;
   if (opts.group) payload.group = opts.group;
   if (opts.dryRun !== undefined) payload.dryRun = opts.dryRun;
-  const res = await hostFetch("/api/hop/scan", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+  const res = await hostFetch(
+    "/api/hop/scan",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    conn,
+  );
   if (!res.ok) await throwOnError(res);
   const raw: unknown = await res.json();
   const parsed = parseHopReposResponse(raw);

@@ -183,6 +183,7 @@ function GridV2InnerShell({
   initialTabId,
   initialTargetUrl,
   onOpenWorkspace,
+  onSyncWorkspaceRoute,
   onOpenHostOverview,
 }: {
   liveViews?: boolean;
@@ -190,6 +191,7 @@ function GridV2InnerShell({
   initialTabId?: string;
   initialTargetUrl?: string;
   onOpenWorkspace?: (targetHostId: string) => void;
+  onSyncWorkspaceRoute?: (targetHostId: string, targetTabId?: string | null) => void;
   onOpenHostOverview?: () => void;
 }) {
   const ctx = useGridV2Workspace();
@@ -651,14 +653,20 @@ function GridV2InnerShell({
     [clientTabs, settingsDialogCtx],
   );
 
-  const handleOpenClientHostOverviewTab = useCallback(() => {
-    clientTabs.openClientTab({
-      kind: "host-overview",
-      hostKey: activeHostEntry?.hostKey,
-      hostId: activeHostEntry?.hostId,
-      hostName: activeHostEntry?.name,
-    });
-  }, [activeHostEntry?.hostId, activeHostEntry?.hostKey, activeHostEntry?.name, clientTabs]);
+  const handleOpenClientHostOverviewTab = useCallback(
+    (focusRestore = false) => {
+      clientTabs.openClientTab({
+        kind: "host-overview",
+        hostKey: activeHostEntry?.hostKey,
+        hostId: activeHostEntry?.hostId,
+        hostName: activeHostEntry?.name,
+        ...(focusRestore
+          ? { meta: { focusSection: "restore", focusRestoreSeq: Date.now() } }
+          : {}),
+      });
+    },
+    [activeHostEntry?.hostId, activeHostEntry?.hostKey, activeHostEntry?.name, clientTabs],
+  );
 
   const handleCreateTabInFocusedOrTopLeft = useCallback(
     (kind: TabKind = "terminal") => {
@@ -1106,9 +1114,18 @@ function GridV2InnerShell({
         description: activeHostEntry
           ? `${activeHostEntry.name} · Host (client-local)`
           : "Open ephemeral client-local Host Overview tab",
-        onSelect: handleOpenClientHostOverviewTab,
+        onSelect: () => handleOpenClientHostOverviewTab(false),
       },
     ];
+
+    if (activeHostEntry?.available && activeHostEntry.lostTerminalCount > 0) {
+      actions.push({
+        id: "client-tab-restore-lost-terminals",
+        label: `Restore Lost Terminals (${activeHostEntry.lostTerminalCount})`,
+        description: `${activeHostEntry.name} · Host`,
+        onSelect: () => handleOpenClientHostOverviewTab(true),
+      });
+    }
 
     if (clientTabs.activeClientTab) {
       const activeCt = clientTabs.activeClientTab;
@@ -1414,7 +1431,8 @@ function GridV2InnerShell({
       onOpenPlan={handleOpenPlanTabBySlug}
       onOpenPlanQueue={handleOpenPlanQueueTabBySlug}
       onOpenWorkspace={onOpenWorkspace}
-      onOpenHostOverview={onOpenHostOverview}
+      onSyncWorkspaceRoute={onSyncWorkspaceRoute}
+      onOpenHostOverview={onOpenHostOverview ?? (() => handleOpenClientHostOverviewTab(false))}
       onOpenWelcome={handleOpenWelcomeTab}
       onOpenSettings={() => handleOpenSettingsTab("general")}
       onDestinationSelected={handleDestinationSelected}
@@ -1770,6 +1788,25 @@ function LiveRouterInnerShell({
   const navigate = useNavigate();
   const { hostId } = useGridV2Workspace();
 
+  const handleSyncWorkspaceRoute = useCallback(
+    (targetHostId: string, targetTabId?: string | null) => {
+      const target = targetHostId || hostId || "";
+      if (!target) return;
+      if (targetTabId) {
+        void navigate({
+          to: "/workspace/$workspace/$tab",
+          params: { workspace: target, tab: targetTabId },
+        });
+      } else {
+        void navigate({
+          to: "/workspace/$workspace",
+          params: { workspace: target },
+        });
+      }
+    },
+    [hostId, navigate],
+  );
+
   return (
     <GridV2InnerShell
       liveViews={liveViews}
@@ -1782,7 +1819,7 @@ function LiveRouterInnerShell({
           params: { workspace: targetHostId || hostId || "" },
         })
       }
-      onOpenHostOverview={() => void navigate({ to: "/" })}
+      onSyncWorkspaceRoute={handleSyncWorkspaceRoute}
     />
   );
 }

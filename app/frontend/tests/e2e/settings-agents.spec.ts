@@ -1419,7 +1419,9 @@ test.describe("Settings dialog — Agents tab", () => {
     });
     await page.goto("/");
 
-    const dialog = page.getByTestId("grid-v2-client-pane");
+    const dialog = page.locator(
+      '[data-testid="grid-v2-client-pane"][data-client-tab-kind="settings"]',
+    );
     const pick = async (action: "Delete" | "Edit") => {
       const palette = await openPalette(page);
       await palette.fill(`Settings: ${action} agent preset`);
@@ -1500,7 +1502,9 @@ test.describe("Settings dialog — Agents tab", () => {
       await page.goto("/");
       const drawer = page.getByTestId("grid-sidebar");
       const nav = page.getByRole("button", { name: "Toggle navigation" });
-      const dialog = page.getByTestId("grid-v2-client-pane");
+      const dialog = page.locator(
+        '[data-testid="grid-v2-client-pane"][data-client-tab-kind="settings"]',
+      );
       const gear = page.getByRole("button", { name: "Open settings" });
 
       await nav.click();

@@ -43,12 +43,12 @@ function installCounters(page: Page) {
 
 test.describe("Connection budget — 1 /ws/state WS, zero SSE", () => {
   /**
-   * Proves: the Host home (`/`) opens one `/ws/state` WebSocket, zero legacy
-   * `/ws/terminals` sockets, and zero `text/event-stream` responses.
+   * Proves: the unified home route (`/`) opens one `/ws/state` WebSocket, zero
+   * legacy `/ws/terminals` sockets, and zero `text/event-stream` responses.
    *
    * Steps:
    * 1. Install counters and navigate to `/`.
-   * 2. Wait for the `Host health` region.
+   * 2. Wait for `grid-v2-shell` to mount.
    * 3. Assert `stateSocketCount() === 1`, `terminalsSocketCount() === 0`, and
    *    `eventStreamUrls()` is empty.
    */
@@ -58,7 +58,7 @@ test.describe("Connection budget — 1 /ws/state WS, zero SSE", () => {
     test.setTimeout(30_000);
     const c = installCounters(page);
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("region", { name: "Host health" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => c.stateSocketCount(), { timeout: 5_000 }).toBe(1);
     expect(c.terminalsSocketCount(), "no legacy terminals WS on /").toBe(0);
     expect(c.eventStreamUrls(), "no text/event-stream responses").toEqual([]);

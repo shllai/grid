@@ -1,30 +1,37 @@
 import { test, expect } from "@playwright/test";
 
 /**
- * The Host host-console home: the HOST HEALTH zone on `/` (`HostOverviewPage`)
- * renders live host-global metrics from the server-independent
- * `useHostMetrics()` stream alongside the pure Grid Workspaces grid.
+ * The unified Grid shell home (`/`) and ephemeral `<host> · Host` client-local
+ * tab: `/` routes directly into `GridV2ShellEntry`, and opening Host Overview
+ * from the sidebar renders live host-global metrics from `useHostMetrics()`
+ * alongside `gmuxd`-primary health and optional `tmux` status inside the live
+ * workspace shell.
  *
  * Shared setup: none — relies on the isolated e2e dev rig.
  */
-test.describe("HOST HEALTH home zone", () => {
+test.describe("HOST HEALTH inside ephemeral Host Overview tab", () => {
   /**
-   * Proves: on the home route `/`, the HOST HEALTH zone is present, renders the
-   * `gmuxd` primary row and `tmux (optional)` row inside the system card,
-   * shows live host metrics once the server-independent metrics tick arrives,
-   * and the Grid Workspaces section above it renders `+ New workspace`.
+   * Proves: `/` mounts the unified `GridV2ShellEntry` shell (`grid-v2-shell`),
+   * and clicking `Host overview` in the sidebar opens the ephemeral `<host> · Host`
+   * client-local tab containing the `Host health` region with `gmuxd` primary
+   * status, `tmux (optional)` row, and live `cpu`/`mem` host metrics (with no
+   * redundant Pages or Plans grids).
    *
    * Steps:
-   * 1. Navigate to `/`.
-   * 2. Assert the `Host health` region (labelled section) is visible.
-   * 3. Assert its `Host Health` heading, `system-card-gmux`, and
-   *    `system-card-tmux` rows are visible.
-   * 4. Wait for the `cpu` and `mem` metric labels to appear.
-   * 5. Assert the `+ New workspace` button is visible in the Workspaces zone.
+   * 1. Navigate to `/` and verify `grid-v2-shell` mounts directly on `/`.
+   * 2. Click `grid-v2-nav-host-overview` in the sidebar to open `<host> · Host`.
+   * 3. Assert `grid-v2-client-view-host-overview` and the `Host health` region
+   *    (`Host Health` heading, `system-card-gmux`, `system-card-tmux`) are visible.
+   * 4. Wait for live `cpu` and `mem` metric labels to arrive from the metrics stream.
+   * 5. Assert redundant `host-plans-section` and `grid-page-card-*` grids are absent.
    */
-  test("renders live host metrics and gmuxd-primary health on / alongside the Grid Workspaces grid", async ({ page }) => {
+  test("routes / into GridV2ShellEntry and renders live host metrics and gmuxd-primary health in the Host Overview client tab", async ({ page }) => {
     await page.goto("/");
 
+    await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId("grid-v2-nav-host-overview").click();
+
+    await expect(page.getByTestId("grid-v2-client-view-host-overview")).toBeVisible();
     const zone = page.getByRole("region", { name: "Host health" });
     await expect(zone).toBeVisible();
     await expect(zone.getByRole("heading", { name: "Host Health" })).toBeVisible();
@@ -34,8 +41,7 @@ test.describe("HOST HEALTH home zone", () => {
     await expect(zone.getByText("cpu")).toBeVisible({ timeout: 10_000 });
     await expect(zone.getByText("mem")).toBeVisible();
 
-    await expect(
-      page.getByRole("button", { name: "+ New Page" }),
-    ).toBeVisible();
+    await expect(page.getByTestId("host-plans-section")).toHaveCount(0);
+    await expect(page.locator("[data-testid^='grid-page-card-']")).toHaveCount(0);
   });
 });

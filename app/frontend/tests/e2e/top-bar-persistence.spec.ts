@@ -87,25 +87,26 @@ test.describe("TopBar persistence across pure Grid routes", () => {
   });
 
   /**
-   * Proves: across Host (`/`) → Grid workspace (`/workspace/alpha/...`) →
-   * Host (`/`) navigation, the persistent TopBar remains mounted and its
+   * Proves: across home (`/`) → Grid workspace (`/workspace/$host_id`) →
+   * home (`/`) navigation, the persistent TopBar remains mounted and its
    * route-derived heading updates cleanly.
    *
    * Steps:
-   * 1. Navigate to `/` and assert the `Host` heading and `Grid home` link are visible.
-   * 2. Click the `alpha` Grid workspace card and assert URL `/workspace/alpha/...`
-   *    and the `Webview` tab heading appear while `Grid home` stays visible.
+   * 1. Navigate to `/` and assert `grid-v2-shell`, `Host` heading, and `Grid home` link are visible.
+   * 2. Navigate to `/workspace/${HOST_ID}` and assert `grid-v2-shell` and `Grid home`
+   *    stay visible while the `Host` heading clears.
    * 3. Click `Grid home` and assert URL `/` and `Host` heading return.
    */
   test("the persistent bar stays present and updates across / → /workspace/$slug → /", async ({
     page,
   }) => {
     await page.goto("/");
+    await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(brand(page)).toBeVisible();
 
-    await page.getByTestId(`grid-page-card-${PAGE_ID}`).click();
-    await expect(page).toHaveURL(new RegExp(`/workspace/${HOST_ID}(?:/${TAB_ID})?$`));
+    await page.goto(`/workspace/${HOST_ID}`);
+    await expect(page).toHaveURL(new RegExp(`/workspace/${HOST_ID}$`));
     await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: 10_000 });
     await expect(brand(page)).toBeVisible();
     await expect(page.getByLabel("Host", { exact: true })).toHaveCount(0);

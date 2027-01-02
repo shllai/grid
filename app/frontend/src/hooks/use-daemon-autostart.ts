@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getDaemonAutostart, type DaemonAutostartResponse } from "@/api/client";
 import { useSettingsHostScope } from "@/contexts/settings-host-scope-context";
-import { runWithHostConnection } from "@/lib/host-connection";
+import { runWithHostConnection, type HostConnection } from "@/lib/host-connection";
 
 type AutostartListener = (next: DaemonAutostartResponse, scopeKey: string) => void;
 const listeners = new Set<AutostartListener>();
@@ -21,21 +21,29 @@ export function notifyDaemonAutostart(
  *  in-page mutation via `notifyDaemonAutostart`. `null` until it resolves, and
  *  stays `null` when offline or when the fetch rejects (an older daemon 404s
  *  the route) so callers render nothing. */
-export function useDaemonAutostart(): DaemonAutostartResponse | null {
+export function useDaemonAutostart(conn?: HostConnection): DaemonAutostartResponse | null {
   const { hostConnection, hostScopeKey, hostOnline } = useSettingsHostScope();
+  const effectiveConn = conn ?? hostConnection;
+  const effectiveScopeKey = conn
+    ? conn.hostId || conn.origin || "default"
+    : hostScopeKey;
+  const effectiveOnline = conn ? conn.status === "connected" : hostOnline;
   const [autostart, setAutostart] = useState<DaemonAutostartResponse | null>(null);
+  const connKey = effectiveConn
+    ? `${effectiveConn.hostId ?? ""}:${effectiveConn.origin}:${effectiveConn.status}`
+    : "";
   useEffect(() => {
-    if (!hostOnline) {
+    if (!effectiveOnline) {
       setAutostart(null);
       return;
     }
     let cancelled = false;
     setAutostart(null);
     const onUpdate: AutostartListener = (next, scopeKey) => {
-      if (!cancelled && scopeKey === hostScopeKey) setAutostart(next);
+      if (!cancelled && scopeKey === effectiveScopeKey) setAutostart(next);
     };
     listeners.add(onUpdate);
-    runWithHostConnection(hostConnection, () => getDaemonAutostart()).then(
+    runWithHostConnection(effectiveConn, () => getDaemonAutostart(conn)).then(
       (res) => {
         if (!cancelled) setAutostart(res);
       },
@@ -45,6 +53,7 @@ export function useDaemonAutostart(): DaemonAutostartResponse | null {
       cancelled = true;
       listeners.delete(onUpdate);
     };
-  }, [hostConnection, hostScopeKey, hostOnline]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connKey, effectiveScopeKey, effectiveOnline]);
   return autostart;
 }
