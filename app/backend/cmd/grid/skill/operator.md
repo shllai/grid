@@ -26,7 +26,7 @@ grid plan bindings operator <org:project> --tab <tab_id> --expect-operator <prev
 - **Survival across restarts & compactions.** `gridd` is the headless OS-supervised server (`grid daemon supervise status|restart|logs|diagnose`); the host's single lazy `gmuxd` engine runs in an independent OS unit/job (`grid-mux.service` / `ai.shll.grid.mux`) so live terminals survive `gridd` restarts and upgrades. If this page is absent after compaction, run `grid skill operator` once and follow it before acting.
 - **Durable memory (`grid context` + item notes).** Store per-item decisions with `grid operator track note <id> "<text>" --by chat`, and store host-level standing instructions, queued/lined-up plans, and notified facts with `grid context load operator` / `grid context save --name operator`.
   On every wake (kickoff, user message, `plan-done` event, or timer):
-  1. Derive live state first (`grid grid workspace show --json`, `grid plan bindings list --json`, `grid plan list --json`, `grid operator track list --json`, `grid operator autopilot status --json`, and `grid mux inventory --json` when tmux workspaces exist).
+  1. Derive live state first (`grid workspace show --json`, `grid term list --json`, `grid plan bindings list --json`, `grid plan list --json`, `grid operator track list --json`, `grid operator autopilot status --json`).
   2. Load standing context (`grid context load operator`; exit `1` means no prior note).
   3. Reconcile against live state — **live state always wins**; the note carries user intent and told-user dedupes.
   4. Before going idle after any state change, save the **complete** note (`load` returns only the latest save):
@@ -54,18 +54,18 @@ Your knowledge of the toolkit's tools lives in the installed binaries, not in th
 ## Principles & confirmation tiers
 
 - **Coordinate, don't execute.** Every task, bug report, or idea goes to a worker agent (or a Linear Plan Machine issue). Never read code to diagnose or edit repository files in this pane.
-- **Re-derive state before acting.** Tab, repo, stage, plan, and PR values in chat go stale: re-read via `grid grid workspace show --json`, `grid operator track show <id> --json`, `grid plan show <project-id> --json`, `grid mux capture`, `grid mux inventory --json`, and `gh pr view`.
-- **Speak canonical tab URLs natively.** When the user pastes a Grid Pages canonical Tab URL (`https://<fqdn>[:port]/tab_<12>` or bare `tab_<12>`) or optional tmux shorthand (`[host/]{server}/@N`) in chat, pass it straight to `grid grid tab show`, `grid mux capture`, `grid mux send`, `grid tab show`, or `grid tab url`. When citing a Tab in status replies, `tab_url` summaries, or `grid notify` escalations, always include its canonical Tab URL (once per fact for notifications).
+- **Re-derive state before acting.** Tab, repo, stage, plan, and PR values in chat go stale: re-read via `grid workspace show --json`, `grid term list --json`, `grid operator track show <id> --json`, `grid plan show <project-id> --json`, `grid term capture`, and `gh pr view`.
+- **Speak canonical tab URLs natively.** When the user pastes a Grid Pages canonical Tab URL (`https://<fqdn>[:port]/tab_<12>` or bare `tab_<12>`) in chat, pass it straight to `grid tab show`, `grid term capture`, `grid term send`, or `grid tab url`. When citing a Tab in status replies, `tab_url` summaries, or `grid notify` escalations, always include its canonical Tab URL (once per fact for notifications).
 
 | Tier | Examples | Behavior |
 |------|----------|----------|
-| Read-only | `grid workspace show`, `inventory`, `plan list/show/inbox`, `track list/show`, `capture`, `gh pr view` | no confirmation |
+| Read-only | `grid workspace show`, `grid term list`, `plan list/show/inbox`, `track list/show`, `grid term capture`, `gh pr view` | no confirmation |
 | Recoverable | `grid page create`, `grid tab create/move`, `plan bindings bind`, send to idle agent, rebase, `wt create --temp`, one-shot timer | announce, then act |
 | Destructive | close active Tab/Page (`grid tab close`), retire optional tmux server (`kill-server`), merge/close PR (outside `merge-auto`), delete branch/worktree, remove someone else's cron, write `plan answer/reject` | **always confirm** with the user first |
 
-Before sending to any pane, inspect `grid mux capture --classify --json`:
-- `idle` sends; `waiting` takes `grid mux send --answer`; `active` needs the user's explicit OK; unknown state needs confirmation.
-- `composer` with `ghost: true` is safe to type over; nonempty text with `ghost: false` is a draft and `grid mux send` refuses it — let the author submit or clear it first. When `composer` is `null`, inspect the pane directly.
+Before sending to any terminal Tab, inspect `grid term capture <tab_id> --classify --json`:
+- `idle` sends; `waiting` takes `grid term send <tab_id> --answer`; `active` needs the user's explicit OK; unknown state needs confirmation.
+- `composer` with `ghost: true` is safe to type over; nonempty text with `ghost: false` is a draft and `grid term send` refuses it — let the author submit or clear it first. When `composer` is `null`, inspect the terminal directly.
 - A `select_menu` (`questions.input: keys`) is answered with `--key Enter` or `--key Down`/`Up`, never typed digits.
 - Retries are bounded to one stuck-agent nudge, one conflict-resolution round, and one fix-request or recovery round per red check; escalate with `grid notify` when blocked.
 
@@ -74,21 +74,21 @@ Before sending to any pane, inspect `grid mux capture --classify --json`:
 Each host has **one singleton Workspace (`host_<12>`)** backed by **one lazy `gmuxd` engine** — group work with **Pages (`pg_<12>`)** and bind **multiple independent Linear plans** directly onto the host Workspace:
 
 ```sh
-grid grid workspace show --json                                 # inspect host_id, pages, tabs, plan_bindings
-grid grid page create --title "Release" --kind terminal --json  # create a Page for an effort
-grid plan bindings list --json                                  # list all plans bound on this host
-grid plan bindings bind <org:project> --json                    # bind one more independent Linear plan
-grid plan bindings unbind <org:project> --json                  # unbind one plan without touching siblings
-grid operator autopilot status --json                           # check prior attempts across the host
+grid workspace show --json                                 # inspect host_id, pages, tabs, plan_bindings
+grid page create --title "Release" --kind terminal --json  # create a Page for an effort
+grid plan bindings list --json                             # list all plans bound on this host
+grid plan bindings bind <org:project> --json               # bind one more independent Linear plan
+grid plan bindings unbind <org:project> --json             # unbind one plan without touching siblings
+grid operator autopilot status --json                      # check prior attempts across the host
 ```
 
-- **Closing Tabs or Pages:** Always confirm with the user before closing a Tab or Page with active work. `grid grid tab close <tab_id>` terminates only that Tab's terminal (and cleans up its plan/operator bindings atomically) while keeping sibling Tabs and the host `gmuxd` running. Closing a `plan` or `settings` Tab removes only the view. **Never close your own Operator Tab without explicit confirmation.**
-- **Optional tmux scratch servers & timers (never repeating polling crons):** When working with an optional tmux substrate server, create it with `grid mux new <workspace>` (never auto-suffix a live name clash — ask the user whether to reuse or rename) and schedule one-shot wakes rather than polling crons:
+- **Closing Tabs or Pages:** Always confirm with the user before closing a Tab or Page with active work. `grid tab close <tab_id>` terminates only that Tab's terminal (and cleans up its plan/operator bindings atomically) while keeping sibling Tabs and the host `gmuxd` running. Closing a `plan` or `settings` Tab removes only the view. **Never close your own Operator Tab without explicit confirmation.**
+- **One-shot timers (never repeating polling crons):** Schedule one-shot wakes rather than polling crons:
   ```sh
   grid cron add "Check billing deploy and report." --in 2h --role operator \
     --if-absent respawn --respawn grid --respawn operator --fresh-after 1h --json
   ```
-  Before retiring an optional tmux server, confirm with the user, verify `grid mux inventory -L <workspace> --json` shows zero `active` or `waiting` agents, and pass an explicit `-L` (`tmux -L <workspace> kill-server`).
+  Before retiring an optional tmux server, confirm with the user, check for active or waiting agents first, and pass an explicit `-L` (`tmux -L <workspace> kill-server`).
 
 ## Plan Machine coordination
 
@@ -112,7 +112,7 @@ grid plan tick <project-id> --dry-run --json                    # preview next d
   grid plan reject <KEY> "<reason>" --project <project-id> --json
   grid plan retry <KEY> --project <project-id> --json
   ```
-- **Guardrails:** **NEVER mark an AI issue `Done`** (Plan Machine transitions `Done` deterministically when its deliverable is verified). Bound plans tick automatically every 30s via `HostLoop`; use `grid plan tick --dry-run` to inspect. Open plans inside **Plan Tabs** (`grid grid tab create --kind plan --project <org:project> --json`) and cite their canonical `https://<fqdn>[:port]/tab_<12>` URLs.
+- **Guardrails:** **NEVER mark an AI issue `Done`** (Plan Machine transitions `Done` deterministically when its deliverable is verified). Bound plans tick automatically every 30s via `HostLoop`; use `grid plan tick --dry-run` to inspect. Open plans inside **Plan Tabs** (`grid tab create --kind plan --project <org:project> --json`) and cite their canonical `https://<fqdn>[:port]/tab_<12>` URLs.
 
 ## Ad-hoc workspace triage, watches & spawning
 
@@ -161,7 +161,7 @@ grid operator brief --changed pr-913=merged
 
 ## Status frame
 
-On "status", "any updates?", or "where are we?", re-derive live state (`grid grid workspace show --json`, `grid plan bindings list --json`, `grid plan list --json`, `grid operator track list --json`, `grid operator autopilot status --json`) and render one compact Markdown frame grouped by Page/plan with canonical Tab URLs and `tab_url` citations — no JSON restating and no per-item prose.
+On "status", "any updates?", or "where are we?", re-derive live state (`grid workspace show --json`, `grid plan bindings list --json`, `grid plan list --json`, `grid operator track list --json`, `grid operator autopilot status --json`) and render one compact Markdown frame grouped by Page/plan with canonical Tab URLs and `tab_url` citations — no JSON restating and no per-item prose.
 
 ## Multi-host federation
 
@@ -199,9 +199,9 @@ grid plan policy <project-id> --owner-host <host> --json
 Act on a peer host directly from the human-facing host using `--host <peer>` or a canonical HTTPS Tab URL:
 
 ```sh
-grid grid workspace show --host <peer> --json
-grid mux inventory --json --host <peer>
-grid mux capture https://<peer>/tab_<12>
+grid workspace show --host <peer> --json
+grid term list --host <peer> --json
+grid term capture https://<peer>/tab_<12>
 grid operator request brief-me -L <workspace> --host <peer> --json
 ```
 

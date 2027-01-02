@@ -87,10 +87,10 @@ func TestGridCLISubcommands_WorkspacePageTabTopLeftMoveCloseResolve(t *testing.T
 		t.Fatalf("hosts save: %v", err)
 	}
 
-	// 1. grid grid workspace show --json
-	wsOut, _, err := runRootArgs(t, "grid", "workspace", "show", "--json")
+	// 1. grid workspace show --json
+	wsOut, _, err := runRootArgs(t, "workspace", "show", "--json")
 	if err != nil {
-		t.Fatalf("grid workspace show: %v", err)
+		t.Fatalf("workspace show: %v", err)
 	}
 	var wsEnv struct {
 		OK     bool                       `json:"ok"`
@@ -103,10 +103,10 @@ func TestGridCLISubcommands_WorkspacePageTabTopLeftMoveCloseResolve(t *testing.T
 		t.Fatalf("invalid host_id: %q (%v)", wsEnv.Result.Workspace.HostID, err)
 	}
 
-	// 2. grid grid page create --title Release --kind terminal --cwd <tmp> --json
-	p1Out, _, err := runRootArgs(t, "grid", "page", "create", "--title", "Release", "--tab-title", "LeftTerm", "--kind", "terminal", "--cwd", t.TempDir(), "--json")
+	// 2. grid page create --title Release --kind terminal --cwd <tmp> --json
+	p1Out, _, err := runRootArgs(t, "page", "create", "--title", "Release", "--tab-title", "LeftTerm", "--kind", "terminal", "--cwd", t.TempDir(), "--json")
 	if err != nil {
-		t.Fatalf("grid page create: %v", err)
+		t.Fatalf("page create: %v", err)
 	}
 	var p1Env struct {
 		OK     bool                  `json:"ok"`
@@ -123,9 +123,9 @@ func TestGridCLISubcommands_WorkspacePageTabTopLeftMoveCloseResolve(t *testing.T
 	}
 
 	// 3. Split tab1 horizontally -> focuses RIGHT pane!
-	splitOut, _, err := runRootArgs(t, "grid", "tab", "split", tab1ID, "--dir", "h", "--side", "after", "--title", "RightWeb", "--kind", "webview", "--url", "https://example.org/right", "--json")
+	splitOut, _, err := runRootArgs(t, "tab", "split", tab1ID, "--dir", "h", "--side", "after", "--title", "RightWeb", "--kind", "webview", "--url", "https://example.org/right", "--json")
 	if err != nil {
-		t.Fatalf("grid tab split: %v", err)
+		t.Fatalf("tab split: %v", err)
 	}
 	var splitEnv struct {
 		OK     bool                   `json:"ok"`
@@ -138,10 +138,10 @@ func TestGridCLISubcommands_WorkspacePageTabTopLeftMoveCloseResolve(t *testing.T
 		t.Fatalf("expected right tab focused after split, got %q", splitEnv.Result.Page.FocusedTabID)
 	}
 
-	// 4. Verify CLI `grid grid tab create --page <page1ID>` lands deterministically in TOP-LEFT pane (NOT focused right pane)!
-	tlOut, _, err := runRootArgs(t, "grid", "tab", "create", "--page", page1ID, "--title", "CLITopLeft", "--kind", "webview", "--url", "https://example.org/tl", "--json")
+	// 4. Verify CLI `grid tab create --page <page1ID>` lands deterministically in TOP-LEFT pane (NOT focused right pane)!
+	tlOut, _, err := runRootArgs(t, "tab", "create", "--page", page1ID, "--title", "CLITopLeft", "--kind", "webview", "--url", "https://example.org/tl", "--json")
 	if err != nil {
-		t.Fatalf("grid tab create: %v", err)
+		t.Fatalf("tab create: %v", err)
 	}
 	var tlEnv struct {
 		OK     bool                   `json:"ok"`
@@ -157,9 +157,9 @@ func TestGridCLISubcommands_WorkspacePageTabTopLeftMoveCloseResolve(t *testing.T
 
 	// 5. Resolve by bare tab_<12> AND by canonical HTTPS URL!
 	for _, ref := range []string{tab1ID, wantCanonURL} {
-		resOut, _, rerr := runRootArgs(t, "grid", "resolve", ref, "--json")
+		resOut, _, rerr := runRootArgs(t, "tab", "resolve", ref, "--json")
 		if rerr != nil {
-			t.Fatalf("grid resolve %s: %v", ref, rerr)
+			t.Fatalf("tab resolve %s: %v", ref, rerr)
 		}
 		var resEnv struct {
 			OK     bool               `json:"ok"`
@@ -172,15 +172,15 @@ func TestGridCLISubcommands_WorkspacePageTabTopLeftMoveCloseResolve(t *testing.T
 
 	// 6. Legacy ws_/stk_/sfc_/res_/pane_ IDs are strictly rejected!
 	for _, bad := range []string{"ws_01JTEST", "stk_01JTEST", "sfc_01JTEST", "res_01JTEST", "pane_01JTEST"} {
-		if _, _, berr := runRootArgs(t, "grid", "resolve", bad); berr == nil {
+		if _, _, berr := runRootArgs(t, "tab", "resolve", bad); berr == nil {
 			t.Fatalf("expected legacy/internal ID %q to be rejected", bad)
 		}
 	}
 
 	// 7. Move tab1 to a new Page preserving tab_<12> and canonical URL.
-	mvOut, _, err := runRootArgs(t, "grid", "tab", "move", tab1ID, "--mode", "new_page", "--page-title", "Moved", "--json")
+	mvOut, _, err := runRootArgs(t, "tab", "move", tab1ID, "--mode", "new_page", "--page-title", "Moved", "--json")
 	if err != nil {
-		t.Fatalf("grid tab move: %v", err)
+		t.Fatalf("tab move: %v", err)
 	}
 	mvResp := decodeMoveTabCLIEnvelope(t, mvOut)
 	if mvResp.Tab.ID != tab1ID || mvResp.Tab.CanonicalURL != wantCanonURL || mvResp.SourcePageID != page1ID || mvResp.SourcePageRemoved || mvResp.TargetPageID == "" || mvResp.TargetPageID == page1ID || mvResp.Tab.PageID != mvResp.TargetPageID {
@@ -188,7 +188,7 @@ func TestGridCLISubcommands_WorkspacePageTabTopLeftMoveCloseResolve(t *testing.T
 	}
 
 	// 8. Close tab1 explicitly and verify durable retirement.
-	closeOut, _, err := runRootArgs(t, "grid", "tab", "close", tab1ID, "--confirm-active-work", "--json")
+	closeOut, _, err := runRootArgs(t, "tab", "close", tab1ID, "--confirm-active-work", "--json")
 	if err != nil {
 		t.Fatalf("grid tab close: %v", err)
 	}
@@ -285,9 +285,9 @@ func TestGridCLICanonicalTabURLResolution_StrictNoFallbackAndRestartSurvival(t *
 	}
 
 	// 1. Canonical URL resolves directly against prod even though default_host is local.
-	resOut, _, err := runRootArgs(t, "grid", "resolve", canonURL, "--json")
+	resOut, _, err := runRootArgs(t, "tab", "resolve", canonURL, "--json")
 	if err != nil {
-		t.Fatalf("grid resolve %s: %v", canonURL, err)
+		t.Fatalf("tab resolve %s: %v", canonURL, err)
 	}
 	var resEnv struct {
 		OK     bool               `json:"ok"`
@@ -301,7 +301,7 @@ func TestGridCLICanonicalTabURLResolution_StrictNoFallbackAndRestartSurvival(t *
 	}
 
 	// 2. Unregistered origin fails visibly without calling local default_host.
-	if _, _, err := runRootArgs(t, "grid", "resolve", "https://unknown.example.org/"+tabID); err == nil {
+	if _, _, err := runRootArgs(t, "tab", "resolve", "https://unknown.example.org/"+tabID); err == nil {
 		t.Fatalf("expected unregistered origin to fail")
 	}
 	if localHits.Load() != 0 {
@@ -310,11 +310,11 @@ func TestGridCLICanonicalTabURLResolution_StrictNoFallbackAndRestartSurvival(t *
 
 	// 3. Conflicting --host and non-canonical URLs / grid:// are rejected.
 	for _, badArgs := range [][]string{
-		{"grid", "resolve", canonURL, "--host", "local"},
-		{"grid", "resolve", "grid://open?url=https%3A%2F%2Fprod.example.org%2F" + tabID},
-		{"grid", "resolve", "http://prod.example.org/" + tabID},
-		{"grid", "resolve", "https://prod.example.org/_grid/" + tabID},
-		{"grid", "resolve", "https://short/" + tabID},
+		{"tab", "resolve", canonURL, "--host", "local"},
+		{"tab", "resolve", "grid://open?url=https%3A%2F%2Fprod.example.org%2F" + tabID},
+		{"tab", "resolve", "http://prod.example.org/" + tabID},
+		{"tab", "resolve", "https://prod.example.org/_grid/" + tabID},
+		{"tab", "resolve", "https://short/" + tabID},
 	} {
 		if _, _, berr := runRootArgs(t, badArgs...); berr == nil {
 			t.Fatalf("expected failure for %v", badArgs)
@@ -325,14 +325,14 @@ func TestGridCLICanonicalTabURLResolution_StrictNoFallbackAndRestartSurvival(t *
 	}
 
 	// 4. Bare tab_<12> resolves with unambiguous --host prod.
-	if _, _, err := runRootArgs(t, "grid", "resolve", tabID, "--host", "prod", "--json"); err != nil {
+	if _, _, err := runRootArgs(t, "tab", "resolve", tabID, "--host", "prod", "--json"); err != nil {
 		t.Fatalf("bare tab ID with --host prod failed: %v", err)
 	}
 
 	// 5. Move tab to a new Page, then simulate gridd restart (close store + reopen on new port).
-	mvOut, _, err := runRootArgs(t, "grid", "tab", "move", canonURL, "--mode", "new_page", "--page-title", "PageTwo", "--json")
+	mvOut, _, err := runRootArgs(t, "tab", "move", canonURL, "--mode", "new_page", "--page-title", "PageTwo", "--json")
 	if err != nil {
-		t.Fatalf("grid tab move: %v", err)
+		t.Fatalf("tab move: %v", err)
 	}
 	mvResp := decodeMoveTabCLIEnvelope(t, mvOut)
 	movedPageID := mvResp.TargetPageID
@@ -367,7 +367,7 @@ func TestGridCLICanonicalTabURLResolution_StrictNoFallbackAndRestartSurvival(t *
 	}
 
 	// Exact same canonical URL resolves to the new Page after restart!
-	afterOut, _, err := runRootArgs(t, "grid", "resolve", canonURL, "--json")
+	afterOut, _, err := runRootArgs(t, "tab", "resolve", canonURL, "--json")
 	if err != nil {
 		t.Fatalf("resolve after restart failed: %v", err)
 	}
@@ -497,7 +497,7 @@ func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) 
 	preserveExpectedRev := p2.Workspace.Rev
 	preserveOpID := "op_move_preserve_source"
 	mv1Out, _, err := runRootArgs(t,
-		"grid", "tab", "move", tabAID,
+		"tab", "move", tabAID,
 		"--mode", "page_top_left",
 		"--page", page2ID,
 		"--expected-rev", strconv.FormatInt(preserveExpectedRev, 10),
@@ -505,7 +505,7 @@ func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) 
 		"--json",
 	)
 	if err != nil {
-		t.Fatalf("grid tab move (preserve): %v", err)
+		t.Fatalf("tab move (preserve): %v", err)
 	}
 	mv1 := decodeMoveTabCLIEnvelope(t, mv1Out)
 	if mv1.SourcePageID != page1ID || mv1.SourcePageRemoved || mv1.TargetPageID != page2ID {
@@ -524,7 +524,7 @@ func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) 
 
 	// 2. Idempotent replay of the source-preserving move via CLI --json AND Go client.
 	mv1ReplayOut, _, err := runRootArgs(t,
-		"grid", "tab", "move", tabAID,
+		"tab", "move", tabAID,
 		"--mode", "page_top_left",
 		"--page", page2ID,
 		"--expected-rev", strconv.FormatInt(preserveExpectedRev, 10),
@@ -532,7 +532,7 @@ func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) 
 		"--json",
 	)
 	if err != nil {
-		t.Fatalf("grid tab move (preserve replay): %v", err)
+		t.Fatalf("tab move (preserve replay): %v", err)
 	}
 	mv1Replay := decodeMoveTabCLIEnvelope(t, mv1ReplayOut)
 	if !mv1Replay.IdempotentReplay || mv1Replay.SourcePageID != page1ID || mv1Replay.SourcePageRemoved || mv1Replay.TargetPageID != page2ID || mv1Replay.Tab.ID != tabAID || mv1Replay.Workspace.Rev != mv1.Workspace.Rev {
@@ -554,7 +554,7 @@ func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) 
 	removeExpectedRev := mv1.Workspace.Rev
 	removeOpID := "op_move_remove_source"
 	mv2Out, _, err := runRootArgs(t,
-		"grid", "tab", "move", tabBID,
+		"tab", "move", tabBID,
 		"--mode", "page_top_left",
 		"--page", page2ID,
 		"--expected-rev", strconv.FormatInt(removeExpectedRev, 10),
@@ -562,7 +562,7 @@ func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) 
 		"--json",
 	)
 	if err != nil {
-		t.Fatalf("grid tab move (remove): %v", err)
+		t.Fatalf("tab move (remove): %v", err)
 	}
 	mv2 := decodeMoveTabCLIEnvelope(t, mv2Out)
 	if mv2.SourcePageID != page1ID || !mv2.SourcePageRemoved || mv2.TargetPageID != page2ID {
@@ -585,7 +585,7 @@ func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) 
 
 	// 4. Idempotent replay of the source-removing move via CLI --json AND Go client.
 	mv2ReplayOut, _, err := runRootArgs(t,
-		"grid", "tab", "move", tabBID,
+		"tab", "move", tabBID,
 		"--mode", "page_top_left",
 		"--page", page2ID,
 		"--expected-rev", strconv.FormatInt(removeExpectedRev, 10),
@@ -593,7 +593,7 @@ func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) 
 		"--json",
 	)
 	if err != nil {
-		t.Fatalf("grid tab move (remove replay): %v", err)
+		t.Fatalf("tab move (remove replay): %v", err)
 	}
 	mv2Replay := decodeMoveTabCLIEnvelope(t, mv2ReplayOut)
 	if !mv2Replay.IdempotentReplay || mv2Replay.SourcePageID != page1ID || !mv2Replay.SourcePageRemoved || mv2Replay.TargetPageID != page2ID || mv2Replay.Tab.ID != tabBID || mv2Replay.Workspace.Rev != mv2.Workspace.Rev {
@@ -626,9 +626,9 @@ func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) 
 	}
 
 	// 6. Normal (non-JSON) CLI output: source preserved, source removed, and replay.
-	txtPreserved, _, err := runRootArgs(t, "grid", "tab", "move", tabBID, "--mode", "page_top_left", "--page", page3ID)
+	txtPreserved, _, err := runRootArgs(t, "tab", "move", tabBID, "--mode", "page_top_left", "--page", page3ID)
 	if err != nil {
-		t.Fatalf("grid tab move (normal text, preserved): %v", err)
+		t.Fatalf("tab move (normal text, preserved): %v", err)
 	}
 	if !strings.Contains(txtPreserved, tabBID) || !strings.Contains(txtPreserved, page2ID+" -> "+page3ID) || strings.Contains(txtPreserved, "(removed)") {
 		t.Fatalf("unexpected normal CLI output (source preserved): %q", txtPreserved)
@@ -636,28 +636,28 @@ func TestGridCLITabMove_ResponseContractPreservedRemovedAndReplay(t *testing.T) 
 
 	txtRemoveRev := mv3.Workspace.Rev + 1
 	txtRemoved, _, err := runRootArgs(t,
-		"grid", "tab", "move", tabCID,
+		"tab", "move", tabCID,
 		"--mode", "page_top_left",
 		"--page", page3ID,
 		"--expected-rev", strconv.FormatInt(txtRemoveRev, 10),
 		"--op-id", "op_text_remove",
 	)
 	if err != nil {
-		t.Fatalf("grid tab move (normal text, removed): %v", err)
+		t.Fatalf("tab move (normal text, removed): %v", err)
 	}
 	if !strings.Contains(txtRemoved, tabCID) || !strings.Contains(txtRemoved, page2ID+" (removed) -> "+page3ID) {
 		t.Fatalf("unexpected normal CLI output (source removed): %q", txtRemoved)
 	}
 
 	txtReplay, _, err := runRootArgs(t,
-		"grid", "tab", "move", tabCID,
+		"tab", "move", tabCID,
 		"--mode", "page_top_left",
 		"--page", page3ID,
 		"--expected-rev", strconv.FormatInt(txtRemoveRev, 10),
 		"--op-id", "op_text_remove",
 	)
 	if err != nil {
-		t.Fatalf("grid tab move (normal text, replay): %v", err)
+		t.Fatalf("tab move (normal text, replay): %v", err)
 	}
 	if !strings.Contains(txtReplay, page2ID+" (removed) -> "+page3ID) || !strings.Contains(txtReplay, "replay") {
 		t.Fatalf("unexpected normal CLI output (replay): %q", txtReplay)
@@ -677,13 +677,13 @@ func TestGridTabRestoreCLI(t *testing.T) {
 	}
 
 	// Usage validation errors (exit code 2).
-	if _, _, err := runRootArgs(t, "grid", "tab", "restore", "--host", ts.URL); err == nil {
+	if _, _, err := runRootArgs(t, "tab", "restore", "--host", ts.URL); err == nil {
 		t.Fatal("expected usage error when neither --all nor tab IDs provided")
 	}
-	if _, _, err := runRootArgs(t, "grid", "tab", "restore", "--all", "tab_7kf3m9x2qp4d", "--host", ts.URL); err == nil {
+	if _, _, err := runRootArgs(t, "tab", "restore", "--all", "tab_7kf3m9x2qp4d", "--host", ts.URL); err == nil {
 		t.Fatal("expected usage error when both --all and tab IDs provided")
 	}
-	if _, _, err := runRootArgs(t, "grid", "tab", "restore", "ws_legacy123456", "--host", ts.URL); err == nil {
+	if _, _, err := runRootArgs(t, "tab", "restore", "ws_legacy123456", "--host", ts.URL); err == nil {
 		t.Fatal("expected usage error for forbidden legacy ws_ ID")
 	}
 
@@ -718,9 +718,9 @@ func TestGridTabRestoreCLI(t *testing.T) {
 	}
 
 	// --all when nothing is lost -> clean no-op.
-	noopOut, _, err := runRootArgs(t, "grid", "tab", "restore", "--all", "--host", ts.URL)
+	noopOut, _, err := runRootArgs(t, "tab", "restore", "--all", "--host", ts.URL)
 	if err != nil {
-		t.Fatalf("grid tab restore --all (noop): %v", err)
+		t.Fatalf("tab restore --all (noop): %v", err)
 	}
 	if !strings.Contains(noopOut, "no lost terminals to restore") {
 		t.Fatalf("unexpected noop output: %q", noopOut)
@@ -741,16 +741,16 @@ func TestGridTabRestoreCLI(t *testing.T) {
 	}
 
 	// Restore only p1 explicitly via human-readable table output.
-	oneOut, _, err := runRootArgs(t, "grid", "tab", "restore", p1.Tab.ID, "--host", ts.URL)
+	oneOut, _, err := runRootArgs(t, "tab", "restore", p1.Tab.ID, "--host", ts.URL)
 	if err != nil {
-		t.Fatalf("grid tab restore <tab>: %v", err)
+		t.Fatalf("tab restore <tab>: %v", err)
 	}
 	if !strings.Contains(oneOut, p1.Tab.ID) || !strings.Contains(oneOut, "respawned") {
 		t.Fatalf("unexpected single restore output:\n%s", oneOut)
 	}
 
 	// Restore remaining lost tab via --all --resume --json.
-	allJSON, _, err := runRootArgs(t, "grid", "tab", "restore", "--all", "--resume", "--json", "--host", ts.URL)
+	allJSON, _, err := runRootArgs(t, "tab", "restore", "--all", "--resume", "--json", "--host", ts.URL)
 	if err != nil {
 		t.Fatalf("grid tab restore --all --resume --json: %v", err)
 	}

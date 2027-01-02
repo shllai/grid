@@ -72,7 +72,7 @@ func TestHTTPHandlerRoundTrip(t *testing.T) {
 
 	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
 		Name:      "capture",
-		Arguments: map[string]any{"target": "%3", "lines": 100},
+		Arguments: map[string]any{"target": "tab_7kf3m9x2qp4d", "lines": 100},
 	})
 	if err != nil {
 		t.Fatalf("CallTool: %v", err)
@@ -281,7 +281,7 @@ func TestHTTPHandlerModernStatelessCall(t *testing.T) {
 	_, ts := newHTTPTestServer(t, NewOriginPolicy(nil), discardLogger())
 
 	msg := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{` +
-		`"name":"capture","arguments":{"target":"%3","lines":100},` +
+		`"name":"capture","arguments":{"target":"tab_7kf3m9x2qp4d","lines":100},` +
 		`"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
 		`"io.modelcontextprotocol/clientCapabilities":{},` +
 		`"io.modelcontextprotocol/clientInfo":{"name":"modern-client","version":"0"}}}}`
@@ -333,7 +333,7 @@ func TestHTTPHandlerLegacyHandshake(t *testing.T) {
 		{"initialize", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"legacy-client","version":"0"}}}`, http.StatusOK},
 		{"initialized", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, http.StatusAccepted},
 		{"tools/list", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, http.StatusOK},
-		{"tools/call", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"capture","arguments":{"target":"%3","lines":100}}}`, http.StatusOK},
+		{"tools/call", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"capture","arguments":{"target":"tab_7kf3m9x2qp4d","lines":100}}}`, http.StatusOK},
 	}
 	for _, step := range steps {
 		resp, body := rawPost(t, ts, step.msg, legacy)

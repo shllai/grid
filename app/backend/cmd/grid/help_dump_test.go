@@ -84,15 +84,15 @@ func TestBuildDumpVersionFromBinary(t *testing.T) {
 
 func TestBuildDumpIncludesGlobalHostFlag(t *testing.T) {
 	root := buildDump(newRootCmd(), displayVersion()).Root
-	mux, ok := childByName(root, "mux")
+	term, ok := childByName(root, "term")
 	if !ok {
-		t.Fatal("help-dump omits mux")
+		t.Fatal("help-dump omits term")
 	}
-	panes, ok := childByName(mux, "panes")
+	list, ok := childByName(term, "list")
 	if !ok {
-		t.Fatal("help-dump omits mux panes")
+		t.Fatal("help-dump omits term list")
 	}
-	for _, n := range []node{root, mux, panes} {
+	for _, n := range []node{root, term, list} {
 		if !strings.Contains(n.Text, "--host string") || !strings.Contains(n.Text, "daemon's bind address") {
 			t.Errorf("%s help omits the --host flag or its bind-address guidance", n.Path)
 		}
@@ -213,42 +213,75 @@ func TestCaptureNodeRealTreeSelfExcludesAndDepth(t *testing.T) {
 		t.Error("daemon should have its 'status' subcommand captured")
 	}
 
-	// The mux family is captured to full depth with exactly its thirteen members;
-	// snapshot carries its three children at depth.
-	mux, ok := childByName(n, "mux")
-	if !ok {
-		t.Fatal("mux should be present in the real tree")
-	}
-	for _, name := range []string{"send", "await", "capture", "kill", "process", "panes", "sessions", "inventory", "new", "adopt", "reap", "snapshot", "upgrade-tmux", "init-conf", "guard"} {
-		if _, ok := childByName(mux, name); !ok {
-			t.Errorf("mux should have its %q subcommand captured", name)
+	// Promoted Grid Pages v2 top-level families: workspace, page, tab, term.
+	// Legacy `grid grid`, `grid mux`, and hidden `grid op` are excluded from the dump.
+	for _, absent := range []string{"grid", "mux", "op"} {
+		if _, ok := childByName(n, absent); ok {
+			t.Errorf("%q should be excluded from help-dump", absent)
 		}
 	}
-	if len(mux.Commands) != 15 {
-		t.Errorf("mux has %d captured subcommands, want exactly 15 (send, await, capture, kill, process, panes, sessions, inventory, new, adopt, reap, snapshot, upgrade-tmux, init-conf, guard)", len(mux.Commands))
+
+	ws, ok := childByName(n, "workspace")
+	if !ok {
+		t.Fatal("workspace should be present in the real tree")
 	}
-	send, ok := childByName(mux, "send")
+	for _, name := range []string{"show", "update", "select"} {
+		if _, ok := childByName(ws, name); !ok {
+			t.Errorf("workspace should have its %q subcommand captured", name)
+		}
+	}
+	if len(ws.Commands) != 3 {
+		t.Errorf("workspace has %d captured subcommands, want 3", len(ws.Commands))
+	}
+
+	pg, ok := childByName(n, "page")
+	if !ok {
+		t.Fatal("page should be present in the real tree")
+	}
+	for _, name := range []string{"list", "create", "update", "order", "weights", "close"} {
+		if _, ok := childByName(pg, name); !ok {
+			t.Errorf("page should have its %q subcommand captured", name)
+		}
+	}
+	if len(pg.Commands) != 6 {
+		t.Errorf("page has %d captured subcommands, want 6", len(pg.Commands))
+	}
+
+	tab, ok := childByName(n, "tab")
+	if !ok {
+		t.Fatal("tab should be present in the real tree")
+	}
+	for _, name := range []string{"list", "show", "create", "update", "split", "move", "close", "restore", "url", "resolve"} {
+		if _, ok := childByName(tab, name); !ok {
+			t.Errorf("tab should have its %q subcommand captured", name)
+		}
+	}
+	if len(tab.Commands) != 10 {
+		t.Errorf("tab has %d captured subcommands, want 10", len(tab.Commands))
+	}
+
+	term, ok := childByName(n, "term")
+	if !ok {
+		t.Fatal("term should be present in the real tree")
+	}
+	for _, name := range []string{"send", "await", "capture", "kill", "list", "respawn"} {
+		if _, ok := childByName(term, name); !ok {
+			t.Errorf("term should have its %q subcommand captured", name)
+		}
+	}
+	if len(term.Commands) != 6 {
+		t.Errorf("term has %d captured subcommands, want 6", len(term.Commands))
+	}
+	send, ok := childByName(term, "send")
 	if !ok || !strings.Contains(send.Usage, "[--raw]") || !strings.Contains(send.Text, "Paste with bracketed-paste support") {
-		t.Errorf("mux send help dump is missing raw paste: %+v", send)
+		t.Errorf("term send help dump is missing raw paste: %+v", send)
 	}
 	if !strings.Contains(send.Text, "--timeout int") || strings.Contains(send.Text, "--timeout running") {
-		t.Errorf("mux send --timeout help should display int type, got:\n%s", send.Text)
+		t.Errorf("term send --timeout help should display int type, got:\n%s", send.Text)
 	}
-	awaitNode, ok := childByName(mux, "await")
+	awaitNode, ok := childByName(term, "await")
 	if !ok || !strings.Contains(awaitNode.Text, "--timeout int") || strings.Contains(awaitNode.Text, "--timeout running") {
-		t.Errorf("mux await --timeout help should display int type, got:\n%s", awaitNode.Text)
-	}
-	muxSnap, ok := childByName(mux, "snapshot")
-	if !ok {
-		t.Fatal("mux snapshot should be present")
-	}
-	for _, name := range []string{"list", "offers", "show", "restore"} {
-		if _, ok := childByName(muxSnap, name); !ok {
-			t.Errorf("mux snapshot should have its %q subcommand captured", name)
-		}
-	}
-	if len(muxSnap.Commands) != 4 {
-		t.Errorf("mux snapshot has %d captured subcommands, want exactly 4 (list, offers, show, restore)", len(muxSnap.Commands))
+		t.Errorf("term await --timeout help should display int type, got:\n%s", awaitNode.Text)
 	}
 
 	// The code group is captured to full depth with exactly its three members.
@@ -265,10 +298,8 @@ func TestCaptureNodeRealTreeSelfExcludesAndDepth(t *testing.T) {
 		t.Errorf("code has %d captured subcommands, want exactly 3 (exec, editors, commands)", len(code.Commands))
 	}
 
-	// The moved/hidden root forms are excluded from the dump: the three mux
-	// deprecation aliases, the permanent tmux-guard contract (hidden), and
-	// shell-init (hidden, machine-invoked).
-	for _, name := range []string{"reaper", "snapshot", "init-conf", "tmux-guard", "shell-init"} {
+	// Hidden root forms are excluded from the dump.
+	for _, name := range []string{"op", "tmux-guard", "shell-init"} {
 		if _, ok := childByName(n, name); ok {
 			t.Errorf("the hidden %q root form should be excluded from the dump", name)
 		}
@@ -311,48 +342,6 @@ func TestCaptureNodeRealTreeSelfExcludesAndDepth(t *testing.T) {
 	}
 	if _, ok := childByName(n, "agent-hook"); ok {
 		t.Error("the hidden agent-hook alias should be excluded from the dump")
-	}
-}
-
-// TestMuxHelpPresentsThreeGroups pins the mux family's grouped help
-// (docs/specs/agent-messaging.md § Surface and naming): the captured node text
-// — cobra's UsageString, i.e. what `rk mux -h` renders and what help-dump
-// publishes — carries the three group headings, and every member is grouped
-// (an ungrouped member would surface cobra's "Additional Commands" bucket).
-func TestMuxHelpPresentsThreeGroups(t *testing.T) {
-	root := newRootCmd()
-	n := captureNode(root)
-	mux, ok := childByName(n, "mux")
-	if !ok {
-		t.Fatal("mux should be present in the real tree")
-	}
-	for _, heading := range []string{"Messaging:", "Pane mechanics:", "Server ops:"} {
-		if !strings.Contains(mux.Text, heading) {
-			t.Errorf("mux help text is missing the %q group heading", heading)
-		}
-	}
-	if strings.Contains(mux.Text, "Additional Commands:") {
-		t.Error("mux help text contains an \"Additional Commands\" bucket — every member must carry a GroupID")
-	}
-	// Membership: each member's GroupID matches the settled grouping.
-	wantGroup := map[string]string{
-		"send": muxGroupMessaging, "await": muxGroupMessaging,
-		"capture": muxGroupMechanics, "kill": muxGroupMechanics,
-		"process": muxGroupMechanics, "panes": muxGroupMechanics,
-		"sessions": muxGroupMechanics,
-		"new":      muxGroupServerOps, "adopt": muxGroupServerOps,
-		"reap": muxGroupServerOps, "snapshot": muxGroupServerOps,
-		"upgrade-tmux": muxGroupServerOps,
-		"init-conf": muxGroupServerOps, "guard": muxGroupServerOps,
-	}
-	for _, child := range findSubcmd(t, root, "mux").Commands() {
-		want, tracked := wantGroup[child.Name()]
-		if !tracked {
-			continue // cobra-generated (help) — not a family member
-		}
-		if child.GroupID != want {
-			t.Errorf("mux %q GroupID = %q, want %q", child.Name(), child.GroupID, want)
-		}
 	}
 }
 
@@ -456,10 +445,13 @@ func TestTailscaleAndWhoamiHelpDump(t *testing.T) {
 	if !ok {
 		t.Fatal("help-dump omits tab url")
 	}
-	for _, flag := range []string{"--short", "--pane", "--json"} {
+	for _, flag := range []string{"--short", "--json"} {
 		if !strings.Contains(tabURL.Text, flag) {
 			t.Errorf("tab url help missing %q:\n%s", flag, tabURL.Text)
 		}
+	}
+	if strings.Contains(tabURL.Text, "--pane") {
+		t.Errorf("tab url help should not expose legacy tmux --pane:\n%s", tabURL.Text)
 	}
 }
 

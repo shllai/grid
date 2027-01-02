@@ -92,9 +92,6 @@ var (
 	presentWebAddFn = func(ctx context.Context, windowID, server, url, root string) (int, bool, error) {
 		return tmux.WebAdd(ctx, windowID, server, url, root)
 	}
-	presentReadFamilyFn = func(ctx context.Context, windowID, server string) (tmux.WebTabFamily, error) {
-		return tmux.ReadWebTabFamily(ctx, windowID, server)
-	}
 	presentProbeFn  = func(ctx context.Context, port int) error { return present.ProbePort(ctx, port) }
 	presentNotifyFn = sendNotifyWithURL
 	presentNowFn    = func() int64 { return time.Now().Unix() }

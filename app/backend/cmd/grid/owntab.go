@@ -28,7 +28,10 @@ import (
 
 // ownTabTimeout bounds the short tmux reads own-tab resolution spawns
 // (Constitution §I: 5s for short-lived tmux helpers).
-const ownTabTimeout = 5 * time.Second
+const (
+	ownTabTimeout = 5 * time.Second
+	tabCmdTimeout = 5 * time.Second
+)
 
 // ownTabOriginalTMUXFn is the $TMUX seam (the present.go pattern):
 // internal/tmux's init() strips $TMUX from the process, so the captured
@@ -166,4 +169,26 @@ func resolveTabWindow(ctx context.Context, addr tabaddr.Addr, serverFlag string)
 		return "", "", fmt.Errorf("resolve window: %s", errMsg)
 	}
 	return target, server, nil
+}
+
+// resolveTabAddr parses a local tab address argument ("" = own tab, @N[/...],
+// or =session:window) and resolves it to (windowID, server) for local-only
+// callers such as `grid code exec --tab`.
+func resolveTabAddr(ctx context.Context, arg, serverFlag string) (tabaddr.Addr, string, string, error) {
+	trimmed := strings.TrimSpace(arg)
+	if trimmed == "" {
+		windowID, server, err := resolveTabWindow(ctx, tabaddr.Addr{}, serverFlag)
+		return tabaddr.Addr{}, windowID, server, err
+	}
+	if strings.HasPrefix(trimmed, "=") {
+		addr := tabaddr.Addr{WindowID: trimmed}
+		windowID, server, err := resolveTabWindow(ctx, addr, serverFlag)
+		return addr, windowID, server, err
+	}
+	addr, err := tabaddr.Parse(trimmed)
+	if err != nil {
+		return tabaddr.Addr{}, "", "", usageError(err)
+	}
+	windowID, server, err := resolveTabWindow(ctx, addr, serverFlag)
+	return addr, windowID, server, err
 }

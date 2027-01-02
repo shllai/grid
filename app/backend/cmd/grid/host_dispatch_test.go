@@ -20,36 +20,22 @@ import (
 )
 
 var hostArgvSamples = map[string]string{
-	"sessions":         `{"server":"work","all":true}`,
-	"panes":            `{"server":"work"}`,
-	"inventory":        `{"agents_only":true}`,
-	"capture":          `{"server":"work","target":"%3","lines":100}`,
-	"process":          `{"server":"work","target":"%3"}`,
+	"panes":            `{"page":"pg_3mx8k4qp9w2d"}`,
+	"capture":          `{"target":"tab_7kf3m9x2qp4d","lines":100}`,
 	"status":           `{}`,
 	"cron_list":        `{"server":"work"}`,
 	"gui_status":       `{}`,
-	"tab_show":         `{"server":"work","window":"@3"}`,
-	"tab_web_ls":       `{"server":"work","window":"@3"}`,
-	"send":             `{"server":"work","target":"%3","message":"hello"}`,
+	"send":             `{"target":"tab_7kf3m9x2qp4d","message":"hello"}`,
 	"operator_request": `{"server":"work","template":"annotate-tab","window":"@3"}`,
-	"answer":           `{"server":"work","target":"%3","key":"Enter"}`,
-	"await":            `{"server":"work","target":"%3","until":"waiting"}`,
-	"snapshot_list":    `{"server":"work"}`,
-	"snapshot_offers":  `{}`,
-	"snapshot_show":    `{"server":"work","at":1}`,
+	"answer":           `{"target":"tab_7kf3m9x2qp4d","key":"Enter"}`,
+	"await":            `{"target":"tab_7kf3m9x2qp4d","until":"waiting"}`,
 	"skill_topic":      `{"topic":"mux"}`,
 	"notify":           `{"message":"hello","title":"Build"}`,
-	"new_server":       `{"name":"work","ephemeral":true}`,
-	"snapshot_restore": `{"server":"work","at":2,"resume":true}`,
-	"new_window":       `{"server":"work","name":"test","session":"=main"}`,
 	"operator":         `{"server":"work","dir":"/work","workers":"workers"}`,
 	"cron_add":         `{"server":"work","prompt":"report","in":"1h0m0s","pane":"%3"}`,
-	"tab_layout":       `{"server":"work","window":"@3","cycle":true}`,
-	"tab_web":          `{"server":"work","action":"mv","window":"@3","slot":2,"to":1}`,
-	"tab_code":         `{"server":"work","window":"@3","folder":"/work"}`,
 	"code_exec":        `{"command":"ls","args":["src","42"],"timeout":"1h0m0s"}`,
 	"gui_exec":         `{"command":"xterm","args":["-title","Test"]}`,
-	"kill":             `{"server":"work","target":"%3"}`,
+	"kill":             `{"target":"tab_7kf3m9x2qp4d"}`,
 	"cron_rm":          `{"server":"work","id":"abc123"}`,
 	"cron_mute":        `{"server":"work","id":"abc123","for":"1h0m0s"}`,
 	"grid_workspace":   `{}`,
@@ -131,16 +117,10 @@ case "$1" in
 		printf 'remote topic\nsecond line\n'; exit 0 ;;
 	status) printf '{"ok":true,"result":{"source":"stub"}}\n'; exit 0 ;;
 esac
-if [ "$1 $2" = "mux kill" ]; then
-	printf '{"ok":false,"error":{"code":"usage","message":"remote rejected target","hint":"check the pane","reason":"fixture"}}\n'
+if [ "$1 $2" = "code exec" ] && [ "$3" = "fail" ]; then
+	printf '{"ok":false,"error":{"code":"usage","message":"remote rejected target","hint":"check the editor","reason":"fixture"}}\n'
 	exit 2
 fi
-case "$*" in
-	"mux send "*)
-		case " $* " in
-			*" - "*) message=$(cat) ;;
-		esac ;;
-esac
 printf '{"ok":true,"result":{"argv":['
 sep=''
 for arg do
@@ -177,23 +157,11 @@ func TestHostDispatchArgv(t *testing.T) {
 		stdin    string
 		wantRead string
 	}{
-		{name: "flag first", args: []string{"--host", host, "mux", "panes", "-L", "work", "--json"}, want: "mux panes -L work --json"},
-		{name: "flag in path", args: []string{"mux", "--host", host, "panes", "-L", "work", "--json"}, want: "mux panes -L work --json"},
-		{name: "flag last", args: []string{"mux", "panes", "-L", "work", "--json", "--host", host}, want: "mux panes -L work --json"},
-		{name: "send literal", args: []string{"mux", "send", "%3", "hello", "-L", "work", "--json", "--host", host}, want: "mux send -L work %3 - --json", wantRead: "hello"},
-		{name: "send stdin", args: []string{"mux", "send", "%3", "-", "-L", "work", "--json", "--host", host}, want: "mux send -L work %3 - --json", stdin: "from stdin", wantRead: "from stdin"},
-		{name: "answer text", args: []string{"mux", "send", "%3", "yes", "--answer", "-L", "work", "--json", "--host", host}, want: "mux send -L work %3 --answer - --json", wantRead: "yes"},
-		{name: "answer key", args: []string{"mux", "send", "%3", "--key", "Enter", "-L", "work", "--json", "--host", host}, want: "mux send -L work --key Enter %3 --json"},
-		{
-			name: "tab layout",
-			args: []string{"tab", "layout", "@3", "-L", "work", "--json", "--host", host},
-			want: "tab layout -L work @3 --json",
-		},
-		{name: "tab web action", args: []string{"tab", "web", "rm", "@3/web/2", "-L", "work", "--json", "--host", host}, want: "tab web rm -L work @3/web/2 --json"},
-		{name: "tab web move", args: []string{"tab", "web", "mv", "@3/web/2", "1", "-L", "work", "--json", "--host", host}, want: "tab web mv -L work @3/web/2 1 --json"},
-		{name: "exact tab web path", args: []string{"tab", "web", "ls", "@3", "-L", "work", "--json", "--host", host}, want: "tab web ls -L work @3 --json"},
-		{name: "inventory across servers", args: []string{"mux", "inventory", "--json", "--host", host}, want: "mux inventory --limit 500 --json"},
-		{name: "remote await default", args: []string{"mux", "await", "%3", "-L", "work", "--json", "--host", host}, want: "mux await -L work --timeout 40 %3 --json"},
+		{name: "flag first", args: []string{"--host", host, "gui", "status", "--json"}, want: "gui status --json"},
+		{name: "flag in path", args: []string{"gui", "--host", host, "status", "--json"}, want: "gui status --json"},
+		{name: "flag last", args: []string{"gui", "status", "--json", "--host", host}, want: "gui status --json"},
+		{name: "notify", args: []string{"notify", "hello", "--title", "Build", "--json", "--host", host}, want: "notify hello --title Build --json"},
+		{name: "code exec", args: []string{"code", "exec", "ls", "src", "--json", "--host", host}, want: "code exec ls src --json"},
 		{name: "passthrough", args: []string{"gui", "exec", "--detach", "--json", "--host", host, "--", "xterm", "-title", "Test"}, want: "gui exec --detach --json -- xterm -title Test"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -223,11 +191,11 @@ func checkHostArgvReceipt(t *testing.T, out, argv, stdin string) {
 func TestHostDispatchRegisteredDirectHost(t *testing.T) {
 	hostURL, _ := serveHostDispatch(t)
 	useMCPHosts(t, testHostSeed{Name: "loom2", URL: hostURL, HostID: "host_111111111111"})
-	out, stderr, err := runHostCmd(t, "", "mux", "panes", "-L", "work", "--json", "--host", "loom2")
+	out, stderr, err := runHostCmd(t, "", "gui", "status", "--json", "--host", "loom2")
 	if err != nil || stderr != "" {
 		t.Fatalf("run named host: %q, %v", stderr, err)
 	}
-	checkHostArgvReceipt(t, out, "mux panes -L work --json", "")
+	checkHostArgvReceipt(t, out, "gui status --json", "")
 }
 
 func TestHostDispatchOutput(t *testing.T) {
@@ -255,17 +223,17 @@ func TestHostDispatchOutput(t *testing.T) {
 		}
 	})
 	t.Run("remote usage", func(t *testing.T) {
-		out, _, err := runHostCmd(t, "", "mux", "kill", "%3", "-L", "work", "--json", "--host", host)
+		out, _, err := runHostCmd(t, "", "code", "exec", "fail", "--json", "--host", host)
 		if exitCode(err) != exitUsage {
-			t.Fatalf("remote kill = %q, %v", out, err)
+			t.Fatalf("remote code exec = %q, %v", out, err)
 		}
-		want := envelopeError{Code: "usage", Message: "remote rejected target", Hint: "check the pane", Reason: "fixture"}
+		want := envelopeError{Code: "usage", Message: "remote rejected target", Hint: "check the editor", Reason: "fixture"}
 		if got := readMCPEnvelope(t, out, exitUsage).Error; *got != want {
 			t.Fatalf("remote error = %+v, want %+v", got, want)
 		}
 	})
 	t.Run("unreachable", func(t *testing.T) {
-		out, _, err := runHostCmd(t, "", "mux", "panes", "-L", "work", "--json", "--host", closedMCPHost(t))
+		out, _, err := runHostCmd(t, "", "gui", "status", "--json", "--host", closedMCPHost(t))
 		if exitCode(err) != 1 || readMCPEnvelope(t, out, 1).Error.Reason != "unreachable" {
 			t.Fatalf("unreachable = %q, %v", out, err)
 		}
@@ -284,23 +252,15 @@ func TestHostDispatchRefusesBeforeRequest(t *testing.T) {
 	}{
 		{name: "no row", args: []string{"daemon", "status"}, host: host, message: "local-only"},
 		{name: "bare root", host: host, message: "GRID_HOST / GRID_PORT"},
-		{name: "missing json", args: []string{"mux", "panes", "-L", "work"}, host: host, message: "add --json"},
+		{name: "missing json", args: []string{"gui", "status"}, host: host, message: "add --json"},
 		{name: "human diagnostic for silent verb", args: []string{"notify", "hello"}, host: host, message: "add --json"},
-		{name: "missing server", args: []string{"mux", "panes", "--json"}, host: host, json: true, message: "needs -L <server>"},
 		{name: "missing detach", args: []string{"gui", "exec", "xterm", "--json"}, host: host, json: true, message: "add --detach"},
-		{name: "unexposed flag", args: []string{"mux", "send", "%3", "yes", "--force", "-L", "work", "--json"}, host: host, json: true, message: "--force is not available over --host", hint: "grid mcp tools send --host " + host},
-		{name: "not one key", args: []string{"mux", "send", "%3", "--key", "Enter", "--key", "Up", "-L", "work", "--json"}, host: host, json: true, message: "only one --key"},
-		{name: "unknown remote", args: []string{"mux", "panes", "--json", "-L", "work"}, host: "nope", json: true, message: "registered hosts: build-1"},
-		{name: "empty host", args: []string{"mux", "panes", "--json", "-L", "work"}, json: true, message: "--host cannot be empty"},
+		{name: "unknown remote", args: []string{"gui", "status", "--json"}, host: "nope", json: true, message: "registered hosts: build-1"},
+		{name: "empty host", args: []string{"gui", "status", "--json"}, json: true, message: "--host cannot be empty"},
 		{name: "call-only image", args: []string{"gui", "shot", "--json"}, host: host, json: true, message: "returns an image", hint: "grid mcp call gui_shot --host " + host},
-		{name: "local-only snapshot", args: []string{"mux", "snapshot", "show", "work"}, host: host, message: "local-only"},
 		{name: "local-only hosts", args: []string{"hosts", "list", "--json"}, host: host, json: true, message: "local-only"},
 		{name: "local-only context", args: []string{"context", "list", "--json"}, host: host, json: true, message: "local-only"},
-		{name: "invalid timeout", args: []string{"mux", "await", "%3", "-L", "work", "--timeout", "300", "--json"}, host: host, json: true, message: "timeout"},
-		{name: "invalid web move destination", args: []string{"tab", "web", "mv", "@3/web/2", "nope", "-L", "work", "--json"}, host: host, json: true, message: `argument "to" must be an integer`},
-		{name: "out of range web move destination", args: []string{"tab", "web", "mv", "@3/web/2", "0", "-L", "work", "--json"}, host: host, json: true, message: `argument "to" must be >= 1`},
 		{name: "optional flag value", args: []string{"code", "exec", "ls", "--tab=@3", "--json"}, host: host, json: true, message: "the tool cannot carry --tab"},
-		{name: "no implicit pane", args: []string{"tab", "show", "-L", "work", "--json"}, host: host, json: true, message: "no own pane or tab"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			args := append(append([]string(nil), tt.args...), "--host", tt.host)
@@ -383,12 +343,12 @@ func TestHostDispatchCobraBoundary(t *testing.T) {
 		want string
 		code int
 	}{
-		{[]string{"mux", "panes", "--help"}, "Global Flags:", 0},
+		{[]string{"term", "list", "--help"}, "Global Flags:", 0},
 		{[]string{"daemon"}, "Available Commands:", 0},
 		{[]string{"--version"}, "version", 0},
-		{[]string{"mux", "panes", "--json", "--bogus"}, "unknown flag", 2},
+		{[]string{"term", "list", "--json", "--bogus"}, "unknown flag", 2},
 		{[]string{"notify", "too", "many"}, "accepts 1", 2},
-		{[]string{"mux", "send", "%3", "--answer", "--force"}, "in the group", 2},
+		{[]string{"term", "send", "tab_7kf3m9x2qp4d", "--answer", "--force"}, "in the group", 2},
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			localOut, localErr, localRun := runHostCmd(t, "", tt.args...)
@@ -417,22 +377,20 @@ func TestHostDispatchLocalContracts(t *testing.T) {
 			}
 		})
 	}
-	for _, args := range [][]string{{"mux", "guard"}, {"tmux-guard"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			var forwarded []string
-			original := tmuxGuardExec
-			tmuxGuardExec = func(_ string, argv, _ []string) error {
-				forwarded = slices.Clone(argv[1:])
-				return nil
-			}
-			t.Cleanup(func() { tmuxGuardExec = original })
-			want := []string{"--host", host, "list-panes"}
-			_, _, err := runHostCmd(t, "", append(slices.Clone(args), want...)...)
-			if err != nil || hits.Load() != 0 || !slices.Equal(forwarded, want) {
-				t.Fatalf("guard forwarded %v (want %v), error %v, requests %d", forwarded, want, err, hits.Load())
-			}
-		})
-	}
+	t.Run("tmux-guard", func(t *testing.T) {
+		var forwarded []string
+		original := tmuxGuardExec
+		tmuxGuardExec = func(_ string, argv, _ []string) error {
+			forwarded = slices.Clone(argv[1:])
+			return nil
+		}
+		t.Cleanup(func() { tmuxGuardExec = original })
+		want := []string{"--host", host, "list-panes"}
+		_, _, err := runHostCmd(t, "", append([]string{"tmux-guard"}, want...)...)
+		if err != nil || hits.Load() != 0 || !slices.Equal(forwarded, want) {
+			t.Fatalf("guard forwarded %v (want %v), error %v, requests %d", forwarded, want, err, hits.Load())
+		}
+	})
 	t.Run("browse help", func(t *testing.T) {
 		testBrowseHelpWithHost(t, host, hits)
 	})
@@ -501,8 +459,6 @@ func TestHostDispatch_LocalOnlyIgnoresDefaultHostAndHeadlessDeniesMCP(t *testing
 		{"agent", "setup", "--host", "dead-default"},
 		{"agent", "teardown", "--host", "dead-default"},
 		{"tailscale", "status", "--host", "dead-default"},
-		{"mux", "snapshot", "list", "work", "--host", "dead-default"},
-		{"mux", "reap", "--host", "dead-default"},
 		{"context", "list", "--host", "dead-default"},
 		{"mcp", "--host", "dead-default"},
 	} {
@@ -512,25 +468,31 @@ func TestHostDispatch_LocalOnlyIgnoresDefaultHostAndHeadlessDeniesMCP(t *testing
 		}
 	}
 
-	// Headless gridd (capabilities.mcp: false) fails closed on legacy tmux MCP --host.
+	// Headless gridd (capabilities.mcp: false) fails closed on MCP-backed --host commands,
+	// while promoted Grid API v2 commands (workspace, page, tab, term) succeed directly over Grid API!
 	headlessSrv, _, headlessSvc, _, _ := startTestGridAPIServer(t)
 	headlessID, err := headlessSvc.HostID(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	useMCPHosts(t, testHostSeed{Name: "headless-vm", URL: headlessSrv.URL, HostID: headlessID})
-	_, stderr, err := runHostCmd(t, "", "mux", "panes", "-L", "work", "--json", "--host", "headless-vm")
-	if exitCode(err) != 1 || !strings.Contains(stdoutOrErr(stderr, err), "capabilities.mcp: false") || !strings.Contains(stdoutOrErr(stderr, err), "headless-vm") {
-		t.Fatalf("expected headless mcp_disabled naming host, got exit=%d stderr=%q err=%v", exitCode(err), stderr, err)
+	outMCP, stderrMCP, errMCP := runHostCmd(t, "", "gui", "status", "--json", "--host", "headless-vm")
+	if exitCode(errMCP) != 1 || !strings.Contains(outMCP+stderrMCP, "capabilities.mcp: false") || !strings.Contains(outMCP+stderrMCP, "headless-vm") {
+		t.Fatalf("expected headless mcp_disabled naming host, got exit=%d out=%q stderr=%q err=%v", exitCode(errMCP), outMCP, stderrMCP, errMCP)
 	}
-	if strings.Contains(stdoutOrErr(stderr, err), "--mux") {
-		t.Fatalf("headless mcp_disabled hint leaked removed --mux flag: %q", stdoutOrErr(stderr, err))
+	if !strings.Contains(outMCP, "grid workspace") || !strings.Contains(outMCP, "grid term") {
+		t.Fatalf("headless mcp_disabled hint missing promoted verbs: %q", outMCP)
 	}
-}
 
-func stdoutOrErr(stderr string, err error) string {
-	if err != nil {
-		return stderr + "\n" + err.Error()
+	for _, argv := range [][]string{
+		{"workspace", "show", "--json", "--host", "headless-vm"},
+		{"page", "list", "--json", "--host", "headless-vm"},
+		{"tab", "list", "--json", "--host", "headless-vm"},
+		{"term", "list", "--json", "--host", "headless-vm"},
+	} {
+		gotOut, gotErr, runErr := runHostCmd(t, "", argv...)
+		if runErr != nil {
+			t.Fatalf("promoted command %v failed on headless host with MCP disabled: %v (out=%q err=%q)", argv, runErr, gotOut, gotErr)
+		}
 	}
-	return stderr
 }

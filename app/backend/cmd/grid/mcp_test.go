@@ -35,7 +35,7 @@ func TestMCPTableResolves(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"answer", "await", "capture", "code_exec", "cron_add", "cron_list", "cron_mute", "cron_rm", "grid_page_create", "grid_resolve", "grid_tab_close", "grid_tab_create", "grid_tab_move", "grid_workspace", "gui_exec", "gui_shot", "gui_status", "inventory", "kill", "new_server", "new_window", "notify", "operator", "operator_request", "panes", "process", "riff", "send", "sessions", "skill_topic", "snapshot_list", "snapshot_offers", "snapshot_restore", "snapshot_show", "status", "tab_code", "tab_layout", "tab_show", "tab_web", "tab_web_ls"}
+	want := []string{"answer", "await", "capture", "code_exec", "cron_add", "cron_list", "cron_mute", "cron_rm", "grid_page_create", "grid_resolve", "grid_tab_close", "grid_tab_create", "grid_tab_move", "grid_workspace", "gui_exec", "gui_shot", "gui_status", "kill", "notify", "operator", "operator_request", "panes", "riff", "send", "skill_topic", "status"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Errorf("tool names = %v, want %v", names, want)
 	}
@@ -169,15 +169,15 @@ func TestMCP_NeverToolsExcludedAndToolChildIgnoresDefaultHost(t *testing.T) {
 	pointConfigAt(t, ts.URL)
 
 	// Explicitly verify --host inside inProcessMCPRunner exits 2 without hitting remote host.
-	out := (inProcessMCPRunner{}).Run(t.Context(), []string{"mux", "panes", "--host", "remote-def", "--json"}, "", mcp.ToolTimeoutCap)
+	out := (inProcessMCPRunner{}).Run(t.Context(), []string{"term", "list", "--host", "remote-def", "--json"}, "", mcp.ToolTimeoutCap)
 	if out.ExitCode != exitUsage || remoteHits.Load() != 0 {
 		t.Fatalf("inProcessMCPRunner --host exit = %d, remoteHits = %d (stdout=%s stderr=%s)", out.ExitCode, remoteHits.Load(), out.Stdout, out.Stderr)
 	}
 
 	// Running a Grid API v2 command inside inProcessMCPRunner ignores default_host and uses local ts.URL.
-	outGrid := (inProcessMCPRunner{}).Run(t.Context(), []string{"grid", "workspace", "show", "--json"}, "", mcp.ToolTimeoutCap)
+	outGrid := (inProcessMCPRunner{}).Run(t.Context(), []string{"workspace", "show", "--json"}, "", mcp.ToolTimeoutCap)
 	if outGrid.ExitCode != 0 || remoteHits.Load() != 0 || !strings.Contains(string(outGrid.Stdout), "LocalMCP") {
-		t.Fatalf("inProcessMCPRunner grid workspace show = exit %d remoteHits=%d stdout=%s stderr=%s", outGrid.ExitCode, remoteHits.Load(), outGrid.Stdout, outGrid.Stderr)
+		t.Fatalf("inProcessMCPRunner workspace show = exit %d remoteHits=%d stdout=%s stderr=%s", outGrid.ExitCode, remoteHits.Load(), outGrid.Stdout, outGrid.Stderr)
 	}
 }
 

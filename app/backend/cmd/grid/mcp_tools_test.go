@@ -114,7 +114,7 @@ func TestMCPToolsTable(t *testing.T) {
 	}
 	out, _, err = runMCPCmd(t, "", "tools", "capture", "--host", host)
 	lines = strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if err != nil || len(lines) != 2 || !strings.Contains(lines[1], "target* lines server") {
+	if err != nil || len(lines) != 2 || !strings.Contains(lines[1], "target* lines") {
 		t.Errorf("tools capture = %q, %v", out, err)
 	}
 }

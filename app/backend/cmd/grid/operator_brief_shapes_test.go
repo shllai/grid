@@ -76,7 +76,6 @@ func parseShapeFlags(t *testing.T, shape string) *cobra.Command {
 func TestRenderedBriefCommandShapesAcceptServerFlag(t *testing.T) {
 	shapes := renderedBriefShapes(t)
 	for _, want := range []string{
-		"mux capture", "mux send", "mux inventory",
 		"operator track add", "operator track update", "operator track rm", "operator track list",
 		"operator track show", "riff",
 		"operator track note", "operator track pause", "operator track observe",
@@ -84,6 +83,18 @@ func TestRenderedBriefCommandShapesAcceptServerFlag(t *testing.T) {
 	} {
 		if !slices.Contains(shapes, want) {
 			t.Errorf("the rendered brief carries no %q command with -L", want)
+		}
+	}
+	// Verify Grid Pages v2 commands referenced by the rendered brief resolve cleanly without -L.
+	brief := operator.RenderBrief(operator.BriefInput{Server: briefShapeServer, Now: time.Now()})
+	for _, wantGridCmd := range []string{"term capture", "term send", "term list", "tab show"} {
+		if !strings.Contains(brief, "grid "+wantGridCmd) && !strings.Contains(brief, "grid term capture|send|list") {
+			t.Errorf("rendered brief missing %q", wantGridCmd)
+		}
+		root := newRootCmd()
+		cmd, _, err := root.Find(strings.Fields(wantGridCmd))
+		if err != nil || cmd == nil || strings.TrimPrefix(cmd.CommandPath(), root.Name()+" ") != wantGridCmd {
+			t.Errorf("rendered brief command %q does not resolve: cmd=%v err=%v", wantGridCmd, cmd, err)
 		}
 	}
 	for _, shape := range shapes {

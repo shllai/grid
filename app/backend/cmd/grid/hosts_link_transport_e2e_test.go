@@ -387,28 +387,28 @@ func TestCLI_PrivateTransportTargetingAndNoLocalFallback(t *testing.T) {
 		t.Fatalf("unexpected hosts check output (err=%v):\n%s", err, out)
 	}
 
-	// 3. `grid hosts default` + `grid grid workspace show` (via default_host) routes through private transport.
+	// 3. `grid hosts default` + `grid workspace show` (via default_host) routes through private transport.
 	if _, stderr, err := runRootArgs(t, "hosts", "default", remoteHost.hostID, "--json"); err != nil {
 		t.Fatalf("grid hosts default failed: %v (stderr=%s)", err, stderr)
 	}
-	out, stderr, err = runRootArgs(t, "grid", "workspace", "show", "--json")
+	out, stderr, err = runRootArgs(t, "workspace", "show", "--json")
 	if err != nil {
-		t.Fatalf("grid grid workspace show (via default_host) failed: %v (stderr=%s)", err, stderr)
+		t.Fatalf("grid workspace show (via default_host) failed: %v (stderr=%s)", err, stderr)
 	}
 	if !strings.Contains(out, remoteHost.hostID) || !strings.Contains(out, remoteTabID) {
-		t.Fatalf("grid grid workspace show via default_host did not reach remote workspace:\n%s", out)
+		t.Fatalf("grid workspace show via default_host did not reach remote workspace:\n%s", out)
 	}
 
 	// 4. Explicit `--host` flag routes through private transport.
-	out, stderr, err = runRootArgs(t, "--host", "vm-build", "grid", "workspace", "show", "--json")
+	out, stderr, err = runRootArgs(t, "--host", "vm-build", "workspace", "show", "--json")
 	if err != nil {
-		t.Fatalf("grid --host vm-build grid workspace show failed: %v (stderr=%s)", err, stderr)
+		t.Fatalf("grid --host vm-build workspace show failed: %v (stderr=%s)", err, stderr)
 	}
 	if !strings.Contains(out, remoteHost.hostID) {
 		t.Fatalf("grid --host did not reach remote workspace:\n%s", out)
 	}
 
-	// 5. Canonical Tab URL target (`grid tab url` and `grid grid tab show <https://.../tab_...>`) routes through private transport!
+	// 5. Canonical Tab URL target (`grid tab url` and `grid tab show <https://.../tab_...>`) routes through private transport!
 	out, stderr, err = runRootArgs(t, "tab", "url", remoteTabCanonicalURL, "--json")
 	if err != nil {
 		t.Fatalf("grid tab url canonical target failed: %v (stderr=%s)", err, stderr)
@@ -416,9 +416,9 @@ func TestCLI_PrivateTransportTargetingAndNoLocalFallback(t *testing.T) {
 	if !strings.Contains(out, remoteTabCanonicalURL) || !strings.Contains(out, remoteHost.hostID) {
 		t.Fatalf("tab url canonical target output unexpected:\n%s", out)
 	}
-	out, stderr, err = runRootArgs(t, "grid", "tab", "show", remoteTabCanonicalURL, "--json")
+	out, stderr, err = runRootArgs(t, "tab", "show", remoteTabCanonicalURL, "--json")
 	if err != nil {
-		t.Fatalf("grid grid tab show canonical target failed: %v (stderr=%s)", err, stderr)
+		t.Fatalf("grid tab show canonical target failed: %v (stderr=%s)", err, stderr)
 	}
 	if !strings.Contains(out, remoteTabID) {
 		t.Fatalf("grid tab show canonical target output unexpected:\n%s", out)
@@ -438,7 +438,7 @@ func TestCLI_PrivateTransportTargetingAndNoLocalFallback(t *testing.T) {
 	localHost.tailnetCtrl.mu.Unlock()
 	tsSrv.CloseActiveTunnels()
 
-	_, _, mutErr := runRootArgs(t, "grid", "page", "create", "--title", "MustNotRunLocally", "--kind", "webview", "--url", "https://example.org", "--json")
+	_, _, mutErr := runRootArgs(t, "page", "create", "--title", "MustNotRunLocally", "--kind", "webview", "--url", "https://example.org", "--json")
 	if mutErr == nil {
 		t.Fatal("expected remote page create to fail when local embedded Tailscale is off")
 	}
@@ -474,7 +474,7 @@ func TestCLI_PrivateTransportTargetingAndNoLocalFallback(t *testing.T) {
 	}
 
 	// Independent non-tailnet HTTPS host works directly with local gridd completely absent!
-	out, stderr, err = runRootArgs(t, "--host", indepHost.tlsPeerServer.URL, "grid", "workspace", "show", "--json")
+	out, stderr, err = runRootArgs(t, "--host", indepHost.tlsPeerServer.URL, "workspace", "show", "--json")
 	if err != nil {
 		t.Fatalf("independent HTTPS host failed without local gridd: %v (stderr=%s)", err, stderr)
 	}
@@ -485,7 +485,7 @@ func TestCLI_PrivateTransportTargetingAndNoLocalFallback(t *testing.T) {
 	// Tailnet target with gridd absent explains install/start clearly.
 	origInstalled := gridclient.GriddInstalledFn
 	gridclient.GriddInstalledFn = func() bool { return false }
-	_, _, noGriddErr := runRootArgs(t, "--host", remoteHost.hostID, "grid", "workspace", "show")
+	_, _, noGriddErr := runRootArgs(t, "--host", remoteHost.hostID, "workspace", "show")
 	gridclient.GriddInstalledFn = origInstalled
 	if noGriddErr == nil || !strings.Contains(noGriddErr.Error(), "shll install gridd") {
 		t.Fatalf("expected gridd install guidance when local gridd absent, got: %v", noGriddErr)

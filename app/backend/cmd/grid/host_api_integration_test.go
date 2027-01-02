@@ -92,7 +92,7 @@ func TestHostAPI_StandaloneRemoteCLIWithoutLocalDaemonGmuxOrTmux(t *testing.T) {
 	}
 
 	// 2. Operate remote host Workspace end-to-end with no --host flag.
-	wsOut, _, err := runRootArgs(t, "grid", "workspace", "show", "--json")
+	wsOut, _, err := runRootArgs(t, "workspace", "show", "--json")
 	if err != nil {
 		t.Fatalf("workspace show: %v (%s)", err, wsOut)
 	}
@@ -107,7 +107,7 @@ func TestHostAPI_StandaloneRemoteCLIWithoutLocalDaemonGmuxOrTmux(t *testing.T) {
 	}
 
 	// Create terminal Page + Tab on remote host.
-	pgOut, _, err := runRootArgs(t, "grid", "page", "create", "--title", "Prod", "--tab-title", "worker", "--kind", "terminal", "--cwd", t.TempDir(), "--cmd", "/bin/sh", "--json")
+	pgOut, _, err := runRootArgs(t, "page", "create", "--title", "Prod", "--tab-title", "worker", "--kind", "terminal", "--cwd", t.TempDir(), "--cmd", "/bin/sh", "--json")
 	if err != nil {
 		t.Fatalf("page create: %v (%s)", err, pgOut)
 	}
@@ -127,18 +127,18 @@ func TestHostAPI_StandaloneRemoteCLIWithoutLocalDaemonGmuxOrTmux(t *testing.T) {
 	}
 
 	// Address resolution + terminal control on remote VM.
-	resOut, _, err := runRootArgs(t, "grid", "resolve", tab.ID, "--json")
+	resOut, _, err := runRootArgs(t, "tab", "resolve", tab.ID, "--json")
 	if err != nil || !strings.Contains(resOut, wantCanon) {
-		t.Fatalf("grid resolve = %q, err=%v", resOut, err)
+		t.Fatalf("tab resolve = %q, err=%v", resOut, err)
 	}
-	if _, _, err := runRootArgs(t, "mux", "send", tab.ID, "echo STANDALONE_OK"); err != nil {
-		t.Fatalf("mux send: %v", err)
+	if _, _, err := runRootArgs(t, "term", "send", tab.ID, "echo STANDALONE_OK"); err != nil {
+		t.Fatalf("term send: %v", err)
 	}
 
 	deadline := time.Now().Add(3 * time.Second)
 	found := false
 	for time.Now().Before(deadline) {
-		capOut, _, cerr := runRootArgs(t, "mux", "capture", tab.ID, "--raw")
+		capOut, _, cerr := runRootArgs(t, "term", "capture", tab.ID, "--raw")
 		if cerr == nil && strings.Contains(capOut, "STANDALONE_OK") {
 			found = true
 			break
@@ -146,11 +146,11 @@ func TestHostAPI_StandaloneRemoteCLIWithoutLocalDaemonGmuxOrTmux(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if !found {
-		t.Fatal("mux capture never observed STANDALONE_OK")
+		t.Fatal("term capture never observed STANDALONE_OK")
 	}
 
 	// Explicit close terminates and retires Tab ID durably (no undo/closed history).
-	if _, _, err := runRootArgs(t, "grid", "tab", "close", tab.ID, "--confirm-active-work", "--json"); err != nil {
+	if _, _, err := runRootArgs(t, "tab", "close", tab.ID, "--confirm-active-work", "--json"); err != nil {
 		t.Fatalf("tab close: %v", err)
 	}
 	docNow, err := remoteSvc.Store().ReadWorkspace(t.Context())
@@ -201,7 +201,7 @@ func TestHostAPI_TwoHostsAndLocalServerPrecedenceAndFailClosed(t *testing.T) {
 	}
 
 	// 1. Default host unreachable -> fails closed naming vm-dead + remedy, zero local mutation!
-	out, stderr, err := runRootArgs(t, "grid", "page", "create", "--title", "ShouldFail", "--kind", "webview", "--url", "https://example.org", "--json")
+	out, stderr, err := runRootArgs(t, "page", "create", "--title", "ShouldFail", "--kind", "webview", "--url", "https://example.org", "--json")
 	if err == nil || exitCode(err) != 1 {
 		t.Fatalf("expected fail-closed exit 1, got err=%v out=%q stderr=%q", err, out, stderr)
 	}
@@ -213,7 +213,7 @@ func TestHostAPI_TwoHostsAndLocalServerPrecedenceAndFailClosed(t *testing.T) {
 	}
 
 	// 2. Explicit --host vm-live overrides unreachable default_host vm-dead.
-	if _, _, err := runRootArgs(t, "grid", "page", "create", "--title", "LivePage", "--kind", "webview", "--url", "https://example.org", "--host", "vm-live", "--json"); err != nil {
+	if _, _, err := runRootArgs(t, "page", "create", "--title", "LivePage", "--kind", "webview", "--url", "https://example.org", "--host", "vm-live", "--json"); err != nil {
 		t.Fatalf("--host override failed: %v", err)
 	}
 	if doc, _ := liveSvc.Store().ReadWorkspace(t.Context()); len(doc.PageOrder) != 1 {
@@ -227,7 +227,7 @@ func TestHostAPI_TwoHostsAndLocalServerPrecedenceAndFailClosed(t *testing.T) {
 	if _, _, err := runRootArgs(t, "hosts", "default", "--clear"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runRootArgs(t, "grid", "page", "create", "--title", "LocalPage", "--kind", "webview", "--url", "https://example.org", "--json"); err != nil {
+	if _, _, err := runRootArgs(t, "page", "create", "--title", "LocalPage", "--kind", "webview", "--url", "https://example.org", "--json"); err != nil {
 		t.Fatalf("local target after clear failed: %v", err)
 	}
 	if doc, _ := localSvc.Store().ReadWorkspace(t.Context()); len(doc.PageOrder) != 1 {
@@ -256,7 +256,7 @@ func TestHostAPI_AuthenticatedRemoteTargetAndCompatibilityNegotiation(t *testing
 
 	// Missing token -> fails closed 401 before mutation, never leaks secret.
 	t.Setenv(gridclient.EnvAPIToken, "")
-	outUnauth, _, err := runRootArgs(t, "grid", "page", "create", "--title", "Blocked", "--kind", "webview", "--url", "https://example.org", "--host", authHostID, "--json")
+	outUnauth, _, err := runRootArgs(t, "page", "create", "--title", "Blocked", "--kind", "webview", "--url", "https://example.org", "--host", authHostID, "--json")
 	if err == nil || exitCode(err) != 1 || !strings.Contains(outUnauth, "vm-auth") || !strings.Contains(outUnauth, "GRID_API_TOKEN") {
 		t.Fatalf("expected auth failure naming vm-auth & GRID_API_TOKEN, got err=%v out=%s", err, outUnauth)
 	}
@@ -266,7 +266,7 @@ func TestHostAPI_AuthenticatedRemoteTargetAndCompatibilityNegotiation(t *testing
 
 	// Matching token -> succeeds, and hosts.yaml remains credential-free.
 	t.Setenv(gridclient.EnvAPIToken, secret)
-	if _, _, err := runRootArgs(t, "grid", "page", "create", "--title", "AuthedPage", "--kind", "webview", "--url", "https://example.org", "--host", authHostID, "--json"); err != nil {
+	if _, _, err := runRootArgs(t, "page", "create", "--title", "AuthedPage", "--kind", "webview", "--url", "https://example.org", "--host", authHostID, "--json"); err != nil {
 		t.Fatalf("authenticated create failed: %v", err)
 	}
 	rawHosts, _ := os.ReadFile(filepath.Join(configDir, hosts.FileName))
@@ -291,7 +291,7 @@ func TestHostAPI_AuthenticatedRemoteTargetAndCompatibilityNegotiation(t *testing
 	}))
 	defer incompatSrv.Close()
 
-	out426, _, err := runRootArgs(t, "grid", "page", "create", "--title", "W426", "--kind", "webview", "--url", "https://example.org", "--host", incompatSrv.URL, "--json")
+	out426, _, err := runRootArgs(t, "page", "create", "--title", "W426", "--kind", "webview", "--url", "https://example.org", "--host", incompatSrv.URL, "--json")
 	if err == nil || exitCode(err) != 1 || !strings.Contains(out426, "incompatible") {
 		t.Fatalf("expected 426 fail-closed error, got err=%v out=%s", err, out426)
 	}
@@ -346,12 +346,12 @@ func TestHostAPI_OwnershipOneWorkerRiffSendNeverReplayAndMCPIsolation(t *testing
 		IsOwner:  true,
 		Priority: gmux.PriorityHigh,
 	})
-	tabShowOut, _, err := runRootArgs(t, "grid", "tab", "show", tabID, "--host", ts.URL, "--json")
+	tabShowOut, _, err := runRootArgs(t, "tab", "show", tabID, "--host", ts.URL, "--json")
 	if err != nil || !strings.Contains(tabShowOut, "desktop-owner-9") {
 		t.Fatalf("tab show ownership = %q, err=%v", tabShowOut, err)
 	}
-	if _, _, err := runRootArgs(t, "mux", "send", "1", "echo NUMERIC", "--host", ts.URL); err == nil {
-		t.Fatal("expected numeric target error on mux send")
+	if _, _, err := runRootArgs(t, "term", "send", "1", "echo NUMERIC", "--host", ts.URL); err == nil {
+		t.Fatal("expected numeric target error on term send")
 	}
 
 	// 3. Terminal send NEVER replays on ambiguous timeout.
@@ -372,7 +372,7 @@ func TestHostAPI_OwnershipOneWorkerRiffSendNeverReplayAndMCPIsolation(t *testing
 	defer slowSendSrv.Close()
 
 	gridClientTimeoutFn = func() time.Duration { return 50 * time.Millisecond }
-	sendErrOut, _, sendErr := runRootArgs(t, "mux", "send", tabID, "echo NO_REPLAY", "--host", slowSendSrv.URL, "--json")
+	sendErrOut, _, sendErr := runRootArgs(t, "term", "send", tabID, "echo NO_REPLAY", "--host", slowSendSrv.URL, "--json")
 	gridClientTimeoutFn = origTimeout
 	if sendErr == nil || sendHits.Load() != 1 || !strings.Contains(sendErrOut, "never auto-replayed") {
 		t.Fatalf("expected 1 send hit + never auto-replayed error, got err=%v hits=%d out=%s", sendErr, sendHits.Load(), sendErrOut)
@@ -402,11 +402,11 @@ func TestHostAPI_OwnershipOneWorkerRiffSendNeverReplayAndMCPIsolation(t *testing
 	}
 	pointConfigAt(t, ts.URL)
 
-	outChild := (inProcessMCPRunner{}).Run(t.Context(), []string{"grid", "workspace", "show", "--json"}, "", mcp.ToolTimeoutCap)
+	outChild := (inProcessMCPRunner{}).Run(t.Context(), []string{"workspace", "show", "--json"}, "", mcp.ToolTimeoutCap)
 	if outChild.ExitCode != 0 || remoteHits.Load() != 0 || !strings.Contains(string(outChild.Stdout), wsDoc.HostID) {
-		t.Fatalf("MCP child grid workspace show = exit %d remoteHits=%d stdout=%s stderr=%s", outChild.ExitCode, remoteHits.Load(), outChild.Stdout, outChild.Stderr)
+		t.Fatalf("MCP child workspace show = exit %d remoteHits=%d stdout=%s stderr=%s", outChild.ExitCode, remoteHits.Load(), outChild.Stdout, outChild.Stderr)
 	}
-	outChildHost := (inProcessMCPRunner{}).Run(t.Context(), []string{"mux", "panes", "--host", "remote-def", "--json"}, "", mcp.ToolTimeoutCap)
+	outChildHost := (inProcessMCPRunner{}).Run(t.Context(), []string{"term", "list", "--host", "remote-def", "--json"}, "", mcp.ToolTimeoutCap)
 	if outChildHost.ExitCode != exitUsage || remoteHits.Load() != 0 {
 		t.Fatalf("MCP child --host exit=%d remoteHits=%d", outChildHost.ExitCode, remoteHits.Load())
 	}

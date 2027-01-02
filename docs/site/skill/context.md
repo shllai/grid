@@ -35,7 +35,7 @@ grid context list --json
 
 Pass the id or name you were given. When a name has several saves, `load` picks the newest and identifies it on stderr. List by name to see the other saves. The default table shows the newest ten rows. `--all` shows the full table and `--json` includes every matching record.
 
-The file arrives verbatim on stdout. Compare its `repo`, `branch` and `head` with your checkout and surface any differences. Verify the previous agent's briefing against the repository before carrying on. If the summary missed a detail and a `transcript` path is present, search it for that detail; if `tab_url` is present and the source tab is still live, you can pass it straight to `grid mux capture` or `grid tab show`.
+The file arrives verbatim on stdout. Compare its `repo`, `branch` and `head` with your checkout and surface any differences. Verify the previous agent's briefing against the repository before carrying on. If the summary missed a detail and a `transcript` path is present, search it for that detail; if `tab_url` is present and the source tab is still live, you can pass it straight to `grid term capture` or `grid tab show`.
 
 ## Command contracts
 

@@ -10,7 +10,7 @@ Depth for a specific job lives in topic pages. Pull one at use-time (over MCP, t
 - **large change through one operator** (dedicated workspace, worker worktrees, integration branch, PR and authorized merge) → `grid skill change`
 - **panes, iframes & visual display** → `grid skill display`
 - **agent-to-agent messaging concepts** (which channel for write/read/wait, spawn-then-deliver past trust walls — the `ready`/`parked` readiness standard) → `grid skill messaging`
-- **`grid mux` verb reference** (send/await/capture/kill/process/panes/sessions/inventory flags, gates, report words) → `grid skill mux`; start fleet inspection with `grid mux inventory --json` (MCP: `inventory`), then address panes by returned server + id
+- **terminal Tab verb reference** (`grid term` send/await/capture/kill/list/respawn flags, gates, report words) → `grid skill mux`; inspect terminal Tabs with `grid term list --json` (MCP: `panes`) or `grid workspace show --json` (MCP: `grid_workspace`)
 - **act inside the `code` lens editor** (run VS Code palette commands in the open code-server window from the shell) → `grid skill code`
 - **drive and screenshot the host GUI display** (launch apps with DISPLAY set, take a PNG the human also sees in the GUI tile) → `grid skill gui`
 - **save your working context or pick up another agent’s note** (user says "save your context", "hand this over", or "pick up from <name>") → `grid skill context`
@@ -19,7 +19,7 @@ Depth for a specific job lives in topic pages. Pull one at use-time (over MCP, t
 - **Linear-backed Plan Machine** (bind multiple independent plans on one host Workspace, run `grid plan tick`, clear human blockers via `grid plan inbox`/`answer`/`reject`, Chart in Tab, graduate fog via `grid plan propose`, inspect in Plan Tabs) → `grid skill plan`
 - **be an Operator Tab** (role-based `tab_<12>` Host Operator via `grid operator` / `grid operator assign` or per-plan Plan Operator via `grid plan bindings operator`: workspace lifecycle, Linear Plan Machine coordination, tracked-item ledger via `grid operator track`, ad-hoc triage, status frame, `grid operator brief`) → `grid skill operator`
 - **guided first-run tour** (when the user asks for a tutorial, tour, or onboarding) → `grid skill tutorial`
-- **drive the tab UI** (layouts, web-tab strip, code folder, sidebar signals — `grid tab --help`); works even while `gridd` is down
+- **drive Pages & Tabs** (`grid workspace`, `grid page`, `grid tab`, `grid term` — `grid tab --help`)
 
 ## When to use
 
@@ -34,7 +34,7 @@ For own-pane and UI helpers, gate first — Grid is optional and may be absent:
 command -v grid >/dev/null 2>&1 && { [ -n "$TMUX_PANE" ] || [ -n "$GRID_WORKSPACE_ID" ]; } || exit 0
 ```
 
-If checks fail, skip own-pane/UI helpers silently and describe output in text. Live fleet queries (`grid mux inventory`, `grid hosts list`, and MCP `inventory`) work outside a pane, with no daemon dependency for local tmux.
+If checks fail, skip own-pane/UI helpers silently and describe output in text. Live fleet queries (`grid workspace show --json`, `grid term list --json`, `grid hosts list`, and MCP `grid_workspace`/`panes`) work outside a terminal Tab over the Grid Host HTTP API.
 
 ## Capabilities
 
@@ -43,19 +43,14 @@ One line each, keyed to the subcommand or option that does it:
 - `grid notify <message> [--title <t>]` — Web Push a message to every subscribed device. Fail-silent by contract (see Output contracts).
 - `grid url` — print the Grid **server URL** (config-derived: `port:` in `~/.config/grid/config.yaml` or `GRID_HOST`/`GRID_PORT`, default `http://127.0.0.1:6133`). It is a heuristic, not a liveness probe. Run it at use-time; never hardcode the value.
 - `grid whoami [-q] [--json]` — print this host's canonical HTTPS URL (when built-in Tailscale or explicit `canonical_origin` is active) to stdout and labeled metadata (`MCP`, `Name`, `Transport`) to stderr; `-q` / `--quiet` drops metadata so `url=$(grid whoami -q)` captures the bare URL cleanly (`local-only` prints empty stdout and exits `0`).
-- `grid grid workspace|page|tab|resolve|op` — Grid Pages API v2 (`X-Grid-Api-Version: 2`, schema v3) CLI verbs for the singleton host Workspace (`host_<12>`), Pages (`pg_<12>`), and Tabs (`tab_<12>`, kinds `terminal|webview|plan|settings`, including first-class Plan and Settings Tabs). Every Tab has one public `tab_<12>` ID (and canonical `https://<fqdn>[:port]/tab_<12>` URL when an HTTPS origin is registered). `grid grid tab create` defaults to top-left Pane placement (`--page pg_<12>`); `grid grid tab move` returns `source_page_id`, `source_page_removed`, `target_page_id`, and `tab`; retired `ws_`/`stk_`/`sfc_`/`res_`/`pane_` targets are rejected.
-- `grid tab url [@N | <ref>] [--short] [--pane] [-q] [--json]` — print a Tab's canonical HTTPS URL (`https://<fqdn>[:port]/tab_<12>` or bare `tab_<12>` for Grid Pages Tabs; `[host/]{server}/@N` shorthand with `--short` for optional tmux targets). `grid mux` accepts `tab_<12>` and canonical HTTPS Tab URLs directly.
+- `grid workspace` (`ws`) `show|update|select`, `grid page` (`pg`) `list|create|update|order|weights|close`, `grid tab` `list|show|create|update|split|move|close|restore|url|resolve` — Grid Pages API v2 (`X-Grid-Api-Version: 2`, schema v3) CLI verbs for the singleton host Workspace (`host_<12>`), Pages (`pg_<12>`), and Tabs (`tab_<12>`, kinds `terminal|webview|plan|settings`, including first-class Plan and Settings Tabs). Every Tab has one public `tab_<12>` ID (and canonical `https://<fqdn>[:port]/tab_<12>` URL when an HTTPS origin is registered). `grid tab create` defaults to top-left Pane placement on the verified caller Page (else target Workspace's selected/first Page, else solo if empty; `--page pg_<12>`, `--solo`, `--focused`, `--anchor tab_<12>` override); `grid tab move` returns `source_page_id`, `source_page_removed`, `target_page_id`, and `tab`; `grid op <op_id>` (hidden top-level receipt lookup) inspects durable mutation receipts before retrying interrupted requests; retired `ws_`/`stk_`/`sfc_`/`res_`/`pane_` targets are rejected.
+- `grid tab url [<tab_id|canonical_url>] [--short] [-q] [--json]` — print a Tab's canonical HTTPS URL (`https://<fqdn>[:port]/tab_<12>` or bare `tab_<12>` when no HTTPS origin is registered; `--short` emits bare `tab_<12>`). Omitting the target infers the caller's own Tab only when unambiguously verified against the resolved host and Workspace.
+- `grid term send|await|capture|kill|list|respawn` — terminal-only (`kind: terminal`) operations over Grid Pages API v2 (`list` has alias `panes`). Accepts bare `tab_<12>` and canonical `https://<fqdn>[:port]/tab_<12>` URLs directly (including headless hosts with MCP disabled). `grid term capture` infers the caller Tab only when unambiguous; destructive verbs (`send`, `kill`, `respawn`) always require an explicit target. Depth: `grid skill mux`.
 - `grid tailscale status|on|off|logout|rename [--json]` — inspect or control embedded Tailscale (`tsnet`) on running `gridd` (`status` is safe to read; mutating verbs are the user's decision — never run them unprompted).
 - `grid hosts add|link|list|default|remove|check|update-url|replace-identity [--json]` — manage verified remote HTTPS peer Grid hosts in `~/.config/grid/hosts.yaml` (schema v2: `{url, host_id?}`, verified `default_host`, display-only `cache` by ID; shared with `Grid.app` **Settings Tab → Hosts** via cross-process lock) and route CLI mutations over `--host <host_id|url|name>` (`add --no-probe` saves unverified offline; `update-url` verifies the same `host_id`; `replace-identity --confirm <host_id>` confirms identity changes; `link <peer-url>` enables Tailscale if needed and links bidirectionally by default).
-- `grid mcp tools|call --host <name|url>` — list remote tools and schemas or call a tool with JSON input. Allowlisted verbs can use the same root flag directly, for example `grid mux panes -L work --json --host build-1`.
-- `grid present <path|url>` — attach web content beside your own terminal: a file, a directory, a `:port`, a localhost URL, or an external URL. Prints the resolved URL to stdout. Alias of `grid tab web add <target> --show` — it also opens the web tile. Depth: `grid skill display`.
-- `grid tab new [--layout L] [--name N] [--json] [--ready] [--no-shell-profile] [-- CMD…]` — create a window (born with a layout when given); prints `@N`. Commands after `--` are argv (never a shell string), run through `${SHELL:-/bin/sh} -i -c` unless `--no-shell-profile`, and drop into an interactive shell unless `--no-shell-fallback`. `--json` prints `{"ok":true,"result":{session, window_id, pane_id}}`; `--ready` adds `"ready"`.
+- `grid mcp tools|call --host <name|url>` — list remote tools and schemas or call a tool with JSON input. Allowlisted verbs can use the same root flag directly, for example `grid workspace show --json --host build-1` or `grid term list --json --host build-1`.
+- `grid present <path|url>` — attach web content beside your own terminal: a file, a directory, a `:port`, a localhost URL, or an external URL. Prints the resolved URL to stdout. Depth: `grid skill display`.
 - `grid riff [--agent-preset <name>] [--riff-preset <name>] [-L <server>] [--json] [-- <wt-flags>]` — create a worktree and a Grid workspace tab backed by `gmuxd` running an agent. `--agent-preset <name>` records `@rk_win_agent_preset` (a `gig preset ls` name or `none`); otherwise session/server presets apply. Unknown names exit `2` before creation.
-- `grid tab layout [@N] [L|--add S|--rm S|--promote S|--cycle]` — read or mutate the tab's surface layout split tree (quote for the shell: `'h(tty,web)'`); unset reads as `tty`.
-- `grid tab web add|rm|select|mv|ls` — manage the tab's web-tab strip (`add` takes a `present` target; `rm`/`select`/`mv` address `#web/<n>`, `@N/web/<n>`, or `<n>`; `ls [--json]` lists).
-- `grid tab code set [@N] <folder>` — point the tab's code surface at a folder; `grid tab show [@N] [--json]` dumps every `@rk_win_*` option.
-- `grid tab color|mark|note|flair [@N] <v> | --off` — set or clear validated sidebar signal options (`color`, `mark`, `note`, `flair`, plus operator-only `owner`; `[@N]` omitted writes your own tab).
-- `grid mux send <target> [<msg>|-]` / `grid mux await <target>` / `grid mux new <name> [--ephemeral]` — substrate messaging, readiness/state wait, and scratch server creation (`grid mux reap --ephemeral` cleans up). Depth: `grid skill mux`.
 - `grid code exec <command> [json-arg…]` — run a VS Code palette command in an editor selected via `--editor`/`--tab`/`--folder`/git root (`grid code editors`, `grid code commands`). See `grid skill code`.
 - `grid daemon start|stop|restart|status` and `grid daemon supervise on [--now] | off | start | stop | restart | status | logs | diagnose [--json]` — manage OS-supervised headless `gridd` (`gridd.service` on Linux systemd with lingering; `ai.shll.grid.gridd` on macOS launchd). One lazy `gmuxd` terminal engine per host runs in an independent OS unit/job (`grid-mux.service` / `ai.shll.grid.mux`, started only when a terminal Tab opens), so restarting or stopping `gridd` never terminates live agent terminals. `status` and `diagnose` are safe offline reads (distinguishing server loss from real engine loss); `on`/`off`/`start`/`stop`/`restart` are user decisions.
 - `grid gui exec <cmd…>` / `grid gui shot [--out f.png]` — run a command on the host GUI display (`DISPLAY` set; `--detach`) and screenshot it to a PNG. Gated on `gui.enabled` — never run `grid gui on` yourself. Depth: `grid skill gui`.
@@ -75,23 +70,22 @@ One line each, keyed to the subcommand or option that does it:
 Grid Pages uses **one Workspace per host (`host_<12>`)**, **Pages (`pg_<12>`)** for layouts, and **Tabs (`tab_<12>`)** as the sole public address across `Grid.app`, CLI, MCP, and Operator bindings:
 
 - **Canonical Tab URLs**: `https://<fqdn>[:port]/tab_<12>` (or bare `tab_<12>` when no HTTPS origin is registered; never share `grid://` launcher URLs). Clicking or pasting opens and focuses the Tab on its current Page and Pane in `Grid.app`; old `/<server>/<window>` navigation is retired.
-- **Optional tmux substrate targets**: slash shorthand `[host/]{server}/(@N|%P)[/<surface>[/<n>]]` and surface fragments `#%P`, `#<surface>` (`tty`/`web`/`code`/`gui`), `#web/<n>` (`1..16`).
-- **`grid mux`** accepts `tab_<12>`, `https://<fqdn>[:port]/tab_<12>`, and tmux `#tty` / `@N/tty` (alongside `#%P` and bare `@N`), rejecting `#web`/`#code`/`#gui`. `grid tab` accepts `#<surface>[/<n>]`. Depth: `grid skill address`.
+- **`grid tab` & `grid term`** accept bare `tab_<12>` and canonical `https://<fqdn>[:port]/tab_<12>` URLs directly (rejecting conflicting `--host`, `grid://`, and retired `ws_`/`stk_`/`sfc_`/`res_`/`pane_` IDs). Depth: `grid skill address`.
 
 ## Where am I
 
 This bundle is static, so derive your live location directly:
 
 ```sh
-echo "$TMUX_PANE"                                # pane ID, e.g. %82 (empty ⇒ not in tmux)
-grid tab url                                     # canonical tab URL (--short for [host/]server/@N, --pane for #%P, -q for scripts)
+grid tab url                                     # canonical Tab URL (--short for bare tab_<12>, -q for scripts)
+grid workspace show --json                       # host Workspace, Pages, Tabs, selection, engine health
 grid url                                         # server URL (config-derived, default http://127.0.0.1:6133)
 grid daemon supervise status                     # offline-capable supervised gridd + gmuxd engine status
 ```
 
 ## Composition patterns
 
-- **Large changes:** locate or start the host's Operator Tab (`grid operator --dir /abs/repo --json`, or MCP `operator {dir}` / `new_server {name}` for an isolated tmux workspace). Inspect live state (`inventory`/`capture`) before handoff, pass scope/branch/checks/artifact path/completion mode via `operator_request`, and tell the operator to read `grid skill change`. Verify artifacts and GitHub; merge only in `merge-after-checks` mode within authorization.
+- **Large changes:** locate or start the host's Operator Tab (`grid operator --dir /abs/repo --json`, or MCP `operator {dir}`). Inspect live state (`grid_workspace`/`panes`/`capture`) before handoff, pass scope/branch/checks/artifact path/completion mode via `operator_request`, and tell the operator to read `grid skill change`. Verify artifacts and GitHub; merge only in `merge-after-checks` mode within authorization.
 - **Discover the server URL at use-time** via `grid url`, never hardcode it.
 - **`grid skill` is the static briefing; derive live details** with [Where am I](#where-am-i) and `grid skill display`.
 - **`grid notify` is the default non-blocking escalation channel**, gated on `command -v grid`:
@@ -105,8 +99,9 @@ grid daemon supervise status                     # offline-capable supervised gr
 - **`--json` on a mutating verb prints exactly one `{"ok":true,"result":…}` document on stdout** (or `{"ok":false,"error":{"code","message"}}` on failure — `code` is `usage` for exit 2, `operational` otherwise) and changes nothing else.
 - **`grid notify` is fail-silent by contract.** Any error exits **0** and prints nothing (`{"delivered":false}` under `--json`).
 - **`grid present` prints only the resolved URL to stdout**; diagnostics go to stderr; `--notify` stays fail-silent.
-- **`grid tab` verbs print one datum to stdout** (`tab url` prints `https://<fqdn>[:port]/tab_<12>` or bare `tab_<12>` for Grid Pages and `<origin>/{server}/{N}[#%P]` for optional tmux tabs, `tab new` prints `@N`, `tab web add` prints `@N/web/<n>`, `tab layout` prints layout, signal setters print stored value, `tab web ls`/`tab show` print rows).
-- **`grid mux send`/`grid mux await` print one report line to stdout** (`delivered`, `staged`, `pasted`, or `sent` for send; reached state, `file`, `running`, or `gone` for await; under `--ready`: `ready %N (state|echo)`, `settled %N`, `parked %N`, `narrow %N (WxH)`).
+- **`grid tab` verbs print concise data to stdout** (`tab url` prints `https://<fqdn>[:port]/tab_<12>` or bare `tab_<12>`, `tab create`/`split` print `<tab_id> <page_id> <address>`, `tab list`/`show` print rows; `--json` emits the standard envelope).
+- **`grid term send`/`grid term await` print one report line to stdout** (`delivered`, `staged`, `pasted`, or `sent` for send; reached state, `file`, `running`, or `gone` for await).
+- **`grid op <op_id>`** (hidden receipt lookup) queries `GET /api/grid/ops/<op_id>` when a mutation is interrupted or times out (`committed`, `in_flight`, or `unknown`).
 - **`grid skill`, `grid url`, and `grid help-dump` print data to stdout** (empty stderr, exit 0 on `skill`/`url`; unknown topic exits non-zero).
 - **Exit codes: `0` success, `1` operational failure, `2` usage error** (`grid riff` subprocess failures exit `3`).
 

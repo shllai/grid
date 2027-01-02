@@ -3,10 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -19,8 +19,8 @@ import (
 	"grid/internal/gigfacts"
 	"grid/internal/gigfacts/gigfactstest"
 	"grid/internal/gridpages"
+	"grid/internal/gridv2"
 	"grid/internal/hosts"
-	"grid/internal/inject"
 	"grid/internal/mcp"
 	"grid/internal/tmux"
 
@@ -55,9 +55,8 @@ func connectInProcessMCP(t *testing.T) *mcpsdk.ClientSession {
 }
 
 // TestMCPConcurrentInProcess exercises 24 concurrent MCP tool calls across
-// mixed read and write verbs with distinct flags, arguments, and stdin
-// payloads under -race, verifying zero races, zero flag bleeding, zero
-// stdout/stderr cross-talk, and unique per-call paste buffer names.
+// mixed read and write verbs with distinct flags and arguments under -race,
+// verifying zero races, zero flag bleeding, and zero stdout/stderr cross-talk.
 func TestMCPConcurrentInProcess(t *testing.T) {
 	facts, err := gigfacts.Parse(gigfactstest.ClisFullT(t))
 	if err != nil {
@@ -69,63 +68,42 @@ func TestMCPConcurrentInProcess(t *testing.T) {
 
 	cronRoot := t.TempDir()
 	apiRouter, apiSrv := api.NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, "localhost")
-	apiSrv.InitGridService(gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{}), nil)
+	store := gridpages.NewIntegratedStore(t.TempDir(), gridpages.StoreOptions{
+		DefaultName:     "mcp-concurrent-host",
+		CanonicalOrigin: "https://mcp-concurrent.example.org",
+	})
+	t.Cleanup(func() { _ = store.Close() })
+	apiSrv.InitGridService(store, nil)
 	apiSrv.SetCronDirFn(func() (string, error) { return cronRoot, nil })
 	apiHTTP := httptest.NewServer(apiRouter)
 	t.Cleanup(apiHTTP.Close)
+
 	apiURL, err := url.Parse(apiHTTP.URL)
 	if err != nil {
 		t.Fatalf("parse api server URL: %v", err)
 	}
 	t.Setenv("GRID_HOST", apiURL.Hostname())
 	t.Setenv("GRID_PORT", apiURL.Port())
+	t.Setenv("GRID_CONFIG_DIR", t.TempDir())
 
-	origSessionsFacts, origSessionsAlive := muxSessionsFactsFn, muxSessionsAliveFn
-	origCapturePane, origCaptureFacts := muxCapturePaneFn, muxCaptureFactsFn
-	origSendFacts, origSendClear, origSendEngine := muxSendFactsFn, muxSendClearModeFn, muxSendEngineSendFn
-	t.Cleanup(func() {
-		muxSessionsFactsFn, muxSessionsAliveFn = origSessionsFacts, origSessionsAlive
-		muxCapturePaneFn, muxCaptureFactsFn = origCapturePane, origCaptureFacts
-		muxSendFactsFn, muxSendClearModeFn, muxSendEngineSendFn = origSendFacts, origSendClear, origSendEngine
-	})
-
-	muxSessionsFactsFn = func(_ context.Context, server string) ([]tmux.SessionFacts, error) {
-		return []tmux.SessionFacts{
-			{Name: "work-" + server, Role: tmux.SessionRoleUser, Windows: 1},
-			{Name: "_rk-ctl", Role: tmux.SessionRoleControl, Windows: 1},
-		}, nil
+	// Seed one Page so grid_workspace / grid_resolve / panes have data.
+	wsDoc, err := store.ReadWorkspace(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-	muxSessionsAliveFn = func(context.Context, string) error { return nil }
-
-	muxCapturePaneFn = func(_ context.Context, paneID string, lines int, server string) (string, error) {
-		return fmt.Sprintf("capture:%s:%s:%d\n", server, paneID, lines), nil
+	created, err := store.CreatePage(t.Context(), gridv2.CreatePageReq{
+		ExpectedRev: wsDoc.Rev,
+		Title:       "Work",
+		Tab: gridv2.NewTabSpec{
+			Kind:    gridv2.TabWebview,
+			Title:   "Docs",
+			Webview: &gridv2.WebviewTabSpec{URL: "https://example.org/docs"},
+		},
+	}, gridpages.TerminalBinding{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	muxCaptureFactsFn = func(_ context.Context, paneID, server string) (tmux.PaneFacts, error) {
-		return tmux.PaneFacts{
-			CWD:        "/tmp/" + server + "/" + paneID,
-			AgentState: tmux.AgentStateIdle,
-		}, nil
-	}
-
-	var sendMu sync.Mutex
-	seenBuffers := make(map[string]bool)
-	seenPayloads := make(map[string]string)
-
-	muxSendFactsFn = func(context.Context, string, string) (tmux.PaneFacts, error) {
-		return tmux.PaneFacts{AgentState: tmux.AgentStateIdle}, nil
-	}
-	muxSendClearModeFn = func(context.Context, string, string) error { return nil }
-	muxSendEngineSendFn = func(_ context.Context, engine *inject.Engine, _ inject.Tmux, server, paneID, text string, opts inject.SendOpts) error {
-		sendMu.Lock()
-		defer sendMu.Unlock()
-		buf := engine.Buffer()
-		if seenBuffers[buf] {
-			return fmt.Errorf("duplicate paste buffer name %q", buf)
-		}
-		seenBuffers[buf] = true
-		seenPayloads[server+":"+paneID] = text
-		return nil
-	}
+	tabID := created.Tab.ID
 
 	cs := connectInProcessMCP(t)
 
@@ -140,85 +118,64 @@ func TestMCPConcurrentInProcess(t *testing.T) {
 			ctx := context.Background()
 			switch i % 4 {
 			case 0:
-				srv := fmt.Sprintf("srv-%d", i)
-				all := i%8 == 0
 				res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
-					Name:      "sessions",
-					Arguments: map[string]any{"server": srv, "all": all},
+					Name:      "grid_workspace",
+					Arguments: map[string]any{},
 				})
 				if err != nil {
-					errs <- fmt.Errorf("worker %d sessions: %w", i, err)
+					errs <- fmt.Errorf("worker %d grid_workspace: %w", i, err)
 					return
 				}
 				if res.IsError {
-					errs <- fmt.Errorf("worker %d sessions IsError: %v", i, res.Content)
+					errs <- fmt.Errorf("worker %d grid_workspace IsError: %v", i, res.Content)
 					return
 				}
 				text := res.Content[0].(*mcpsdk.TextContent).Text
-				var rows []tmux.SessionFacts
-				if err := json.Unmarshal([]byte(text), &rows); err != nil {
-					errs <- fmt.Errorf("worker %d sessions json: %w (%s)", i, err, text)
-					return
-				}
-				wantCount := 1
-				if all {
-					wantCount = 2
-				}
-				if len(rows) != wantCount || rows[0].Name != "work-"+srv {
-					errs <- fmt.Errorf("worker %d sessions got %+v, want %d rows for %s", i, rows, wantCount, srv)
+				if !strings.Contains(text, "mcp-concurrent-host") {
+					errs <- fmt.Errorf("worker %d grid_workspace missing host name: %s", i, text)
 				}
 
 			case 1:
-				srv := fmt.Sprintf("cap-%d", i)
-				pane := fmt.Sprintf("%%%d", 10+i)
-				lines := 10 + i
 				res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
-					Name:      "capture",
-					Arguments: map[string]any{"server": srv, "target": pane, "lines": lines},
+					Name:      "grid_resolve",
+					Arguments: map[string]any{"target": tabID},
 				})
 				if err != nil {
-					errs <- fmt.Errorf("worker %d capture: %w", i, err)
+					errs <- fmt.Errorf("worker %d grid_resolve: %w", i, err)
 					return
 				}
 				if res.IsError {
-					errs <- fmt.Errorf("worker %d capture IsError: %v", i, res.Content)
+					errs <- fmt.Errorf("worker %d grid_resolve IsError: %v", i, res.Content)
 					return
 				}
 				text := res.Content[0].(*mcpsdk.TextContent).Text
-				var doc muxCaptureJSON
+				var doc gridv2.ResolvedTab
 				if err := json.Unmarshal([]byte(text), &doc); err != nil {
-					errs <- fmt.Errorf("worker %d capture json: %w (%s)", i, err, text)
+					errs <- fmt.Errorf("worker %d grid_resolve json: %w (%s)", i, err, text)
 					return
 				}
-				wantContent := fmt.Sprintf("capture:%s:%s:%d\n", srv, pane, lines)
-				if doc.Pane != pane || doc.Lines != lines || doc.Content != wantContent {
-					errs <- fmt.Errorf("worker %d capture = %+v, want pane=%s lines=%d content=%q", i, doc, pane, lines, wantContent)
+				if doc.TabID != tabID {
+					errs <- fmt.Errorf("worker %d grid_resolve tab_id = %q, want %q", i, doc.TabID, tabID)
 				}
 
 			case 2:
-				srv := fmt.Sprintf("snd-%d", i)
-				pane := fmt.Sprintf("%%%d", 100+i)
-				msg := fmt.Sprintf("payload-for-%d", i)
 				res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
-					Name:      "send",
-					Arguments: map[string]any{"server": srv, "target": pane, "message": msg},
+					Name:      "panes",
+					Arguments: map[string]any{},
 				})
 				if err != nil {
-					errs <- fmt.Errorf("worker %d send: %w", i, err)
+					errs <- fmt.Errorf("worker %d panes: %w", i, err)
 					return
 				}
 				if res.IsError {
-					errs <- fmt.Errorf("worker %d send IsError: %v", i, res.Content)
+					errs <- fmt.Errorf("worker %d panes IsError: %v", i, res.Content)
 					return
 				}
 				text := res.Content[0].(*mcpsdk.TextContent).Text
-				var rec sendReceipt
-				if err := json.Unmarshal([]byte(text), &rec); err != nil {
-					errs <- fmt.Errorf("worker %d send json: %w (%s)", i, err, text)
+				var rows []termListRow
+				if err := json.Unmarshal([]byte(text), &rows); err != nil {
+					errs <- fmt.Errorf("worker %d panes json: %w (%s)", i, err, text)
 					return
-				}
-				if rec.Report != "delivered" || rec.Target != pane || rec.Server != srv || !rec.Enter {
-					errs <- fmt.Errorf("worker %d send receipt = %+v", i, rec)
 				}
 
 			case 3:
@@ -258,30 +215,18 @@ func TestMCPConcurrentInProcess(t *testing.T) {
 	for err := range errs {
 		t.Error(err)
 	}
-
-	sendMu.Lock()
-	defer sendMu.Unlock()
-	for i := 2; i < workers; i += 4 {
-		key := fmt.Sprintf("snd-%d:%%%d", i, 100+i)
-		want := fmt.Sprintf("payload-for-%d", i)
-		if got := seenPayloads[key]; got != want {
-			t.Errorf("send payload for %s = %q, want %q", key, got, want)
-		}
-	}
 }
 
 // TestMCPInProcessRunnerIsolation verifies that inProcessMCPRunner blocks
-// --host pivots and cross-host targets with exit 2 and suppresses ambient
-// $TMUX / $TMUX_PANE across all MCP-reachable readers.
+// --host pivots with exit 2 and suppresses ambient $GMUX_* / $TMUX / $TMUX_PANE
+// across MCP-reachable readers.
 func TestMCPInProcessRunnerIsolation(t *testing.T) {
-	origMuxTMUX := muxOriginalTMUXFn
 	origCronTMUX := cronOriginalTMUXFn
 	origOwnTMUX := ownTabOriginalTMUXFn
 	origOpTMUX := operatorOriginalTMUXFn
 	origOriginTMUX := originOriginalTMUXFn
 	origTmuxOrig := tmux.OriginalTMUX
 	t.Cleanup(func() {
-		muxOriginalTMUXFn = origMuxTMUX
 		cronOriginalTMUXFn = origCronTMUX
 		ownTabOriginalTMUXFn = origOwnTMUX
 		operatorOriginalTMUXFn = origOpTMUX
@@ -290,7 +235,6 @@ func TestMCPInProcessRunnerIsolation(t *testing.T) {
 	})
 
 	ambient := "/tmp/tmux-1000/ambient-srv,123,0"
-	muxOriginalTMUXFn = func() string { return ambient }
 	cronOriginalTMUXFn = func() string { return ambient }
 	ownTabOriginalTMUXFn = func() string { return ambient }
 	operatorOriginalTMUXFn = func() string { return ambient }
@@ -312,43 +256,12 @@ func TestMCPInProcessRunnerIsolation(t *testing.T) {
 		}
 	})
 
-	t.Run("cross-host canonical target refused with exit 2", func(t *testing.T) {
-		stubLocalSelfIdentity(t, "http://127.0.0.1:6133", hosts.HealthInfo{}, false, "self", "")
-		out := runner.Run(context.Background(), []string{"mux", "capture", "http://other-host:6133/work/@1", "--json"}, "", 5*time.Second)
+	t.Run("term capture ignores ambient GMUX caller env under ToolChild", func(t *testing.T) {
+		t.Setenv("GMUX_TERMINAL_ID", "42")
+		t.Setenv("GMUX_SOCKET", "/tmp/fake-gmux.sock")
+		out := runner.Run(context.Background(), []string{"term", "capture", "--json"}, "", 5*time.Second)
 		if out.ExitCode != 2 {
 			t.Fatalf("exit = %d, want 2 (stdout=%s stderr=%s)", out.ExitCode, out.Stdout, out.Stderr)
-		}
-		if !strings.Contains(string(out.Stdout)+string(out.Stderr), "cross-host tab targets are not available inside an MCP tool call") {
-			t.Errorf("unexpected output: stdout=%s stderr=%s", out.Stdout, out.Stderr)
-		}
-	})
-
-	t.Run("mux ignores ambient $TMUX and uses default", func(t *testing.T) {
-		origFacts, origAlive := muxSessionsFactsFn, muxSessionsAliveFn
-		t.Cleanup(func() { muxSessionsFactsFn, muxSessionsAliveFn = origFacts, origAlive })
-		var gotServer string
-		muxSessionsFactsFn = func(_ context.Context, server string) ([]tmux.SessionFacts, error) {
-			gotServer = server
-			return []tmux.SessionFacts{}, nil
-		}
-		muxSessionsAliveFn = func(context.Context, string) error { return nil }
-
-		out := runner.Run(context.Background(), []string{"mux", "sessions", "--json"}, "", 5*time.Second)
-		if out.ExitCode != 0 {
-			t.Fatalf("exit = %d (stdout=%s stderr=%s)", out.ExitCode, out.Stdout, out.Stderr)
-		}
-		if gotServer != "default" {
-			t.Errorf("server = %q, want \"default\" (ambient $TMUX %q leaked)", gotServer, ambient)
-		}
-	})
-
-	t.Run("tab ignores ambient $TMUX_PANE", func(t *testing.T) {
-		out := runner.Run(context.Background(), []string{"tab", "show", "--json"}, "", 5*time.Second)
-		if out.ExitCode != 1 {
-			t.Fatalf("exit = %d, want 1 (stdout=%s stderr=%s)", out.ExitCode, out.Stdout, out.Stderr)
-		}
-		if !strings.Contains(string(out.Stdout)+string(out.Stderr), "$TMUX_PANE is unset") {
-			t.Errorf("output = stdout=%s stderr=%s, want $TMUX_PANE unset error", out.Stdout, out.Stderr)
 		}
 	})
 
@@ -367,13 +280,16 @@ func TestMCPInProcessRunnerIsolation(t *testing.T) {
 		}
 	})
 
-	t.Run("operator ignores ambient $TMUX and probes rk-daemon", func(t *testing.T) {
+	t.Run("operator ignores ambient $TMUX and probes daemon", func(t *testing.T) {
 		tmpSockDir, err := os.MkdirTemp("/tmp", "rk-mcp-op-")
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(tmpSockDir) })
 		t.Setenv("TMUX_TMPDIR", tmpSockDir)
+		t.Setenv("GRID_HOST", "127.0.0.1")
+		t.Setenv("GRID_PORT", "1")
+		t.Setenv("GRID_CONFIG_DIR", t.TempDir())
 
 		out := runner.Run(context.Background(), []string{"operator", "--json"}, "", 5*time.Second)
 		if out.ExitCode != 1 {
@@ -405,15 +321,16 @@ func TestMCPInProcessRunnerTimeoutAndPanic(t *testing.T) {
 	runner := inProcessMCPRunner{}
 
 	t.Run("timeout sets TimedOut", func(t *testing.T) {
-		origSessionsFacts := muxSessionsFactsFn
-		t.Cleanup(func() { muxSessionsFactsFn = origSessionsFacts })
-		muxSessionsFactsFn = func(ctx context.Context, _ string) ([]tmux.SessionFacts, error) {
-			<-ctx.Done()
-			return nil, ctx.Err()
-		}
+		slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done()
+		}))
+		defer slowSrv.Close()
+		u, _ := url.Parse(slowSrv.URL)
+		t.Setenv("GRID_HOST", u.Hostname())
+		t.Setenv("GRID_PORT", u.Port())
 
 		start := time.Now()
-		out := runner.Run(context.Background(), []string{"mux", "sessions", "--json"}, "", 80*time.Millisecond)
+		out := runner.Run(context.Background(), []string{"workspace", "show", "--json"}, "", 80*time.Millisecond)
 		if !out.TimedOut {
 			t.Errorf("TimedOut = false, want true (exit=%d stdout=%s stderr=%s)", out.ExitCode, out.Stdout, out.Stderr)
 		}
@@ -426,13 +343,13 @@ func TestMCPInProcessRunnerTimeoutAndPanic(t *testing.T) {
 	})
 
 	t.Run("panic contained with ExitCode 1", func(t *testing.T) {
-		origSessionsFacts := muxSessionsFactsFn
-		t.Cleanup(func() { muxSessionsFactsFn = origSessionsFacts })
-		muxSessionsFactsFn = func(context.Context, string) ([]tmux.SessionFacts, error) {
+		origHTTP := gridHTTPClientFn
+		t.Cleanup(func() { gridHTTPClientFn = origHTTP })
+		gridHTTPClientFn = func() *http.Client {
 			panic("boom inside verb")
 		}
 
-		out := runner.Run(context.Background(), []string{"mux", "sessions", "--json"}, "", 5*time.Second)
+		out := runner.Run(context.Background(), []string{"workspace", "show", "--json"}, "", 5*time.Second)
 		if out.ExitCode != 1 {
 			t.Errorf("ExitCode = %d, want 1", out.ExitCode)
 		}
@@ -448,7 +365,7 @@ func TestMCPInProcessRunnerTimeoutAndPanic(t *testing.T) {
 		}
 	})
 
-	t.Run("send with empty stdin never touches os.Stdin", func(t *testing.T) {
+	t.Run("term send with empty stdin never touches os.Stdin", func(t *testing.T) {
 		origStdin := os.Stdin
 		r, w, err := os.Pipe()
 		if err != nil {
@@ -462,14 +379,12 @@ func TestMCPInProcessRunnerTimeoutAndPanic(t *testing.T) {
 			_ = r.Close()
 		})
 
-		out := runner.Run(context.Background(), []string{"mux", "send", "%5", "-", "--json"}, "", 5*time.Second)
+		out := runner.Run(context.Background(), []string{"term", "send", "tab_7kf3m9x2qp4d", "-", "--json"}, "", 5*time.Second)
 		if out.ExitCode != 2 {
 			t.Errorf("ExitCode = %d, want 2 (empty message rejected; stdout=%s stderr=%s)", out.ExitCode, out.Stdout, out.Stderr)
 		}
 	})
 }
 
-// Compile-time check that inProcessMCPRunner satisfies mcp.Runner and does not
-// satisfy any unexpected errors.
 var _ mcp.Runner = inProcessMCPRunner{}
-var _ = errors.New
+var _ = hosts.HealthInfo{}

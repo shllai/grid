@@ -1,9 +1,8 @@
 package mcp
 
 import (
-	"regexp"
 	"grid/internal/cron"
-	"grid/internal/layoutspec"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +12,7 @@ import (
 // TestTableShape pins the seeded allowlist: every timeout within the cap, and
 // no row exposing a forbidden flag form.
 func TestTableShape(t *testing.T) {
-	want := []string{"sessions", "panes", "inventory", "capture", "process", "status", "cron_list", "gui_status", "tab_show", "tab_web_ls", "send", "operator_request", "answer", "await", "snapshot_list", "snapshot_offers", "snapshot_show", "skill_topic", "gui_shot", "notify", "riff", "new_server", "snapshot_restore", "new_window", "operator", "cron_add", "tab_layout", "tab_web", "tab_code", "code_exec", "gui_exec", "kill", "cron_rm", "cron_mute", "grid_workspace", "grid_resolve", "grid_page_create", "grid_tab_create", "grid_tab_move", "grid_tab_close"}
+	want := []string{"panes", "capture", "status", "cron_list", "gui_status", "send", "operator_request", "answer", "await", "skill_topic", "gui_shot", "notify", "riff", "operator", "cron_add", "code_exec", "gui_exec", "kill", "cron_rm", "cron_mute", "grid_workspace", "grid_resolve", "grid_page_create", "grid_tab_create", "grid_tab_move", "grid_tab_close"}
 	if len(Table) != len(want) {
 		t.Fatalf("Table has %d rows, want %d", len(Table), len(want))
 	}
@@ -90,8 +89,8 @@ func TestTableSendRow(t *testing.T) {
 // JSON result, and no annotations.
 func TestTableAnswerRow(t *testing.T) {
 	row := findRow(t, "answer")
-	if row.Path != "mux send" {
-		t.Errorf("answer.Path = %q, want mux send", row.Path)
+	if row.Path != "term send" {
+		t.Errorf("answer.Path = %q, want term send", row.Path)
 	}
 	if row.Result != ResultJSON || row.Stdin != "message" {
 		t.Errorf("answer Result/Stdin = %v/%q, want ResultJSON/message", row.Result, row.Stdin)
@@ -130,12 +129,12 @@ func TestTableAnswerRow(t *testing.T) {
 }
 
 // TestTableAwaitRow pins the await row: the until pattern, the structurally
-// clamped timeout (1–40, default 40), the ready boolean, JSON result, and the
-// read-only annotations (read-only even though it blocks).
+// clamped timeout (1–40, default 40), JSON result, and the read-only
+// annotations (read-only even though it blocks).
 func TestTableAwaitRow(t *testing.T) {
 	row := findRow(t, "await")
-	if row.Path != "mux await" {
-		t.Errorf("await.Path = %q, want mux await", row.Path)
+	if row.Path != "term await" {
+		t.Errorf("await.Path = %q, want term await", row.Path)
 	}
 	if row.Result != ResultJSON {
 		t.Errorf("await.Result = %v, want ResultJSON", row.Result)
@@ -164,15 +163,9 @@ func TestTableAwaitRow(t *testing.T) {
 	if timeout.Minimum == nil || *timeout.Minimum != 1 || timeout.Maximum == nil || *timeout.Maximum != 40 || timeout.Default != "40" {
 		t.Errorf("timeout bounds/default = %v/%v/%q, want 1/40/\"40\"", timeout.Minimum, timeout.Maximum, timeout.Default)
 	}
-	ready, ok := argsByName["ready"]
-	if !ok || ready.Flag != "--ready" || ready.Type != ArgBoolean {
-		t.Errorf("ready arg = %+v (present %v), want a boolean --ready flag", ready, ok)
-	}
-	for _, desc := range []string{row.Description} {
-		for _, want := range []string{"running", "ready", "settled", "parked", "narrow", "gone"} {
-			if !strings.Contains(desc, want) {
-				t.Errorf("await description missing the report word %q: %q", want, desc)
-			}
+	for _, want := range []string{"running", "idle", "waiting", "gone"} {
+		if !strings.Contains(row.Description, want) {
+			t.Errorf("await description missing the report word %q: %q", want, row.Description)
 		}
 	}
 }
@@ -326,15 +319,15 @@ func TestReadOnlyAnnotations(t *testing.T) {
 		switch row.Tool {
 		case "gui_shot":
 			wantResult = ResultImage
-		case "skill_topic", "snapshot_show":
+		case "skill_topic":
 			wantResult = ResultText
 		}
 		if row.Result != wantResult {
 			t.Errorf("row %q result = %v, want %v", row.Tool, row.Result, wantResult)
 		}
 	}
-	if seen != 18 {
-		t.Errorf("%d read-only rows, want 18 (including grid_workspace and grid_resolve)", seen)
+	if seen != 10 {
+		t.Errorf("%d read-only rows, want 10 (including grid_workspace and grid_resolve)", seen)
 	}
 }
 
@@ -353,98 +346,16 @@ func TestMutationAnnotations(t *testing.T) {
 			t.Errorf("row %q annotations = %+v, want %+v", tool, row.Annotations, ann)
 		}
 	}
-	for _, tool := range []string{"notify", "riff", "new_server", "snapshot_restore", "new_window", "cron_add", "tab_layout", "tab_web", "tab_code", "code_exec", "gui_exec"} {
+	for _, tool := range []string{"notify", "riff", "cron_add", "code_exec", "gui_exec", "grid_page_create", "grid_tab_create", "grid_tab_move"} {
 		if row := findRow(t, tool); row.Annotations != (Annotations{}) {
 			t.Errorf("row %q annotations = %+v, want all false", tool, row.Annotations)
 		}
 	}
 }
 
-// The tab tool's surface enums are DERIVED from the layout registry, not
-// restated. They were a hand-kept copy, and by the time this was noticed they
-// lagged the registry — so an agent driving run-kit over MCP could not reach
-// surfaces that `rk tab layout --add` from a terminal could. This pins the
-// derivation so the copy cannot come back.
-func TestTabSurfaceEnumsTrackTheRegistry(t *testing.T) {
-	want := layoutspec.SurfaceKinds()
-	if len(want) < 4 {
-		t.Fatalf("registry looks wrong: %v", want)
-	}
-	seen := 0
-	for _, row := range Table {
-		for _, arg := range row.Args {
-			switch arg.Name {
-			case "add", "rm", "promote":
-				seen++
-				if !slices.Equal(arg.Enum, want) {
-					t.Errorf("%s.%s enum = %v, want the registry %v", row.Tool, arg.Name, arg.Enum, want)
-				}
-			}
-		}
-	}
-	if seen == 0 {
-		t.Fatal("found no add/rm/promote surface args to check — has the tool been renamed?")
-	}
-}
-
-// TestTableSnapshotRecoveryRows pins snapshot_offers, snapshot_show and
-// snapshot_restore.
-func TestTableSnapshotRecoveryRows(t *testing.T) {
-	offers := findRow(t, "snapshot_offers")
-	if offers.Path != "mux snapshot offers" || offers.Result != ResultJSON || offers.Annotations != readOnlyAnn {
-		t.Errorf("snapshot_offers = %+v, want mux snapshot offers / ResultJSON / readOnlyAnn", offers)
-	}
-
-	show := findRow(t, "snapshot_show")
-	if show.Path != "mux snapshot show" || show.Result != ResultText {
-		t.Errorf("snapshot_show = %+v", show)
-	}
-	if len(show.Args) != 2 || !show.Args[0].Required || show.Args[0].Positional != 1 {
-		t.Errorf("snapshot_show args = %+v, want required server + at", show.Args)
-	}
-
-	restore := findRow(t, "snapshot_restore")
-	if restore.Path != "mux snapshot restore" || restore.Result != ResultText {
-		t.Errorf("snapshot_restore = %+v", restore)
-	}
-	var server, at, resume, all *Arg
-	for i := range restore.Args {
-		switch restore.Args[i].Name {
-		case "server":
-			server = &restore.Args[i]
-		case "at":
-			at = &restore.Args[i]
-		case "resume":
-			resume = &restore.Args[i]
-		case "all":
-			all = &restore.Args[i]
-		}
-	}
-	if server == nil || server.Positional != 1 || server.Required || server.Flag != "" || server.Pattern != `^[a-zA-Z0-9_-]{1,64}$` {
-		t.Errorf("snapshot_restore server arg = %+v, want optional positional 1 with the server-name pattern", server)
-	}
-	if at == nil || at.Flag != "--at" || at.Type != ArgInteger || at.Minimum == nil || *at.Minimum != 0 || at.Required {
-		t.Errorf("snapshot_restore at arg = %+v, want optional --at integer with minimum 0", at)
-	}
-	if resume == nil || resume.Flag != "--resume" || resume.Type != ArgBoolean {
-		t.Errorf("snapshot_restore resume arg = %+v, want --resume boolean", resume)
-	}
-	if all == nil || all.Flag != "--all" || all.Type != ArgBoolean {
-		t.Errorf("snapshot_restore all arg = %+v, want --all boolean", all)
-	}
-	for _, want := range []string{"Refuses", "fresh shells", "skill_topic"} {
-		if !strings.Contains(restore.Description, want) {
-			t.Errorf("snapshot_restore description missing %q: %q", want, restore.Description)
-		}
-	}
-	if list := findRow(t, "snapshot_list"); strings.Contains(list.Description, "not exposed") {
-		t.Errorf("snapshot_list description still claims show/restore are unexposed: %q", list.Description)
-	}
-}
-
 // TestTableSkillTopicRow pins skill_topic: a read-only text tool over
-// `rk skill <topic>` whose topic is a REQUIRED closed enum. Required is what
-// keeps bare `rk skill` (the core bundle, already the server's instructions)
+// `grid skill <topic>` whose topic is a REQUIRED closed enum. Required is what
+// keeps bare `grid skill` (the core bundle, already the server's instructions)
 // a never-tool, and the reserved `topics` enumeration is not a page.
 func TestTableSkillTopicRow(t *testing.T) {
 	row := findRow(t, "skill_topic")
@@ -468,9 +379,6 @@ func TestTableSkillTopicRow(t *testing.T) {
 		if other.Path == "skill" && other.Tool != "skill_topic" {
 			t.Errorf("row %q also maps bare skill; only skill_topic may", other.Tool)
 		}
-	}
-	if !strings.Contains(row.Description, "restore") {
-		t.Errorf("skill_topic description does not name the restore page: %q", row.Description)
 	}
 }
 

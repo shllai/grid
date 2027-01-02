@@ -1,0 +1,37 @@
+# Promoted Grid Pages v2 CLI (SHL-254): grid workspace, grid page, grid tab (with caller-Page resolution), grid term, and hidden grid op.
+GRID_MUX_SPAWN_MODE=direct GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 gridd >/dev/null 2>&1 & echo $! > "$HOME/gridd.pid"; for i in $(seq 1 50); do curl -sf "http://127.0.0.1:$DEMO_LINEAR_PORT/api/health" >/dev/null 2>&1 && break; sleep 0.1; done
+
+# 1. Root help promotes workspace/page/tab/term, drops grid/mux, and hides op (while `grid op --help` works).
+grid --help | grep -E '^\s+(workspace|page|tab|term|grid|mux|op)\s+'
+grid op --help
+
+# 2. `grid workspace` (alias `ws`): show, update, select.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid workspace show
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid ws update --name "SHL-254 Demo Host" --op-id op_shl254_ws_update
+
+# 3. `grid page` (alias `pg`): create two Pages (Page A with a live terminal, Page B selected).
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid page create --title "PageA-Caller" --tab-title "CallerShell" --kind terminal --cwd "$HOME" --cmd /bin/sh --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(r["page"]["id"]); print(r["tab"]["id"])' > "$HOME/pageA.txt"
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid page create --title "PageB-Selected" --tab-title "Docs" --kind webview --url https://example.org/docs --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(r["page"]["id"]); print(r["tab"]["id"])' > "$HOME/pageB.txt"
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid workspace select --page "$(head -n1 "$HOME/pageB.txt")"
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid pg list
+
+# 4. `grid tab` caller-Page resolution (SHL-240):
+#    Inside Page A's verified live terminal, implicit `grid tab create` lands on Page A (NOT selected Page B),
+#    and implicit `grid tab url` / `grid term capture` resolve the caller Tab unambiguously.
+sock="$XDG_STATE_HOME/grid/mux/gmux.sock"; tid=$(python3 -c 'import sqlite3,os; c=sqlite3.connect(os.path.join(os.environ["XDG_STATE_HOME"],"grid","grid","state.db")); print(c.execute("SELECT terminal_id FROM tabs WHERE id=?", (open(os.path.join(os.environ["HOME"],"pageA.txt")).read().splitlines()[1],)).fetchone()[0])'); GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 GMUX_SOCKET="$sock" GMUX_TERMINAL_ID="$tid" grid tab create --title "OnCallerPage" --kind webview --url https://example.org/caller
+sock="$XDG_STATE_HOME/grid/mux/gmux.sock"; tid=$(python3 -c 'import sqlite3,os; c=sqlite3.connect(os.path.join(os.environ["XDG_STATE_HOME"],"grid","grid","state.db")); print(c.execute("SELECT terminal_id FROM tabs WHERE id=?", (open(os.path.join(os.environ["HOME"],"pageA.txt")).read().splitlines()[1],)).fetchone()[0])'); GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 GMUX_SOCKET="$sock" GMUX_TERMINAL_ID="$tid" grid tab url
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab resolve "$(tail -n1 "$HOME/pageA.txt")"
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid tab list
+
+# 5. `grid term`: list (alias panes), send, capture, kill, respawn.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid term list
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid term send "$(tail -n1 "$HOME/pageA.txt")" "echo SHL254_TERM_OK"
+sleep 0.2
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid term capture "$(tail -n1 "$HOME/pageA.txt")" --raw
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid term kill "$(tail -n1 "$HOME/pageA.txt")" --force
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid term respawn "$(tail -n1 "$HOME/pageA.txt")"
+
+# 6. Hidden `grid op <op_id>`: direct receipt lookup for the committed workspace update.
+GRID_PORT="$DEMO_LINEAR_PORT" GRID_HOST=127.0.0.1 grid op op_shl254_ws_update
+
+kill -TERM "$(cat "$HOME/gridd.pid")" 2>/dev/null || true

@@ -462,7 +462,7 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 	}
 
 	// 1. CLI creates a Page + live gmuxd terminal Tab via headless gridd.
-	pageOut := runCLI("grid", "page", "create", "--title", "RC Page", "--tab-title", "Shell", "--kind", "terminal", "--cwd", workDir, "--json")
+	pageOut := runCLI("page", "create", "--title", "RC Page", "--tab-title", "Shell", "--kind", "terminal", "--cwd", workDir, "--json")
 	var pageEnv struct {
 		OK     bool                  `json:"ok"`
 		Result gridv2.CreatePageResp `json:"result"`
@@ -565,7 +565,7 @@ func TestGriddReleaseCandidateSmoke_CliAndResourceEndpointsAcrossRestart(t *test
 		t.Fatalf("terminal identity changed across gridd restart: before=%+v after=%+v", termsBefore, termsAfter)
 	}
 
-	pgListOut := runCLI("grid", "page", "list", "--json")
+	pgListOut := runCLI("page", "list", "--json")
 	if !strings.Contains(pgListOut, pageID) || !strings.Contains(pgListOut, "RC Page") {
 		t.Fatalf("CLI page list after gridd restart missing page %s: %s", pageID, pgListOut)
 	}

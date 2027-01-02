@@ -81,7 +81,7 @@ func TestValidateArgsAcceptsValid(t *testing.T) {
 	if _, err := ValidateArgs(row, nil); err == nil {
 		t.Error("nil raw should still fail the required target check")
 	}
-	for _, target := range []string{"%3", "@12", "=work:agent"} {
+	for _, target := range []string{"tab_7kf3m9x2qp4d", "https://grid.example.org/tab_7kf3m9x2qp4d", "https://grid.example.org:8443/tab_7kf3m9x2qp4d"} {
 		raw := json.RawMessage(`{"server":"s","target":"` + target + `","lines":100}`)
 		if _, err := ValidateArgs(row, raw); err != nil {
 			t.Errorf("target %q rejected: %v", target, err)

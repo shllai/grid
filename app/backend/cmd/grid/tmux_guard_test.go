@@ -932,8 +932,6 @@ func TestTmuxGuardServerFlagFlowsToTmux(t *testing.T) {
 		name string
 		argv []string
 	}{
-		{"flag after the subcommand", []string{"mux", "guard", "-L", "x", "kill-server"}},
-		{"flag before the subcommand", []string{"mux", "-L", "x", "guard", "kill-server"}},
 		{"permanent root alias", []string{"tmux-guard", "-L", "x", "kill-server"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -990,19 +988,6 @@ func TestRunTmuxGuardNoRealTmux(t *testing.T) {
 // warning alias fail a test: warning text would leak onto stderr of every
 // guarded tmux call on old installs.
 func TestTmuxGuardCommandRegistered(t *testing.T) {
-	t.Run("family member at mux guard", func(t *testing.T) {
-		cmd, _, err := newRootCmd().Find([]string{"mux", "guard"})
-		if err != nil || cmd.Name() != "guard" {
-			t.Fatalf("`mux guard` not resolvable (cmd=%v, err=%v)", cmd, err)
-		}
-		if cmd.Hidden {
-			t.Error("the mux family member must be visible")
-		}
-		if !cmd.DisableFlagParsing {
-			t.Error("guard must disable cobra flag parsing (tmux flags pass through verbatim)")
-		}
-	})
-
 	t.Run("permanent hidden root alias tmux-guard", func(t *testing.T) {
 		cmd, _, err := newRootCmd().Find([]string{"tmux-guard"})
 		if err != nil || cmd.Name() != "tmux-guard" {

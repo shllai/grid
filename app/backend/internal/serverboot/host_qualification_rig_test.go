@@ -1605,8 +1605,8 @@ func TestQualification_CombinedOnboardingCLIAndContinuity(t *testing.T) {
 		t.Fatalf("default_host changed after rename+cache loss: got %q want %q", reloadedClientHosts.DefaultHost, topo.vmA.hostID)
 	}
 	// Default CLI workspace command targets VM-A's verified host_id.
-	wsOut, wsErrOut, err := topo.runClientCLI("grid", "workspace", "show", "--json")
-	logStep("CLI Default Host Targeting (VM-A)", "grid grid workspace show --json", wsOut, wsErrOut)
+	wsOut, wsErrOut, err := topo.runClientCLI("workspace", "show", "--json")
+	logStep("CLI Default Host Targeting (VM-A)", "grid workspace show --json", wsOut, wsErrOut)
 	if err != nil || !strings.Contains(wsOut, topo.vmA.hostID) {
 		t.Fatalf("CLI default_host workspace show failed: err=%v out=%s errOut=%s", err, wsOut, wsErrOut)
 	}
@@ -1619,19 +1619,19 @@ func TestQualification_CombinedOnboardingCLIAndContinuity(t *testing.T) {
 	if err != nil || !strings.Contains(tabUrlOut, vmATabCanonical) || !strings.Contains(tabUrlOut, topo.vmA.hostID) {
 		t.Fatalf("grid tab url failed: err=%v out=%s stderr=%s", err, tabUrlOut, tabUrlErr)
 	}
-	tabShowOut, tabShowErr, err := topo.runClientCLI("grid", "tab", "show", vmATabCanonical, "--json")
+	tabShowOut, tabShowErr, err := topo.runClientCLI("tab", "show", vmATabCanonical, "--json")
 	if err != nil || !strings.Contains(tabShowOut, vmATabID) {
-		t.Fatalf("grid grid tab show canonical URL failed: err=%v out=%s stderr=%s", err, tabShowOut, tabShowErr)
+		t.Fatalf("grid tab show canonical URL failed: err=%v out=%s stderr=%s", err, tabShowOut, tabShowErr)
 	}
 
 	// 9. Single peer outage (VM-B down): VM-A remains reachable, VM-B reports remote peer outage.
 	topo.setPeerOutage(topo.vmB.fqdn, true)
-	_, _, vmAWhileBDownErr := topo.runClientCLI("--host", topo.vmA.hostID, "grid", "workspace", "show", "--json")
+	_, _, vmAWhileBDownErr := topo.runClientCLI("--host", topo.vmA.hostID, "workspace", "show", "--json")
 	if vmAWhileBDownErr != nil {
 		t.Fatalf("VM-A failed during isolated VM-B outage: %v", vmAWhileBDownErr)
 	}
-	outBDown, errBDown, vmBDownErr := topo.runClientCLI("--host", topo.vmB.hostID, "grid", "workspace", "show")
-	logStep("Isolated Single Peer Outage (VM-B Down, VM-A Live)", "grid --host "+topo.vmB.hostID+" grid workspace show", outBDown, errBDown)
+	outBDown, errBDown, vmBDownErr := topo.runClientCLI("--host", topo.vmB.hostID, "workspace", "show")
+	logStep("Isolated Single Peer Outage (VM-B Down, VM-A Live)", "grid --host "+topo.vmB.hostID+" workspace show", outBDown, errBDown)
 	if vmBDownErr == nil {
 		t.Fatal("expected VM-B to fail during isolated VM-B outage")
 	}
@@ -1646,8 +1646,8 @@ func TestQualification_CombinedOnboardingCLIAndContinuity(t *testing.T) {
 	}
 	topo.localClient.stop()
 
-	indepOut, indepErrOut, err := topo.runClientCLI("--host", topo.directIndepHTTPSURL(), "grid", "workspace", "show", "--json")
-	logStep("Local gridd Absent: Independent Direct HTTPS Succeeds", "grid --host "+topo.directIndepHTTPSURL()+" grid workspace show --json", indepOut, indepErrOut)
+	indepOut, indepErrOut, err := topo.runClientCLI("--host", topo.directIndepHTTPSURL(), "workspace", "show", "--json")
+	logStep("Local gridd Absent: Independent Direct HTTPS Succeeds", "grid --host "+topo.directIndepHTTPSURL()+" workspace show --json", indepOut, indepErrOut)
 	if err != nil || !strings.Contains(indepOut, topo.indepNode.hostID) {
 		t.Fatalf("independent HTTPS failed with local gridd absent: err=%v out=%s stderr=%s", err, indepOut, indepErrOut)
 	}
@@ -1662,8 +1662,8 @@ func TestQualification_CombinedOnboardingCLIAndContinuity(t *testing.T) {
 		t.Fatalf("offline hosts remove failed with local gridd absent: %v", err)
 	}
 
-	downTailOut, downTailErr, downTailRet := topo.runClientCLI("--host", topo.vmA.hostID, "grid", "workspace", "show")
-	logStep("Local gridd Absent: Tailnet Target Fails Closed", "grid --host "+topo.vmA.hostID+" grid workspace show", downTailOut, downTailErr)
+	downTailOut, downTailErr, downTailRet := topo.runClientCLI("--host", topo.vmA.hostID, "workspace", "show")
+	logStep("Local gridd Absent: Tailnet Target Fails Closed", "grid --host "+topo.vmA.hostID+" workspace show", downTailOut, downTailErr)
 	if downTailRet == nil {
 		t.Fatal("expected tailnet target to fail closed when local gridd is stopped")
 	}
@@ -1687,8 +1687,8 @@ func TestQualification_CombinedOnboardingCLIAndContinuity(t *testing.T) {
 	if sockets := topo.localClient.activeGmuxSockets(); sockets != 0 {
 		t.Fatalf("local client active gmux sockets = %d, want 0 (no unnecessary local engine)", sockets)
 	}
-	wsAfterOut, wsAfterErr, err := topo.runClientCLI("grid", "workspace", "show", "--json")
-	logStep("Post-Restart Continuity: Reconnected to VM-A", "grid grid workspace show --json", wsAfterOut, wsAfterErr)
+	wsAfterOut, wsAfterErr, err := topo.runClientCLI("workspace", "show", "--json")
+	logStep("Post-Restart Continuity: Reconnected to VM-A", "grid workspace show --json", wsAfterOut, wsAfterErr)
 	if err != nil || !strings.Contains(wsAfterOut, topo.vmA.hostID) {
 		t.Fatalf("CLI failed to reconnect to VM-A after local gridd restart: err=%v out=%s stderr=%s", err, wsAfterOut, wsAfterErr)
 	}
@@ -1706,7 +1706,7 @@ func TestQualification_CombinedOnboardingCLIAndContinuity(t *testing.T) {
 
 	// 12. Plan targeting boundary: confirm CLI plan targeting routes to the intended remote host
 	//     and fails closed when a machine lacks peer registration.
-	planOut, planErr, err := topo.runClientCLI("--host", topo.vmB.hostID, "grid", "workspace", "show", "--json")
+	planOut, planErr, err := topo.runClientCLI("--host", topo.vmB.hostID, "workspace", "show", "--json")
 	if err != nil || !strings.Contains(planOut, topo.vmB.hostID) {
 		t.Fatalf("explicit --host targeting VM-B failed: err=%v out=%s stderr=%s", err, planOut, planErr)
 	}

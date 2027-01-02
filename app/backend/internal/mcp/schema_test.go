@@ -45,7 +45,7 @@ func syntheticRows() []Row {
 			Args: []Arg{
 				serverArg,
 				{Name: "lines", Flag: "-l", Type: ArgInteger, Minimum: intPtr(1), Maximum: intPtr(2000)},
-				targetArg,
+				gridTabTargetArg,
 				jsonLiteral,
 			},
 			Result:      ResultJSON,
@@ -55,7 +55,7 @@ func syntheticRows() []Row {
 			Tool: "send", Path: "mux send",
 			Args: []Arg{
 				serverArg,
-				targetArg,
+				gridTabTargetArg,
 				{Name: "message", Type: ArgString, Required: true, Description: "The text to deliver"},
 				{Literal: "-"},
 			},
@@ -181,8 +181,8 @@ func TestResolveConditionalErrors(t *testing.T) {
 		}, []string{`"send"`, "ghost"}},
 		{"default on positional", func() []Row {
 			r := syntheticRows()[0]
-			r.Args[2] = targetArg
-			r.Args[2].Default = "%1"
+			r.Args[2] = gridTabTargetArg
+			r.Args[2].Default = "tab_7kf3m9x2qp4d"
 			return []Row{r}
 		}, []string{`"capture"`, "target"}},
 		{"default on boolean", func() []Row {
@@ -224,7 +224,7 @@ func TestInputSchemaDefault(t *testing.T) {
 		Args: []Arg{
 			serverArg,
 			{Name: "lines", Flag: "-l", Type: ArgInteger, Default: "100"},
-			targetArg,
+			gridTabTargetArg,
 			jsonLiteral,
 		},
 	}})
@@ -257,7 +257,7 @@ func TestInputSchemaShape(t *testing.T) {
 		t.Error("literal --json leaked into properties")
 	}
 	target := props["target"].(map[string]any)
-	if target["type"] != "string" || target["pattern"] != targetArg.Pattern {
+	if target["type"] != "string" || target["pattern"] != gridTabTargetArg.Pattern {
 		t.Errorf("target prop = %v", target)
 	}
 	if target["description"] == nil || target["description"] == "" {
@@ -395,7 +395,7 @@ func TestResolveFormatErrors(t *testing.T) {
 	row := Row{
 		Tool: "capture", Path: "mux capture",
 		Args: []Arg{
-			targetArg,
+			gridTabTargetArg,
 			{Positional: 2, Format: "{target}[/web/{slot}]"},
 		},
 	}
@@ -417,7 +417,7 @@ func TestInputSchemaStringArray(t *testing.T) {
 	row := Row{
 		Tool: "capture", Path: "mux capture",
 		Args: []Arg{
-			targetArg,
+			gridTabTargetArg,
 			{Name: "skill", Flag: "--skill", Type: ArgStringArray, MaxItems: intPtr(4), Description: "repeatable"},
 		},
 	}

@@ -55,8 +55,8 @@ func TestMCPCallRoundTrip(t *testing.T) {
 	_, host := serveMCPCommands(t, `
 case "$*" in
 	"status --json") echo '{"ok":true,"result":{"sessions":[]}}' ;;
-	"mux panes -L work --json") echo '{"ok":true,"result":{"server":"work"}}' ;;
-	"mux capture %3 --json") echo '{"ok":false,"error":{"code":"usage","message":"bad target","hint":"retry","reason":"bad_target"}}'; exit 2 ;;
+	"term list --page pg_3mx8k4qp9w2d --json") echo '{"ok":true,"result":[{"page_id":"pg_3mx8k4qp9w2d"}]}' ;;
+	"term capture tab_7kf3m9x2qp4d --json") echo '{"ok":false,"error":{"code":"usage","message":"bad target","hint":"retry","reason":"bad_target"}}'; exit 2 ;;
 	*) echo "unexpected argv: $*" >&2; exit 1 ;;
 esac
 `)
@@ -69,8 +69,8 @@ esac
 		doc    *envelopeError
 	}{
 		{tool: "status", result: `{"sessions":[]}`},
-		{tool: "panes", flags: []string{"--input", "-"}, stdin: " \t\r\n{\"server\":\"work\"}\n", result: `{"server":"work"}`},
-		{tool: "capture", flags: []string{"--input", `{"target":"%3"}`}, code: 2,
+		{tool: "panes", flags: []string{"--input", "-"}, stdin: " \t\r\n{\"page\":\"pg_3mx8k4qp9w2d\"}\n", result: `[{"page_id":"pg_3mx8k4qp9w2d"}]`},
+		{tool: "capture", flags: []string{"--input", `{"target":"tab_7kf3m9x2qp4d"}`}, code: 2,
 			doc: &envelopeError{Code: "usage", Message: "bad target", Hint: "retry", Reason: "bad_target"}},
 		{tool: "capture", code: 2, doc: &envelopeError{Code: "usage", Message: `missing required argument "target"`}},
 		{tool: "nope", code: 2, doc: &envelopeError{Code: "usage", Message: `unknown tool "nope"`, Hint: "grid mcp tools --host " + host}},

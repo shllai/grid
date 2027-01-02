@@ -72,7 +72,7 @@ func runBrowse(cmd *cobra.Command, args []string) error {
 		return browsePassThrough(args)
 	}
 
-	ctx, cancel := context.WithTimeout(tabContext(cmd), browseTimeout)
+	ctx, cancel := context.WithTimeout(cmdContext(cmd), browseTimeout)
 	defer cancel()
 	pane := os.Getenv("TMUX_PANE")
 	if !tmux.ValidPaneID(pane) {

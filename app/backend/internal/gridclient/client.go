@@ -360,7 +360,7 @@ func (c *Client) classifyTransportErr(err error, opCtx, parentCtx context.Contex
 				Kind:    ErrKindAmbiguousTimeout,
 				Target:  c.target,
 				Message: fmt.Sprintf("terminal send to %s timed out with uncertain delivery (never auto-replayed)", c.target.DisplayHost()),
-				Remedy:  "inspect the terminal with 'grid mux capture' before resending",
+				Remedy:  "inspect the terminal with 'grid term capture' before resending",
 				Cause:   err,
 			}
 		}
@@ -377,7 +377,7 @@ func (c *Client) classifyTransportErr(err error, opCtx, parentCtx context.Contex
 			Kind:    ErrKindAmbiguousTimeout,
 			Target:  c.target,
 			Message: fmt.Sprintf("terminal send to %s lost connection with uncertain delivery (never auto-replayed): %v", c.target.DisplayHost(), err),
-			Remedy:  "inspect the terminal with 'grid mux capture' before resending",
+			Remedy:  "inspect the terminal with 'grid term capture' before resending",
 			Cause:   err,
 		}
 	}
@@ -544,7 +544,7 @@ func (c *Client) doIdempotentPost(ctx context.Context, path, opID string, timeou
 				Kind:    ErrKindAmbiguousTimeout,
 				Target:  c.target,
 				Message: fmt.Sprintf("operation %s was interrupted and could not be reconciled within %s", opID, c.effectiveReconcileWindow()),
-				Remedy:  fmt.Sprintf("inspect operation receipt with 'grid grid op %s' before retrying", opID),
+				Remedy:  fmt.Sprintf("inspect operation receipt with 'grid op %s' before retrying", opID),
 				Cause:   err,
 			}
 		}

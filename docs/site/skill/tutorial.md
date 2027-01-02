@@ -28,8 +28,7 @@ If either check fails, STOP: tell the user to open Grid, create a workspace/tab 
 
    ```sh
    mkdir -p /tmp/grid-tutorial
-   grid tab show --json > /tmp/grid-tutorial/original-state.json   # envelope — the tab data sits under .result
-   grid tab web ls --json > /tmp/grid-tutorial/original-webtabs.json 2>/dev/null || true
+   grid workspace show --json > /tmp/grid-tutorial/original-workspace.json
    GRID_URL="$(grid url)"
    grid operator status --json || true
    ```
@@ -50,7 +49,7 @@ Every sidebar row is a Tab on your host Workspace (an agent terminal, webview, P
 grid present "$GRID_URL/tutorial/tutorial.html#ch2"
 ```
 
-Teach the phrase: end any request with **"…and present it to me"** — results arrive as live pages beside the terminal. Offer picks: *project brief · tour cheat sheet · mock KPI dashboard* — they ask in their own words, phrase included. Build it small, dark, self-contained; `grid present /tmp/grid-tutorial/<name>.html`; point at the new tab. Invite one tweak — edit, re-present: **asking again is the refresh**. Also: any URL or dev server (`:port`). Tile hidden? `grid tab layout 'h(tty,web)'` restores it.
+Teach the phrase: end any request with **"…and present it to me"** — results arrive as live pages beside the terminal. Offer picks: *project brief · tour cheat sheet · mock KPI dashboard* — they ask in their own words, phrase included. Build it small, dark, self-contained; `grid present /tmp/grid-tutorial/<name>.html`; point at the new tab. Invite one tweak — edit, re-present: **asking again is the refresh**. Also: any URL or dev server (`:port`).
 
 ## Chapter 3 — Hire a second agent (`#ch3`)
 
@@ -61,7 +60,7 @@ grid present "$GRID_URL/tutorial/tutorial.html#ch3"
 Grid is agents in **parallel**, and the operator hires: open the Host Operator Tab (or a Plan Tab's assigned Plan Operator Tab) to message the Operator directly; Enter sends, and replies stream live. Everything can start from there.
 
 - **Operator Tab path (preferred)**: operator found in Preflight → the **user** switches to the Operator Tab and types: *"Start an agent in a new Tab — call it tour-worker — that builds a one-page brief of this project; have it ask me ONE question first, then present the result and notify me."*
-- **No operator**: run `grid operator` — it opens and binds the Host Operator Tab (`host_operator_tab_id`) on this host Workspace (or assign any terminal Tab via `grid operator assign --tab <tab_id>`, the Tab Toolbar, or `⌘K`). If fab is missing it fails — one line, then hire directly: `grid tab new --name tour-worker`, start the same agent CLI, deliver the same brief (one question — "exec or engineer?" — then present + notify).
+- **No operator**: run `grid operator` — it opens and binds the Host Operator Tab (`host_operator_tab_id`) on this host Workspace (or assign any terminal Tab via `grid operator assign --tab <tab_id>`, the Tab Toolbar, or `⌘K`). If fab is missing it fails — one line, then hire directly: `grid tab create --title tour-worker --kind terminal --json`, start the same agent CLI, deliver the same brief (one question — "exec or engineer?" — then present + notify).
 
 While it boots: **two rows busy at once** — have them find both. That's the product.
 
@@ -71,7 +70,7 @@ While it boots: **two rows busy at once** — have them find both. That's the pr
 grid present "$GRID_URL/tutorial/tutorial.html#ch4"
 ```
 
-Wait for the worker's question (`grid mux await` / `grid mux capture`; don't narrate mechanics). When it lands: the **waiting halo** on its dot, a **⚠ badge** on its Page row, and — if enabled — a **push on their device**. For real: *click its row, read the question, answer right there, come back.* It finishes alone, presents, notifies — **delegate → interrupted only when needed → unblock → receive**. Degrade: no push → badge and halo carry it; never asks → nudge from its pane; died → show last output, move on.
+Wait for the worker's question (`grid term await` / `grid term capture`; don't narrate mechanics). When it lands: the **waiting halo** on its dot, a **⚠ badge** on its Page row, and — if enabled — a **push on their device**. For real: *click its row, read the question, answer right there, come back.* It finishes alone, presents, notifies — **delegate → interrupted only when needed → unblock → receive**. Degrade: no push → badge and halo carry it; never asks → nudge from its pane; died → show last output, move on.
 
 ## Chapter 5 — Everywhere, and what's next (`#ch5`)
 
@@ -83,6 +82,6 @@ Three closers, user-driven. **Phone / Browser**: share a Tab's canonical `https:
 
 ## Cleanup and recap
 
-Ask first: keep or remove the worker window and its brief (their first artifact — default keep). Restore this tab: both captures and the live reads are envelopes, so compare `grid tab web ls --json`'s `.result` with the web-tab capture's `.result` and remove tabs absent from it, highest index first; restore every `@rk_win_*` key from the original-state capture's `.result` with `tmux set-option -w <key> <value>`; unset (`tmux set-option -wu <key>`) current keys absent from it; verify with `grid tab show --json` (again reading `.result`); then `rm -rf /tmp/grid-tutorial`.
+Ask first: keep or remove the worker Tab and its brief (their first artifact — default keep). Close any temporary tutorial Tabs the user wants removed via `grid tab close <tab_id>`, then `rm -rf /tmp/grid-tutorial`.
 
 Recap in their words: **rows are agents; the halo means "needs you"; "present it to me" gets pages; the Operator hires in parallel; ⌘K finds everything; canonical Tab links work everywhere.** Invite the solo experiment and end.
