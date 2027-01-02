@@ -120,13 +120,13 @@ func newCronAddCmd() *cobra.Command {
 			"--target-server names another) — required for role and " +
 			"pane targets, optional for session targets (which default to resuming " +
 			"the closed session).",
-		Example: `  grid cron add "check PRs" --every 1h
-  grid cron add "wake up" --idle-every 3m
-  grid cron add "tick" --backoff --min 2m --max 30m
+		Example: `  grid cron add "check PRs" --every 1h --role operator
+  grid cron add "wake up" --idle-every 3m --role operator
+  grid cron add "tick" --backoff --min 2m --max 30m --role operator
   grid cron add "nightly" --cron "0 3 * * *" --role operator
-  grid cron add "morning digest" --cron "0 9 * * *" --deliver skip-if-busy
+  grid cron add "morning digest" --cron "0 9 * * *" --deliver skip-if-busy --role operator
   grid cron add "re-check the deploy and report" --in 20m --role operator
-  grid cron add "standup in five" --at 2026-12-06T09:25:00+05:30
+  grid cron add "standup in five" --at 2026-12-06T09:25:00+05:30 --role operator
   grid cron add "Review the auth plan PRs" --once --wake-on plan-done --group auth --role operator
   grid cron add "Review the auth plan PRs" --in 20m --role operator --target-server ops -L work
   grid cron add "The auth plan finished." --once --wake-on plan-done --group auth --role operator --target-server ops --if-absent respawn --respawn grid --respawn operator --fresh-after 1h -L work

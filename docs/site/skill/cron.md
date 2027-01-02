@@ -17,11 +17,11 @@ Reach for it for **periodic checks** ("check on PR #123 every 30 minutes"), **id
 ## `grid cron add` — one prompt, one schedule
 
 ```sh
-grid cron add "check PRs" --every 1h
-grid cron add "wake up" --idle-every 3m
-grid cron add "tick" --backoff --min 2m --max 30m
-grid cron add "standup" --cron "0 9 * * *" --catch-up once
-grid cron add "re-check the deploy and report" --in 20m
+grid cron add "check PRs" --every 1h --role operator
+grid cron add "wake up" --idle-every 3m --role operator
+grid cron add "tick" --backoff --min 2m --max 30m --role operator
+grid cron add "standup" --cron "0 9 * * *" --catch-up once --role operator
+grid cron add "re-check the deploy and report" --in 20m --role operator
 grid cron add "anything waiting on me? one line" --backoff --min 3m --max 24m --wake-on agent-state-change --deliver skip-if-busy --session 4fe2abc-1c3b-4f7e-9a2d-8b5c4e1f0a37 --if-absent respawn
 ```
 
@@ -66,15 +66,13 @@ no plan event.
 
 The subscription sees matching events recorded at or after creation. If the target might disappear, choose `--if-absent notify` or `respawn`. The default `skip` settles the subscription when the target is absent. An idle hold or pending respawn keeps it due for delivery. The list and add receipt show `once on plan-done auth`.
 
-Cron appends a blank line and one machine-readable line to the prompt:
+Cron appends a blank line and one machine-readable `plan-done` event line to the prompt:
 
 ```text
-[rk event] plan-done server=work group=auth items=2 prs=https://github.com/example/repo/pull/42
+plan-done server=work group=auth items=2 prs=https://github.com/example/repo/pull/42
 ```
 
-The fields always appear in this order. `prs` is a comma-separated list of up
-to 20 URLs or `none`. Extra URLs are counted in a final `prs_omitted=<n>` field.
-`server` names the entry's server, where the plan completed.
+The fields always appear in this order (`server`, `group`, `items`, `prs`). `prs` is a comma-separated list of up to 20 URLs or `none`. Extra URLs are counted in a final `prs_omitted=<n>` field. `server` names the entry's server, where the plan completed.
 
 ## Targets
 
@@ -127,8 +125,8 @@ Every entry-file verb resolves one server via `-L/--server` — else your own se
 ## Worked examples
 
 ```sh
-# Check on PR #123 every 30 minutes and tell me if CI fails (targets this pane by auto-capture):
-grid cron add "check on PR #123 with gh and tell me if CI fails" --every 30m
+# Check on PR #123 every 30 minutes and tell me if CI fails:
+grid cron add "check on PR #123 with gh and tell me if CI fails" --every 30m --role operator
 
 # Idle nudge to a specific session:
 grid cron add "post a status line on where you are" --idle-every 5m --session 4fe2abc-1c3b-4f7e-9a2d-8b5c4e1f0a37

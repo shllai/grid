@@ -9,17 +9,18 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newURLCmd builds the `xk url` command printing the resolved HexoKit server
-// origin (env → tmux option → default), or `<origin>/mcp` under --mcp.
+// newURLCmd builds the `grid url` command printing the resolved Grid server
+// origin (env → covering tmux server option → config default), or `<origin>/mcp`
+// under --mcp.
 func newURLCmd() *cobra.Command {
 	var mcpOnly bool
 	cmd := &cobra.Command{
 		Use:   "url",
-		Short: "Print the Grid server URL (env → tmux option → default)",
+		Short: "Print the Grid server URL (env → config → default)",
 		Long: fmt.Sprintf("Print the Grid server URL resolved for this caller. Precedence: "+
-			"explicit GRID_HOST/GRID_PORT env vars win; when run inside a tmux pane, the "+
-			"covering tmux server's @rk_srv_origin option (stamped by the Grid daemon "+
-			"covering that server) is used next; otherwise the config default "+
+			"explicit GRID_HOST/GRID_PORT env vars win; when run inside an optional "+
+			"Grid-covered tmux pane, that tmux server's stamped origin option "+
+			"is used next; otherwise the config default "+
 			"(127.0.0.1:%d) applies. This is a heuristic: it reports "+
 			"what the server WOULD bind, not proof that a server is running. It "+
 			"performs no liveness or port-owner probe. --mcp prints the MCP "+

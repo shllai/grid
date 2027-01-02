@@ -6,9 +6,9 @@ An interactive explainer for `grid cron`: the four schedule kinds (`every`, `cro
 
 <div class="rk-cron-clocks not-content"><div class="wrap">
   <header>
-    <div class="eyebrow">HexoKit · xk cron</div>
+    <div class="eyebrow">Grid · grid cron</div>
     <div class="title" role="heading" aria-level="2">Five ways a clock can wake an agent</div>
-    <p>An <code>xk cron</code> entry is a small intent file: <em>what</em> text to deliver, <em>which</em> pane to deliver it to, and <em>when</em>. The “when” comes in four schedule kinds plus one optional edge trigger, and a <code>deliver</code> policy on the entry says what to do if the agent is busy at that moment — send anyway, hold until idle, or skip the fire. A ticker polls every 30 seconds and asks a pure function, “given the entries, the delivery log and the panes’ agent states on disk right now, what is due?” Nothing is remembered in memory, so a restart never loses the clock.</p>
+    <p>A <code>grid cron</code> entry is a small intent file: <em>what</em> text to deliver, <em>which</em> target to deliver it to, and <em>when</em>. The “when” comes in four schedule kinds plus one optional edge trigger, and a <code>deliver</code> policy on the entry says what to do if the agent is busy at that moment — send anyway, hold until idle, or skip the fire. A ticker polls every 30 seconds and asks a pure function, “given the entries, the delivery log and the agents’ states on disk right now, what is due?” Nothing is remembered in memory, so a restart never loses the clock.</p>
     <div class="legend">
       <span><i class="dot" style="background:var(--sched)"></i> schedule fire</span>
       <span><i class="dot" style="background:var(--wake)"></i> wake fire</span>
@@ -26,7 +26,7 @@ An interactive explainer for `grid cron`: the four schedule kinds (`every`, `cro
   <section class="panel" id="p-every">
     <div class="panel-head">
       <h2>every <small>fixed interval</small></h2>
-      <div class="add">xk cron add "check PRs" --every 5m</div>
+      <div class="add">grid cron add "check PRs" --every 5m --role operator</div>
     </div>
     <div class="panel-body">
       <div class="stage">
@@ -52,7 +52,7 @@ An interactive explainer for `grid cron`: the four schedule kinds (`every`, `cro
   <section class="panel" id="p-cron">
     <div class="panel-head">
       <h2>cron <small>wall clock</small></h2>
-      <div class="add">xk cron add "morning digest" --cron "0 9 * * *" [--catch-up once]</div>
+      <div class="add">grid cron add "morning digest" --cron "0 9 * * *" [--catch-up once] --role operator</div>
     </div>
     <div class="panel-body">
       <div class="stage">
@@ -78,7 +78,7 @@ An interactive explainer for `grid cron`: the four schedule kinds (`every`, `cro
   <section class="panel" id="p-once">
     <div class="panel-head">
       <h2>once <small>one-shot timer</small></h2>
-      <div class="add">xk cron add "re-check the deploy" --in 20m</div>
+      <div class="add">grid cron add "re-check the deploy" --in 20m --role operator</div>
     </div>
     <div class="panel-body">
       <div class="stage">
@@ -107,7 +107,7 @@ An interactive explainer for `grid cron`: the four schedule kinds (`every`, `cro
   <section class="panel" id="p-backoff">
     <div class="panel-head">
       <h2>backoff <small>doubling ladder from the last real activity</small></h2>
-      <div class="add">xk cron add "operator tick" --backoff --min 1m --max 30m</div>
+      <div class="add">grid cron add "check status" --backoff --min 1m --max 30m --role operator</div>
     </div>
     <div class="panel-body">
       <div class="stage">
@@ -121,13 +121,13 @@ An interactive explainer for `grid cron`: the four schedule kinds (`every`, `cro
         </div>
       </div>
       <div class="rule">
-        <p>Gaps of <strong>1, 2, 4, 8, 16 min, then 30 min</strong> forever, counted from an <em>anchor</em>. The anchor is not the last fire. It is the last time the target pane went idle <strong>for a reason other than the clock</strong>, read from its <code>@rk_pane_agent_state</code> option.</p>
+        <p>Gaps of <strong>1, 2, 4, 8, 16 min, then 30 min</strong> forever, counted from an <em>anchor</em>. The anchor is not the last fire. It is the last time the target went idle <strong>for a reason other than the clock</strong>, read from its agent-state telemetry.</p>
         <h3>The signal</h3>
         <ul>
           <li>Every delivery makes the agent busy for a few seconds, then idle again. That flip lands within <strong>120 s</strong> of the entry’s own delivery, so the clock says “I caused that” and the ladder <em>keeps climbing</em>.</li>
           <li>An idle flip <em>not</em> explained by a recent delivery is genuine activity: someone typed, or the agent did real work. The ladder <strong>resets</strong> to a 1-minute gap from that moment.</li>
           <li>So: quiet agent, ticks thin out. Busy agent, ticks stay frequent. The agent never has to tell the clock anything.</li>
-          <li>Set <code>min = max</code> and the ladder is flat — “ping every 3 min of quiet”. Same anchor rules: the clock’s own pings don’t restart the count, real activity does. <code>xk cron add "wake up" --idle-every 3m</code> writes exactly this entry — no new kind, no schema field.</li>
+          <li>Set <code>min = max</code> and the ladder is flat — “ping every 3 min of quiet”. Same anchor rules: the clock’s own pings don’t restart the count, real activity does. <code>grid cron add "wake up" --idle-every 3m --role operator</code> writes exactly this entry — no new kind, no schema field.</li>
         </ul>
       </div>
     </div>
@@ -162,7 +162,7 @@ An interactive explainer for `grid cron`: the four schedule kinds (`every`, `cro
   <section class="panel" id="p-deliver">
     <div class="panel-head">
       <h2>deliver <small>what happens when the agent is busy at fire time</small></h2>
-      <div class="add">xk cron add "check PRs" --every 5m --deliver skip-if-busy</div>
+      <div class="add">grid cron add "check PRs" --every 5m --deliver skip-if-busy --role operator</div>
     </div>
     <div class="panel-body">
       <div class="stage">
@@ -189,16 +189,16 @@ An interactive explainer for `grid cron`: the four schedule kinds (`every`, `cro
   <section class="panel summary" id="p-together">
     <h2>Put together: the operator’s clock</h2>
     <div>
-      <p>The operator tick seeded on every tmux server — HexoKit defines the clock; the operator consumer (fab) plants and tunes the entry, and <code>xk operator</code> only launches the operator the entry respawns — is one entry using two of these mechanisms at once. <strong>wake_on</strong> is the reactive channel: an agent asks a question, the operator is pinged within a poll. <strong>backoff</strong> is the fallback poll: it thins out to every 24 minutes when nothing is happening and snaps back to 3 minutes the moment someone touches the operator.</p>
-      <p>Either channel’s fire is a “delivery” of the same entry, appended to a per-server log as <code>{ts, entry, target, reason, outcome}</code>. That log, plus the panes’ state options, is the entire memory of the clock. The only way to silence an entry is to tell it: <code>xk cron mute &lt;id&gt; --for 30m</code>.</p>
+      <p>A reactive backoff entry combines two of these mechanisms at once: <strong>wake_on</strong> is the reactive channel (an agent asks a question, the target is pinged within a poll), and <strong>backoff</strong> is the fallback poll (it thins out to every 24 minutes when nothing is happening and snaps back to 3 minutes the moment someone interacts with the target).</p>
+      <p>Either channel’s fire is a “delivery” of the same entry, appended to a per-server log as <code>{ts, entry, target, reason, outcome}</code>. That log, plus agent-state telemetry, is the entire memory of the clock. The only way to silence an entry is to tell it: <code>grid cron mute &lt;id&gt; --for 30m</code>.</p>
       <pre><code>id: uqdy
-name: operator tick
+name: operator check-in
 schedule: { kind: backoff, min: 3m, max: 24m }
 wake_on:  { event: agent-state-change, scope: server, debounce: 1m }
 target:   { kind: role, role: operator }
-payload:  operator tick
+payload:  anything waiting on me? one line
 deliver:  skip-if-busy
-if_absent: respawn   # dead operator? relaunch `xk operator`, then deliver
+if_absent: respawn   # dead target? relaunch `grid operator`, then deliver
 pinned:   true</code></pre>
     </div>
     <div class="tablewrap">
@@ -570,8 +570,8 @@ pinned:   true</code></pre>
       // the fire's stem runs down to the entry track: the fire is what ends the entry
       if (fired) { stem(ctx, x, yFire, yAxis, css('--sched-soft')); stem(ctx, x, yAxis, yEntry, css('--line')); }
       const segs = m.busy ? [{ a: m.busy[0], b: m.busy[1], state: 'active' }] : [];
-      strip(ctx, w, dur, yStrip, 10, segs, t, 'agent pane  @rk_pane_agent_state');
-      // the entry's life in the entry file: from `xk cron add` at 0 until its one fire is logged
+      strip(ctx, w, dur, yStrip, 10, segs, t, 'agent target  agent_state');
+      // the entry's life in the entry file: from `grid cron add` at 0 until its one fire is logged
       label('entry in the entry file', PAD.l, yEntry - 3, css('--ink-2'), 'left', 'bottom');
       const xEnd = xOf(Math.min(t, f.t), dur, w);
       ctx.fillStyle = css('--sched-soft'); ctx.fillRect(PAD.l, yEntry, Math.max(1.5, xEnd - PAD.l), 10);
@@ -618,8 +618,8 @@ pinned:   true</code></pre>
     onToggle: (self, tog) => {
       if (tog !== 'flat') return;
       self.section.querySelector('.add').textContent = self.state.flat
-        ? 'xk cron add "wake up" --idle-every 3m'
-        : 'xk cron add "operator tick" --backoff --min 1m --max 30m';
+        ? 'grid cron add "wake up" --idle-every 3m --role operator'
+        : 'grid cron add "check status" --backoff --min 1m --max 30m --role operator';
     },
     compute: (st) => {
       // Operator idle at t=0 (anchor 0). Fires climb the ladder. Each fire → active for TICKBUSY (attributed: no reset).
@@ -679,7 +679,7 @@ pinned:   true</code></pre>
         prev = f;
       }
       // attribution windows on the strip (light) for fires
-      strip(ctx, w, dur, yStrip, 10, m.segs, t, 'operator pane  @rk_pane_agent_state');
+      strip(ctx, w, dur, yStrip, 10, m.segs, t, 'operator target  agent_state');
       for (const f of m.fires) {
         if (f.t > t) break;
         const x0 = xOf(f.t, dur, w), x1 = xOf(Math.min(f.t + ATTR, t), dur, w);
@@ -787,7 +787,7 @@ pinned:   true</code></pre>
       ];
       axis(ctx, w, yAxis, dur, 5, v => `${v}m`);
       const segs = m.busy ? [{ a: m.busy[0], b: m.busy[1], state: 'active' }] : [];
-      strip(ctx, w, dur, yStrip, 10, segs, t, 'agent pane  @rk_pane_agent_state');
+      strip(ctx, w, dur, yStrip, 10, segs, t, 'agent target  agent_state');
       let busyLabels = 0;
       for (const lane of lanes) {
         ctx.strokeStyle = css('--line'); ctx.lineWidth = 1;

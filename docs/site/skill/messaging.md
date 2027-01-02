@@ -5,7 +5,7 @@ Depth for one job: **choosing the right channel when agents talk to agents** —
 Gate first, as always — Grid is optional and may be absent:
 
 ```sh
-command -v grid >/dev/null 2>&1 && [ -n "$TMUX_PANE" ] || exit 0
+command -v grid >/dev/null 2>&1 && [ -n "${GMUX_TERMINAL_ID-}" ] || exit 0
 ```
 
 ## The channel matrix

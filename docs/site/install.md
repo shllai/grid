@@ -70,7 +70,7 @@ grid daemon supervise off --stop # remove OS registration (and optionally stop g
 grid update
 ```
 
-`grid update` delegates to `shll update grid` (with SHA256 verification and atomic swap) and runs `grid update --post-swap`, which refreshes any stale `gridd` supervision unit non-interactively and restarts a running `gridd` while leaving live `gmuxd` workspace terminals running. It also updates `Grid.app` and Grid-managed `code-server` when installed.
+`grid update` delegates to `shll update grid` (with SHA256 verification and atomic swap) and runs `grid update --post-swap`, which refreshes any stale `gridd` supervision unit non-interactively and restarts a running `gridd` while leaving live `gmuxd` workspace terminals running. It also updates `Grid.app` and Grid-managed `code-server` when installed. `gmux`/`gmuxd` is a separate toolkit dependency updated independently via `shll update gmux` (or `gmux update` when standalone).
 
 ## Desktop app (`Grid.app`)
 
@@ -107,7 +107,7 @@ Headless `gridd` preserves every server-side resource endpoint and `Grid.app` ro
 
 ## Linear workspaces
 
-[Connect Grid or HexoKit to Linear](linear.md) using the built-in OAuth app or your own registration. The guide covers desktop and SSH sign-in, verification and linking a project.
+[Connect Grid to Linear](linear.md) using the built-in OAuth app or your own registration. The guide covers desktop and SSH sign-in, verification, and linking a project.
 
 ## Prerequisites & diagnostics
 

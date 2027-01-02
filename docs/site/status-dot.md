@@ -16,7 +16,7 @@
 >
 > On the sidebar window row, an operator-monitored tab (`win.monitored === true`) automatically
 > renders `auto` chevrons (`›` / `››` / `›››`) in the left-edge marker well whenever no manual
-> `@rk_win_marker` is set (replacing the retired `1px` watched underbar beneath the icon).
+> tab marker is set (replacing the retired `1px` watched underbar beneath the icon).
 > The **remote story** — the branch's PR on GitHub, including CI failures — lives on the row's
 > right-edge **PR glyph**, never on the dot.
 
@@ -62,7 +62,7 @@ here.**
      the process).
    - a **`skipped`** display-state makes the window *not fab-owned* — the change has left its
      journey, so the ladder simply falls through (agent tier, then floor).
-2. **Warm family — ad-hoc agent** (no fab change, but a fresh `@rk_pane_agent_state`) → **yellow**
+2. **Warm family — ad-hoc agent** (no fab change, but fresh agent-state telemetry) → **yellow**
    (solid mid-turn, ring when the agent is idle or waiting — blocked is at rest by definition).
 3. **Floor** (no fab change, no fresh agent) → **monochrome gray** tmux activity (solid while
    output flows, ring when quiet) — the one place output drives the shape.
@@ -77,7 +77,7 @@ here.**
 |-----|-------|-----------|-------|
 | blue | `text-signal-blue` | `#60a5fa` (dark; `#2563eb` light) | fab **building** — intake · apply · review (pre-PR work) |
 | green | `text-accent-green` | theme green | fab **PR-ready / done** — ship · review-pr · done (local work complete) |
-| yellow | `text-signal-yellow` | `#facc15` (dark; `#b07d02` light) | **ad-hoc agent** — a fresh `@rk_pane_agent_state`, no fab change |
+| yellow | `text-signal-yellow` | `#facc15` (dark; `#b07d02` light) | **ad-hoc agent** — fresh agent-state telemetry, no fab change |
 | gray | `text-text-secondary` | gray | **floor** — plain terminal; color is reserved for a journey |
 
 The purple and orange PR hues are **retired from the dot** — purple survives in the glyph and the
@@ -176,7 +176,7 @@ The backend branch→PR derivation queries **all** PR states (`gh pr list --stat
 precedence: an **open** PR (most recently updated) wins; else the most recent **merged** PR; else
 the most recent **closed** PR. A **merged** PR therefore keeps resolving positive on every pass, so
 the **glyph's purple merged state is durable statelessly** — derived fresh from `gh` each cycle,
-with no in-memory grace clock and nothing for a HexoKit restart to wipe. A **closed-unmerged** PR is
+with no in-memory grace clock and nothing for a `gridd` restart to wipe. A **closed-unmerged** PR is
 still derived (it shows in the L3 register) and feeds the red ✕ glyph as well. Branch-reuse
 edge: an open PR always outranks an older merged one on the same branch. (Pre-eviction this
 durability fed the dot's purple done-square; the mechanism is unchanged — only its consumer moved
@@ -215,8 +215,8 @@ window is on the operator's watchlist, so the dot is a *pure function* of what t
 and can be mentally derived from it:
 
 ```
-out  claude · flowing                     (L0: pane command · flowing / idle <dur>)
-agt  waiting 3m                            (L1: @rk_pane_agent_state + epoch)
+out  claude · flowing                     (L0: terminal command · flowing / idle <dur>)
+agt  waiting 3m                            (L1: agent-state telemetry + epoch)
 fab  dmex · review · failed                (L2: change id · stage · displayState)
 PR   #314 open · checks fail · draft        (L3: prNumber/state/checks/review/draft)
 opr  watched · review · tick 2m ago         (operator watchlist — the row's underbar)

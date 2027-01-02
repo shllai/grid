@@ -191,7 +191,7 @@ inside the standard {"ok":true,"result":…} envelope.`,
 		"Print the host records as a JSON array inside the {\"ok\",\"result\"} envelope")
 	if deprecated {
 		cmd.Hidden = true
-		cmd.Deprecated = "use `xk code editors` instead"
+		cmd.Deprecated = "use `grid code editors` instead"
 		cmd.SetOut(newDeprecatedAliasOutput(cmd))
 	}
 	return cmd

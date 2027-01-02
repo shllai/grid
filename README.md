@@ -20,7 +20,7 @@ Install your agent CLI (Claude Code, Codex, …) before Grid, or run `grid agent
 
 See the [install & access guide](docs/site/install.md) for clean installation, OS supervision, service restarts, and troubleshooting.
 
-[Connect a Linear workspace](docs/site/linear.md) to use plans in Grid or HexoKit, including setup for a custom OAuth app.
+[Connect a Linear workspace](docs/site/linear.md) to use plans in Grid, including setup for a custom OAuth app.
 
 ## Quick start
 
@@ -131,7 +131,8 @@ Install or update `Grid.app` (`ai.shll.grid`) via `shll install grid-desktop` or
 | `grid url` / `grid whoami` | Print config-derived local server URL (`:6133`) or canonical Tailscale HTTPS URL. |
 | `grid tailscale` | Manage embedded Tailscale (`tsnet`) on running `gridd` (`on`, `off`, `status`, `rename`, `logout`). |
 | `grid present` | Attach a file, directory, `:port`, or URL to the current tab's web tile (`/present/*`, `/proxy/*`). |
-| `grid tab` / `grid mux` | Drive tab layouts, web tabs, code roots, sidebar signals, and substrate panes (`send`, `await`, `capture`, `kill`, `inventory`). |
+| `grid workspace` / `grid page` | Inspect and update the singleton host Workspace (`host_<12>`) and manage Pages (`pg_<12>`). |
+| `grid tab` / `grid term` | Create, move, close, restore, and resolve Tabs (`tab_<12>`) and operate terminal Tabs (`send`, `await`, `capture`, `kill`, `list`, `respawn`). |
 | `grid code` / `grid code-server` | Run VS Code palette commands via `grid-code-bridge` and manage `code-server` (`/code/*`). |
 | `grid gui` / `grid notify` / `grid cron` | Drive the host GUI tile, send fail-silent Web Push alerts, and schedule prompts. |
 | `grid doctor` / `grid update` | Check runtime dependencies (`gmuxd`, `state.db`, `gridd supervision`) and upgrade via `shll update grid`. |

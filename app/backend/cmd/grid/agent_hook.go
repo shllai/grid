@@ -266,7 +266,7 @@ func newAgentHookCmd(use string) *cobra.Command {
 	c := &cobra.Command{
 		Use:   use,
 		Short: "Report an agent's lifecycle state to Grid (invoked by installed hooks)",
-		Long: "Write the " + tmux.AgentStateOption + " pane option and Grid agent-state sidecar for the current terminal so " +
+		Long: "Write Grid's agent-state telemetry sidecar (and optional tmux pane metadata) for the current terminal so " +
 			"Grid can show this agent's active/waiting/idle state. This is the " +
 			"stable interface installed by `grid agent setup` — the harness config " +
 			"carries only a thin wrapper and all logic lives in the binary, so hook " +

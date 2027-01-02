@@ -4,8 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"grid/internal/mcp"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -14,8 +17,7 @@ import (
 type stalePattern struct {
 	name string
 	re   *regexp.Regexp
-	// allowLine exempts genuine runtime wire markers or external/internal tokens
-	// that intentionally remain in the codebase.
+	// allowLine exempts genuine coexistence/provenance or migration-history lines.
 	allowLine func(line string) bool
 }
 
@@ -38,7 +40,7 @@ var staleDocAndHelpPatterns = []stalePattern{
 	},
 	{
 		name: "stale HexoKit config/state path",
-		re:   regexp.MustCompile(`(\.config/hexokit|XDG_STATE_HOME/hexokit|\.local/state/hexokit|\$HOME/\.local/state/hexokit)`),
+		re:   regexp.MustCompile(`(\.config/hexokit|XDG_STATE_HOME/hexokit|\.local/state/hexokit|\$HOME/\.local/state/hexokit|<state>/hexokit)`),
 	},
 	{
 		name: "retired per-workspace gmuxd",
@@ -56,13 +58,44 @@ var staleDocAndHelpPatterns = []stalePattern{
 		name: "stale HexoKit product name",
 		re:   regexp.MustCompile(`\bHexoKit\b`),
 		allowLine: func(line string) bool {
-			// Preserve genuine comparisons or coexistence notes if any, none needed in skill/help.
-			return strings.Contains(line, "isolated from HexoKit")
+			return strings.Contains(line, "isolated from HexoKit") ||
+				strings.Contains(line, "side-by-side with HexoKit") ||
+				strings.Contains(line, "originated from [HexoKit]") ||
+				strings.Contains(line, "separate HexoKit") ||
+				strings.Contains(line, "including HexoKit")
 		},
 	},
 	{
 		name: "stale xk serve -d",
 		re:   regexp.MustCompile(`\bserve -d\b`),
+	},
+	{
+		name: "retired grid grid command",
+		re:   regexp.MustCompile(`\bgrid\s+grid\b`),
+	},
+	{
+		name: "stale wire marker or hexomux brand",
+		re:   regexp.MustCompile(`(?i)\[hexokit\s+request\]|\[rk\s+event\]|\bhexomux\b`),
+	},
+	{
+		name: "retired GRID_WORKSPACE_ID env var",
+		re:   regexp.MustCompile(`\$\{?GRID_WORKSPACE_ID\b`),
+	},
+	{
+		name: "stale @rk_* tmux option",
+		re:   regexp.MustCompile(`@rk_(win|pane|srv|gui|ses)_`),
+	},
+	{
+		name: "retired $TMUX_PANE-only gate",
+		re:   regexp.MustCompile(`\[\s*-n\s+"?\$\{?TMUX_PANE\}?"?\s*\]`),
+	},
+	{
+		name: "retired CLI command or legacy flag",
+		re:   regexp.MustCompile(`\bgrid\s+(mux|status|role|agent-hook|tmux-guard|tutorial|browse)\b|\bgrid\s+daemon\s+(autostart|run)\b|\bgrid\s+operator\s+(adopt|-L\b|--server\b)`),
+		allowLine: func(line string) bool {
+			// Migration-history lines explaining upgrade rewrites of retired commands.
+			return strings.Contains(line, "rewritten from `grid browse`")
+		},
 	},
 }
 
@@ -84,7 +117,8 @@ func checkStaleText(t *testing.T, source, text string, extraPatterns ...stalePat
 // TestSkillPagesNoStaleDrift is a repeatable check guarding all shipped skill
 // pages (core + topics) against stale xk/HexoKit commands, retired HexoKit
 // config/state paths, retired grid-daemon/per-workspace gmuxd instructions,
-// and old /plan/$id or Settings -> Remote references.
+// retired grid grid / $GRID_WORKSPACE_ID / $TMUX_PANE gates / @rk_* options,
+// stale wire markers, and old /plan/$id or Settings -> Remote references.
 func TestSkillPagesNoStaleDrift(t *testing.T) {
 	skillOnlyPatterns := []stalePattern{
 		{
@@ -117,20 +151,24 @@ func TestSkillPagesNoStaleDrift(t *testing.T) {
 	}
 }
 
-// TestBuiltCLIHelpNoStaleDrift walks every visible command in newRootCmd() and
-// flags stale xk/rk/hexokit commands, ~/.config/hexokit paths, retired
-// per-workspace gmuxd or rk-daemon instructions, and Settings -> Remote labels.
+// TestBuiltCLIHelpNoStaleDrift walks every command in newRootCmd() (visible and
+// hidden, excluding Cobra's auto-generated completion/help) and flags stale
+// xk/rk/hexokit commands, ~/.config/hexokit paths, @rk_* options, retired
+// commands/flags, and HexoKit branding drift.
 func TestBuiltCLIHelpNoStaleDrift(t *testing.T) {
 	root := newRootCmd()
 	var walk func(cmd *cobra.Command)
 	walk = func(cmd *cobra.Command) {
-		if !includeInDump(cmd) {
+		if cmd != root && (cmd.Name() == "completion" || cmd.Name() == "help") {
 			return
 		}
 		path := cmd.CommandPath()
 		checkStaleText(t, path+" (Short)", cmd.Short)
 		checkStaleText(t, path+" (Long)", cmd.Long)
 		checkStaleText(t, path+" (Example)", cmd.Example)
+		if cmd.Deprecated != "" {
+			checkStaleText(t, path+" (Deprecated)", cmd.Deprecated)
+		}
 		cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
 			if f.Hidden {
 				return
@@ -144,34 +182,132 @@ func TestBuiltCLIHelpNoStaleDrift(t *testing.T) {
 	walk(root)
 }
 
-// TestPublishedOverviewDocsNoStaleEngineDrift ensures top-level Grid docs
-// describe the single host Workspace + single lazy gmuxd engine accurately
-// while preserving genuine coexistence references to HexoKit.
+// TestPublishedOverviewDocsNoStaleEngineDrift globs every top-level docs/site/*.md
+// page plus README.md and guards them against stale xk/HexoKit/rk/tmux-first
+// drift while preserving explicit coexistence and provenance notes.
 func TestPublishedOverviewDocsNoStaleEngineDrift(t *testing.T) {
-	overviewPatterns := make([]stalePattern, 0, len(staleDocAndHelpPatterns))
-	for _, p := range staleDocAndHelpPatterns {
-		if p.name == "stale HexoKit product name" {
-			continue
-		}
-		overviewPatterns = append(overviewPatterns, p)
+	sitePattern := filepath.Join("..", "..", "..", "..", "docs", "site", "*.md")
+	siteDocs, err := filepath.Glob(sitePattern)
+	if err != nil {
+		t.Fatalf("glob %s: %v", sitePattern, err)
 	}
-	for _, rel := range []string{
-		filepath.Join("..", "..", "..", "..", "docs", "site", "install.md"),
-		filepath.Join("..", "..", "..", "..", "README.md"),
-	} {
-		data, err := os.ReadFile(rel)
-		if err != nil {
-			t.Fatalf("read %s: %v", rel, err)
-		}
-		for lineNo, line := range strings.Split(string(data), "\n") {
-			for _, p := range overviewPatterns {
-				if p.re.MatchString(line) {
-					if p.allowLine != nil && p.allowLine(line) {
+	if len(siteDocs) == 0 {
+		t.Fatalf("glob %s matched 0 files", sitePattern)
+	}
+	slices.Sort(siteDocs)
+
+	files := append([]string{filepath.Join("..", "..", "..", "..", "README.md")}, siteDocs...)
+	for _, rel := range files {
+		t.Run(filepath.Base(rel), func(t *testing.T) {
+			data, err := os.ReadFile(rel)
+			if err != nil {
+				t.Fatalf("read %s: %v", rel, err)
+			}
+			checkStaleText(t, rel, string(data))
+		})
+	}
+}
+
+// TestMCPPolicyNoStaleDrift verifies that every row in mcp.Table resolves to a
+// live runnable command in newRootCmd() and that every tool and argument
+// description (including Cobra fallbacks) is free of stale drift.
+func TestMCPPolicyNoStaleDrift(t *testing.T) {
+	root := newRootCmd()
+	if len(mcp.Table) == 0 {
+		t.Fatal("mcp.Table is empty")
+	}
+	for _, row := range mcp.Table {
+		t.Run(row.Tool, func(t *testing.T) {
+			words := strings.Fields(row.Path)
+			cmd, rest, err := root.Find(words)
+			if err != nil || cmd == root || len(rest) > 0 {
+				t.Fatalf("mcp.Table[%q].Path = %q did not resolve cleanly (rest=%v, err=%v)", row.Tool, row.Path, rest, err)
+			}
+			if !cmd.Runnable() {
+				t.Fatalf("mcp.Table[%q].Path = %q resolved to non-runnable command %q", row.Tool, row.Path, cmd.CommandPath())
+			}
+
+			desc := row.Description
+			if desc == "" {
+				desc = strings.TrimSpace(cmd.Short + "\n\n" + cmd.Long)
+			}
+			checkStaleText(t, "mcp.Table["+row.Tool+"].Description", desc)
+
+			for _, arg := range row.Args {
+				if arg.Description != "" {
+					checkStaleText(t, "mcp.Table["+row.Tool+"].Arg("+arg.Name+")", arg.Description)
+				} else if arg.Flag != "" {
+					flagName := strings.TrimLeft(arg.Flag, "-")
+					var f *pflag.Flag
+					if strings.HasPrefix(arg.Flag, "--") {
+						f = cmd.Flags().Lookup(flagName)
+						if f == nil {
+							f = cmd.InheritedFlags().Lookup(flagName)
+						}
+					} else if len(flagName) == 1 {
+						f = cmd.Flags().ShorthandLookup(flagName)
+						if f == nil {
+							f = cmd.InheritedFlags().ShorthandLookup(flagName)
+						}
+					}
+					if f == nil {
+						t.Errorf("mcp.Table[%q].Arg(%q) flag %q not found on %q", row.Tool, arg.Name, arg.Flag, cmd.CommandPath())
 						continue
 					}
-					t.Errorf("%s:%d: %s: %s", rel, lineNo+1, p.name, strings.TrimSpace(line))
+					checkStaleText(t, "mcp.Table["+row.Tool+"].Arg("+arg.Name+" -> "+arg.Flag+")", f.Usage)
 				}
 			}
-		}
+		})
+	}
+}
+
+// TestHiddenCommandsExistInCommandTree validates documented recovery and
+// shim-internal hidden commands against the live Cobra command tree and asserts
+// they stay hidden from help-dump.
+func TestHiddenCommandsExistInCommandTree(t *testing.T) {
+	root := newRootCmd()
+	dump := buildDump(root, displayVersion()).Root
+
+	cases := []struct {
+		path []string
+	}{
+		{path: []string{"op"}},
+		{path: []string{"present", "open"}},
+		{path: []string{"help-dump"}},
+		{path: []string{"shell-init"}},
+		{path: []string{"gig-context"}},
+		{path: []string{"gui", "supervise"}},
+		{path: []string{"operator", "run-exec"}},
+	}
+
+	for _, tc := range cases {
+		name := strings.Join(tc.path, " ")
+		t.Run(name, func(t *testing.T) {
+			cmd, rest, err := root.Find(tc.path)
+			if err != nil || cmd == root || len(rest) > 0 {
+				t.Fatalf("hidden command %q failed to resolve (rest=%v, err=%v)", name, rest, err)
+			}
+			if !cmd.Hidden {
+				t.Errorf("command %q has Hidden=false, want Hidden=true", cmd.CommandPath())
+			}
+			if !cmd.Runnable() {
+				t.Errorf("hidden command %q is not runnable", cmd.CommandPath())
+			}
+
+			// Walk dump tree to verify it is excluded from help-dump.
+			cur := dump
+			foundInDump := true
+			for _, seg := range tc.path {
+				next, ok := childByName(cur, seg)
+				if !ok {
+					foundInDump = false
+					break
+				}
+				cur = next
+			}
+			if foundInDump {
+				t.Errorf("hidden command %q must not appear in help-dump", cmd.CommandPath())
+			}
+		})
 	}
 }

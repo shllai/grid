@@ -1,43 +1,46 @@
-# `xk riff` — spawn agent workspaces
+# `grid riff` — spawn agent workspaces
 
-`xk riff` creates a git worktree, opens a new tmux window inside it, and launches one or more Claude Code panes — all in a single command. It's the primary way to start agent work in HexoKit.
+`grid riff` creates a git worktree via [`wt`](https://github.com/shllai/wt), opens one or more Grid terminal Tabs backed by `gmuxd` inside it, and launches an agent skill or shell command — all in a single command. It is the primary way to start parallel agent work in Grid.
 
-A "riff" is one disposable workspace: one branch, one worktree, one tmux window, one or more agent panes. Tear it down by closing the window and deleting the worktree (`wt delete`).
+A "riff" is one disposable workspace unit: one branch, one worktree, and one or more Grid terminal Tabs (`tab_<12>`) placed on your Page. Tear it down by closing the Tab (`grid tab close <tab_id>`) and deleting the worktree (`wt delete`).
 
 ## Prerequisites
 
-- You must be running inside a tmux session (`$TMUX` set).
+- A reachable `gridd` server with `gmuxd` available on the host.
 - You must be inside a git repository, or pass `--repo <path>` naming the repo's top-level directory.
 - [`wt`](https://github.com/shllai/wt) must be on your `PATH`.
-- The launcher (`claude --dangerously-skip-permissions` by default) must be available.
+- [`gig`](https://github.com/shllai/gig) and your configured agent CLI must be available on `PATH` for agent panes.
 
-The launcher is resolved through [`gig`](https://github.com/shllai/gig), which owns the agent CLI definitions, roles and presets: riff asks `gig who session --json` for the agent CLI, model and effort the session role gets, so it can point at any agent CLI gig defines. On a resolution failure riff falls back to the default launcher; a machine without gig stops riff with an install hint, because delivery and agent detection also read gig's facts.
+The launcher is resolved through `gig`, which owns the agent CLI definitions, roles, and presets: `grid riff` asks `gig who session --json` for the agent CLI, model, and effort the session role gets, so it works with any agent CLI `gig` defines.
 
 ## Quick start
 
 ```bash
-xk riff                                   # 1 pane, default skill (/fab-discuss)
-xk riff --skill /review                   # 1 pane, specific slash-command
-xk riff --skill /fab-fff --cmd "just dev" # 2 panes (agent + dev server)
+grid riff                                   # 1 terminal Tab, default skill (/fab-discuss)
+grid riff --skill /review                   # 1 terminal Tab, specific slash-command
+grid riff --skill /fab-fff --cmd "just dev" # 2 terminal Tabs (agent + dev server)
 ```
 
-Open the resulting window in the browser to drive it from the HexoKit UI, or stay in tmux — both work, since the agent is just a tmux pane.
+### Host-aware Page placement
+
+- Pass `--page <pg_id>` to place the new Tabs on a specific Page of the resolved host Workspace.
+- When `--page` is omitted, Grid uses the verified caller Page on the local host (from `$GMUX_SOCKET` and `$GMUX_TERMINAL_ID`) when present, otherwise the target Workspace's default Page — never leaking local caller context into a remote `--host` target.
 
 ## Pane array model
 
-`--skill` and `--cmd` are repeatable. Argv order (left to right) becomes pane order (pane 0, pane 1, …). The flags can be interleaved:
+`--skill` and `--cmd` are repeatable. Argv order (left to right) becomes pane order (0, 1, …). The flags can be interleaved:
 
 ```bash
-xk riff --skill /a --cmd htop --skill /b --cmd "tail -f log"
-# pane 0: claude /a   pane 1: htop   pane 2: claude /b   pane 3: tail
+grid riff --skill /a --cmd htop --skill /b --cmd "tail -f log"
+# 0: agent /a   1: htop   2: agent /b   3: tail
 ```
 
-- **Bare `--skill`** (no value) launches a blank Claude session.
+- **Bare `--skill`** (no value) launches a blank agent session.
 - **Bare `--cmd`** drops into `$SHELL` (fallback `/bin/sh`).
 
 ## Layouts
 
-`--layout` controls pane arrangement. Default is `auto` (1 pane = none, 2 = even-horizontal, 3+ = tiled).
+`--layout` controls arrangement. Default is `auto` (1 = single, 2 = even-horizontal, 3+ = tiled).
 
 | Name | Shortform | Shape |
 |------|-----------|-------|
@@ -49,60 +52,57 @@ xk riff --skill /a --cmd htop --skill /b --cmd "tail -f log"
 | `main-vertical` | `deck-v` | main on left, deck on right |
 
 ```bash
-xk riff --skill /a --cmd x --cmd y --layout main-vertical
+grid riff --skill /a --cmd x --cmd y --layout main-vertical
 ```
 
 ## Riff presets
 
-Three built-in riff presets ship with the binary: `discuss` (→ `/fab-discuss`), `incognito` (→ `/fab-incognito`), and `blank` (a bare agent, nothing typed into it). Add your own — or override a built-in's skill — under `riff_presets` in `~/.config/hexokit/config.yaml`:
+Three built-in riff presets ship with the binary: `discuss` (→ `/fab-discuss`), `incognito` (→ `/fab-incognito`), and `blank` (a bare agent, nothing typed into it). Add your own — or override a built-in's skill — under `riff_presets` in `~/.config/grid/config.yaml`:
 
 ```yaml
 riff_presets:
-  review: "/code-review high"   # an addition: xk riff review
+  review: "/code-review high"   # an addition: grid riff review
   blank: "/fab-discuss"         # an override of the built-in
 ```
 
-Each riff preset is exactly one skill pane (`""` = a bare agent).
+Each riff preset is one skill pane (`""` = a bare agent).
 
 Invoke by name (positional or via `--riff-preset`):
 
 ```bash
-xk riff incognito              # positional riff preset name
-xk riff --riff-preset blank    # explicit form
-xk riff --list-riff-presets    # list the merged riff presets (built-ins + user)
+grid riff incognito              # positional riff preset name
+grid riff --riff-preset blank    # explicit form
+grid riff --list-riff-presets    # list the merged riff presets (built-ins + user)
 ```
 
 CLI `--skill` / `--cmd` flags **replace** the riff preset's pane entirely.
 
-The older spellings `--preset` and `--list-presets` still work for one more release: they behave identically and print a deprecation notice on stderr. Passing `--preset` and `--riff-preset` with different values is a usage error. Riff presets are unrelated to the agent presets that gig offers for assigning CLIs to roles — those are created and edited in Settings → Agents, which reads and writes `gig preset` (the list, the machine default, whole-preset edits, duplicate, rename and delete); renaming or deleting a preset repoints or clears every tab, group and workspace using it. Without gig installed the tab says so and the preset choosers hide.
+Riff presets are distinct from the agent presets that `gig` offers for assigning CLIs to roles — those are managed via `gig preset` or in `Grid.app` **Settings Tab → Agents**.
 
-## Agent presets
+## Agent presets & approval modes
 
-`--agent-preset <name>` picks the gig preset the new window's agent resolves under — a name from `gig preset ls`, or `none` for gig's built-in default. The pick is recorded on the new tab (`@rk_win_agent_preset`), and gig's context hook (registered by `xk agent setup`) answers with it for any `gig` lookup made in that tab, whether from the agent, a fab worker or a command you type.
-
-Without the flag, a group's preset (`@rk_ses_agent_preset`) applies, then the workspace's (`@rk_srv_agent_preset`), then gig's own configuration; the web UI sets both from the command palette (`Group: Set Agent Preset…`, `Workspace: Set Agent Preset…`) and from each card's `Agent preset…` row. A tab can also carry its own preset after it is created — the tab card's `Agent preset…` row or `Tab: Set Agent Preset…` — which takes precedence over its group's; a tab's `inherit` entry reads group, then workspace, then the machine default. The same inheritance applies to the spawn dialog, the autopilot and the operator. Resumed and forked conversations ignore group and workspace presets. A group or workspace still holding a preset name gig does not define (fab's old `codex-review` and `codex-workers`) falls through to gig's own configuration; an unknown `--agent-preset` name (checked against `gig preset ls`) exits `2` before anything is created, and without gig the check is skipped.
-
-The operator chat resolves gig's `orchestrator` role using the preset inherited by its hidden tmux session. If gig does not recognize the role, the chat resolves `session`.
+- `--agent-preset <name>` picks the `gig` preset the new Tab's agent resolves under — a name from `gig preset ls`, or `none` for `gig`'s built-in default. `gig`'s context provider (`grid gig-context`, registered by `grid agent setup`) resolves that Tab's or Workspace's preset for any `gig` lookup made inside the Grid terminal Tab.
+- `--approval <bypass|ask|plan>` sets `gig`'s per-launch permission posture (default: `bypass`).
 
 ## Parallel spawning with `--count`
 
-`-N <N>` (or `--count <N>`) creates N worktree/window pairs in parallel, each with the same pane shape:
+`-N <N>` (or `--count <N>`) creates N worktree/Tab sets in parallel, each with the same shape:
 
 ```bash
-xk riff discuss --count 3   # 3 parallel discuss workspaces
-xk riff -N 5 --skill /fab-fff
+grid riff discuss --count 3   # 3 parallel discuss worktrees
+grid riff -N 5 --skill /fab-fff
 ```
 
-Worktree names come from `wt`'s adjective-noun generator (e.g. `swift-fox`, `zippy-yak`). On any failure, successful worktrees and windows are rolled back before exit.
+Worktree names come from `wt`'s adjective-noun generator (e.g. `swift-fox`, `zippy-yak`). On any failure, successful worktrees and Tabs are rolled back before exit.
 
 ## Passing flags to `wt`
 
 Anything after `--` is forwarded verbatim to `wt create`. Useful for:
 
 ```bash
-xk riff -- --name pacing-canyon            # name the worktree
-xk riff -- --base main                     # branch off main
-xk riff -- --reuse                         # reuse an existing branch
+grid riff -- --name pacing-canyon            # name the worktree
+grid riff -- --base main                     # branch off main
+grid riff -- --reuse                         # reuse an existing branch
 ```
 
 Run `wt create --help` for the full passthrough flag list.
@@ -112,25 +112,28 @@ Run `wt create --help` for the full passthrough flag list.
 | Code | Meaning |
 |------|---------|
 | 0 | success |
-| 1 | precondition failure (`$TMUX` unset, `wt` not found) |
-| 2 | validation/usage error (unknown layout, invalid `--count`, unknown/conflicting preset, bad flag) |
-| 3 | subprocess failure (`wt` or `tmux` non-zero, parse failure, timeout) |
+| 1 | precondition failure (not in a git repository, `wt` missing, `gridd` unreachable) |
+| 2 | validation/usage error (unknown layout, invalid `--count`, invalid `--page`, unknown riff preset, bad flag) |
+| 3 | subprocess failure (`wt` non-zero, parse failure, timeout) |
 
 ## Common patterns
 
 ```bash
 # Solo planning session
-xk riff --skill /fab-discuss
+grid riff --skill /fab-discuss
 
 # Implement + watch dev server + watch tests
-xk riff --skill /fab-fff --cmd "just dev" --cmd "just test-watch" --layout main-vertical
+grid riff --skill /fab-fff --cmd "just dev" --cmd "just test-watch" --layout main-vertical
+
+# Target an explicit Page
+grid riff --page pg_3mx8k4qp9w2d --skill /review
 
 # Three parallel attempts at the same change
-xk riff discuss --count 3
+grid riff discuss --count 3
 
 # Investigate a bug with a shell pane handy
-xk riff --skill /fab-discuss --cmd
+grid riff --skill /fab-discuss --cmd
 
 # Branch off a specific base
-xk riff --skill /fab-fff -- --base release/v2
+grid riff --skill /fab-fff -- --base release/v2
 ```
