@@ -176,9 +176,10 @@ base("sidebar + on another linked host creates and focuses terminal across cold,
     await daemonB.stop();
     await beat(source, 400);
     await plus.click();
-    await expect(source.getByTestId("toast-stack")).toContainText(/Cannot reach AWS/i, {
-      timeout: READY_TIMEOUT,
-    });
+    await expect(source.getByTestId("toast-stack")).toContainText(
+      /Cannot reach .+:.*ERR_CONNECTION_REFUSED/i,
+      { timeout: READY_TIMEOUT },
+    );
     expect((await fetchWorkspace(daemonA.origin)).page_order).toEqual([original.pageId]);
     await beat(source, 900);
   } finally {

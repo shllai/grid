@@ -249,9 +249,11 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
     // stays on A, and never mutates A.
     await b.stop();
     await plus.click();
-    await expect(source.getByTestId("toast-stack")).toContainText(/Cannot reach AWS/i, {
-      timeout: READY_TIMEOUT,
-    });
+    await expect(source.getByTestId("toast-stack")).toContainText(
+      /Cannot reach .+:.*ERR_CONNECTION_REFUSED/i,
+      { timeout: READY_TIMEOUT },
+    );
+    await expect(source.getByTestId("toast-stack")).not.toContainText(/Failed to fetch/i);
     expect((await workspace(a.origin)).page_order).toEqual([original.pageId]);
     const activeAfterFail = await app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];
