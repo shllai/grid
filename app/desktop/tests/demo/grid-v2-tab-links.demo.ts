@@ -160,11 +160,11 @@ base("grid://open handoff cross-host with 401 auth retention and visible unregis
       )) as { hostId: string | null };
       return b.hostId === "host-b";
     });
-    await expect(winB.getByTestId("bundled-auth-form")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(winB.getByTestId("host-recovery-auth-form")).toBeVisible({ timeout: READY_TIMEOUT });
     await beat(winB, 600);
-    await winB.getByTestId("bundled-auth-token-input").fill("secret-token-b");
+    await winB.getByTestId("host-recovery-auth-token-input").fill("secret-token-b");
     await pace(winB);
-    await winB.getByTestId("bundled-auth-submit").click();
+    await winB.getByTestId("host-recovery-auth-submit").click();
     await expect(winB.getByTestId("grid-v2-shell")).toHaveAttribute(
       "data-focused-tab-id",
       pageB.tabId,

@@ -107,17 +107,19 @@ async function waitForBundledPage(
 test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Hosts Sync", () => {
   /**
    * Proves: a `GRID_API_TOKEN`-protected host (`401 Unauthorized`) transitions
-   * cleanly to `auth_required`, authenticates via `BundledHostStatus` using a
-   * strictly in-memory bearer token, keeps Host B uninterrupted, and never leaks
-   * the token to `hosts.yaml`, `hosts.json`, `localStorage`, Host B, or guests.
+   * cleanly to `auth_required` inside the non-blocking Per-Host Recovery tab
+   * (`HostRecoveryTab`) while keeping `grid-sidebar` and Host B live and
+   * clickable, authenticates using a strictly in-memory bearer token, and never
+   * leaks the token to `hosts.yaml`, `hosts.json`, `localStorage`, Host B, or guests.
    *
    * Steps:
    * 1. Start `daemonA` with `GRID_API_TOKEN="tok-alpha-99"` and `daemonB`
    *    without auth, each with a workspace (plus `guestStub` on `daemonA`).
    * 2. Seed both hosts into `profile` and launch bundled UI; open Window 2
    *    on Host B so both windows run simultaneously.
-   * 3. Verify Window 1 renders `bundled-auth-title` (`auth_required`) while
-   *    Window 2 stays connected to Host B.
+   * 3. Verify Window 1 renders `host-recovery-tab` (`auth_required`) inside the
+   *    stage with `grid-sidebar` and Host B's sidebar button visible and live,
+   *    while Window 2 stays connected to Host B.
    * 4. Submit `"tok-alpha-99"` in Window 1's masked input, verify the input
    *    clears immediately, Host A connects and loads its workspace, and inspect
    *    `hosts.json`, `hosts.yaml`, `localStorage`, and guest `window.__guestProbe`
@@ -180,7 +182,13 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
       const b = (await p.evaluate(() => (window as { gridShell: { host: { get: () => Promise<{ hostId: string | null }> } } }).gridShell.host.get())) as { hostId: string | null };
       return b.hostId === authHostA;
     });
-    await expect(winA.getByTestId("bundled-auth-title")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(winA.getByTestId("host-recovery-title")).toHaveAttribute(
+      "data-recovery-kind",
+      "auth_required",
+      { timeout: READY_TIMEOUT },
+    );
+    await expect(winA.getByTestId("grid-sidebar")).toBeVisible();
+    await expect(winA.getByTestId(`grid-v2-host-btn-${authHostB}`)).toBeVisible();
 
     // Open Window 2 on Host B — verify it connects unaffected.
     const beforeW2 = new Set(app.windows());
@@ -199,10 +207,10 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     });
 
     // Submit token in Window 1's masked recovery form.
-    const tokenInput = winA.getByTestId("bundled-auth-token-input");
+    const tokenInput = winA.getByTestId("host-recovery-auth-token-input");
     await expect(tokenInput).toHaveAttribute("type", "password");
     await tokenInput.fill(secretToken);
-    await winA.getByTestId("bundled-auth-submit").click();
+    await winA.getByTestId("host-recovery-auth-submit").click();
 
     await expect(winA.locator('[data-page-title="auth-ws"]')).toBeVisible({
       timeout: READY_TIMEOUT,
@@ -295,9 +303,14 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     await winA.evaluate(async (idA) => {
       await (window as { gridShell: { hosts: { switch: (id: string) => Promise<unknown> } } }).gridShell.hosts.switch(idA);
     }, recHostA);
-    // Re-evaluate binding via hostFetch failure or reload to reach BundledHostStatus.
+    // Re-evaluate binding via hostFetch failure or reload to reach HostRecoveryTab.
     await winA.reload();
-    await expect(winA.getByTestId("bundled-disconnected-title")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(winA.getByTestId("host-recovery-title")).toHaveAttribute(
+      "data-recovery-kind",
+      "disconnected",
+      { timeout: READY_TIMEOUT },
+    );
+    await expect(winA.getByTestId("grid-sidebar")).toBeVisible();
 
     // Window 2 stays connected and interactive.
     await termB.click();
@@ -309,7 +322,7 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
 
     // Restart Host A and click Retry -> selected workspace ws-a restores cleanly.
     await daemonA.start();
-    await winA.getByTestId("bundled-host-retry").click();
+    await winA.getByTestId("host-recovery-retry").click();
     await expect(winA).toHaveURL(/\/workspace\/host_[0-9a-z]{12}/, { timeout: READY_TIMEOUT });
     const termA = winA.getByTestId(`grid-terminal-${wsA.surfaceId}`);
     await expect(termA).toHaveAttribute("data-is-owner", "true", { timeout: READY_TIMEOUT });
@@ -323,7 +336,7 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
 
   /**
    * Proves: local supervised `gridd` controls (`grid daemon supervise status|start|diagnose --json`)
-   * operate cleanly from `BundledHostStatus` while the local HTTP API is down
+   * operate cleanly from `HostRecoveryTab` while the local HTTP API is down
    * (`server_down_engines_alive`) and reconnect the local host view on Start.
    *
    * Steps:
@@ -331,8 +344,8 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
    *    `IsolatedGridDaemon` (`localDaemon`) that starts stopped (`server_down_engines_alive`).
    * 2. Launch bundled UI with `PATH` prepended by the stub `bin` dir and the
    *    local loopback host registered while `localDaemon` is stopped.
-   * 3. Assert `bundled-local-server-controls` renders `stopped` + `server_down_engines_alive`,
-   *    then click `Start Local Server` (`bundled-local-start`), starting the
+   * 3. Assert `host-recovery-local-server-controls` renders `stopped` + `server_down_engines_alive`,
+   *    then click `Start Local Server` (`host-recovery-local-start`), starting the
    *    daemon and transitioning the view to connected workspaces.
    */
   test("local supervised gridd controls start downed local server while local API is offline", async () => {
@@ -375,14 +388,14 @@ test.describe("Bundled Desktop Recovery, Auth, Supervised Controls & Shared Host
     activeApps.push(app);
 
     const page = await waitForBundledPage(app);
-    await expect(page.getByTestId("bundled-local-server-controls")).toBeVisible({
+    await expect(page.getByTestId("host-recovery-local-server-controls")).toBeVisible({
       timeout: READY_TIMEOUT,
     });
-    await expect(page.getByTestId("bundled-local-server-controls")).toContainText(
+    await expect(page.getByTestId("host-recovery-local-server-controls")).toContainText(
       "server_down_engines_alive",
     );
 
-    await page.getByTestId("bundled-local-start").click();
+    await page.getByTestId("host-recovery-local-start").click();
     await expect(page.locator('[data-page-title="local-ws"]')).toBeVisible({
       timeout: READY_TIMEOUT,
     });
@@ -472,14 +485,14 @@ process.exit(1);
     activeApps.push(app);
 
     const page = await waitForBundledPage(app);
-    const controls = page.getByTestId("bundled-local-server-controls");
+    const controls = page.getByTestId("host-recovery-local-server-controls");
     await expect(controls).toContainText("idle", { timeout: READY_TIMEOUT });
-    await page.getByTestId("bundled-local-start").click();
+    await page.getByTestId("host-recovery-local-start").click();
     await expect(controls.getByRole("alert")).toContainText(summary, { timeout: 15_000 });
     await expect(controls.getByRole("alert")).toContainText(hint);
     await expect(controls).toContainText("store_incompatible");
 
-    await page.getByTestId("bundled-local-start").click();
+    await page.getByTestId("host-recovery-local-start").click();
     await expect(controls.getByRole("alert")).toContainText(summary);
     expect(readFileSync(startsFile, "utf8")).toBe("start\n");
   });
