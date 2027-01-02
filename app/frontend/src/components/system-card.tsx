@@ -6,9 +6,10 @@ import {
 } from "@/api/client";
 import { useDaemonAutostart } from "@/hooks/use-daemon-autostart";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
-import { useSessionContext } from "@/contexts/session-context";
+import { useOptionalSessionContext } from "@/contexts/session-context";
 import { formatUptime } from "@/components/host-metrics";
-import { useToast } from "@/components/toast";
+import { useOptionalToast } from "@/components/toast";
+import type { HostConnection } from "@/lib/host-connection";
 import type { ProjectSession } from "@/types";
 import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
@@ -94,17 +95,28 @@ function deriveTmuxStatus(health: HealthResponse | null): string {
  * Settings shortcut, primary gmuxd runtime + Grid store health, sibling
  * daemon services (jobs, code-server), and optional internal tmux status.
  */
-export function SystemCard({ hostData }: { hostData?: ReconciledWorkspaceV2 | null }) {
-  const { daemonVersion, daemonStarted, daemonPort, sessionsByServer, restartNow } =
-    useSessionContext();
-  const { addToast } = useToast();
+export function SystemCard({
+  hostData,
+  connection,
+}: {
+  hostData?: ReconciledWorkspaceV2 | null;
+  connection?: HostConnection;
+}) {
+  const sessionCtx = useOptionalSessionContext();
+  const daemonVersion = sessionCtx?.daemonVersion ?? null;
+  const daemonStarted = sessionCtx?.daemonStarted ?? null;
+  const daemonPort = sessionCtx?.daemonPort ?? null;
+  const sessionsByServer = sessionCtx?.sessionsByServer;
+  const restartNow = sessionCtx?.restartNow;
+  const toast = useOptionalToast();
   const { openSettings } = useSettingsDialog();
-  const autostart = useDaemonAutostart();
+  const autostart = useDaemonAutostart(connection);
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const connKey = connection ? `${connection.hostId ?? ""}:${connection.origin}` : "";
 
   useEffect(() => {
     let cancelled = false;
-    void getHealth()
+    void getHealth(connection)
       .then((res) => {
         if (!cancelled) setHealth(res);
       })
@@ -114,11 +126,13 @@ export function SystemCard({ hostData }: { hostData?: ReconciledWorkspaceV2 | nu
     return () => {
       cancelled = true;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connKey]);
 
-  const rows = deriveServiceRows(sessionsByServer.get(DAEMON_SERVER) ?? []);
+  const rows = deriveServiceRows(sessionsByServer?.get(DAEMON_SERVER) ?? []);
   const gmuxStatus = deriveGmuxStatus(health, hostData);
   const tmuxStatus = deriveTmuxStatus(health);
+  const effectiveVersion = daemonVersion ?? health?.version ?? null;
   const uptime =
     daemonStarted !== null
       ? formatUptime(Math.max(0, Math.floor(Date.now() / 1000) - daemonStarted))
@@ -132,21 +146,23 @@ export function SystemCard({ hostData }: { hostData?: ReconciledWorkspaceV2 | nu
       <div className="flex items-center gap-[1ch]">
         <span className="text-text-primary shrink-0">Grid</span>
         <span className="text-text-secondary truncate">
-          {daemonVersion ? `v${daemonVersion}` : "v…"}
+          {effectiveVersion ? `v${effectiveVersion}` : "v…"}
           {uptime !== null && ` · up ${uptime}`}
           {daemonPort !== null && ` · :${daemonPort}`}
         </span>
-        <button
-          type="button"
-          onClick={() =>
-            void restartNow().catch((err: unknown) => {
-              addToast(err instanceof Error ? err.message : "Failed to restart Grid");
-            })
-          }
-          className="ml-auto shrink-0 border border-border rounded px-1.5 text-text-secondary hover:text-text-primary hover:border-text-secondary transition-colors"
-        >
-          Restart
-        </button>
+        {restartNow && (
+          <button
+            type="button"
+            onClick={() =>
+              void restartNow().catch((err: unknown) => {
+                toast?.addToast(err instanceof Error ? err.message : "Failed to restart Grid");
+              })
+            }
+            className="ml-auto shrink-0 border border-border rounded px-1.5 text-text-secondary hover:text-text-primary hover:border-text-secondary transition-colors"
+          >
+            Restart
+          </button>
+        )}
       </div>
       {autostart && (
         <div

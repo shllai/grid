@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { HostOverviewTab } from "@/components/client-tabs/host-overview-tab";
 import { Control, controlClass } from "@/components/control";
 import { BundledHostStatus } from "@/components/desktop-shell/bundled-host-status";
 import { SETTINGS_TAB_LABELS, SettingsSurface } from "@/components/settings-surface";
@@ -29,7 +30,6 @@ import {
   useOptionalGridV2Workspace,
 } from "@/contexts/grid-v2-workspace-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
-import { resolvePageDisplayTitle } from "@/lib/grid-v2-display-name";
 import { useHostConnection } from "@/lib/host-connection";
 import {
   parseSettingsAddress,
@@ -341,13 +341,17 @@ function ClientSettingsBody({ tab }: { tab: ClientTab }) {
 }
 
 export function GridV2ClientTabBody({ tab }: { tab: ClientTab }) {
-  const { openClientTab, focusClientTab, splitBeside } = useClientTabs();
+  const { openClientTab } = useClientTabs();
   const wsCtx = useOptionalGridV2Workspace();
   const hostConn = useHostConnection();
   const { openSettings } = useSettingsDialog();
 
   if (tab.kind === "settings") {
     return <ClientSettingsBody tab={tab} />;
+  }
+
+  if (tab.kind === "host-overview") {
+    return <HostOverviewTab tab={tab} />;
   }
 
   if (tab.kind === "welcome") {
@@ -418,124 +422,6 @@ export function GridV2ClientTabBody({ tab }: { tab: ClientTab }) {
           <div className="rounded border border-dashed border-border/80 bg-bg-card/60 p-3 text-[11px] text-text-secondary">
             Client-local tab · Press <kbd className="rounded border border-border px-1 py-0.5 text-[10px] text-text-primary">⌘ K</kbd> anytime to switch hosts, open tabs, or paste a Grid link.
           </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (tab.kind === "host-overview") {
-    const targetHost =
-      (tab.hostKey
-        ? wsCtx?.hosts.find(
-            (h) => h.hostKey === tab.hostKey || h.hostId === tab.hostId,
-          )
-        : undefined) ??
-      wsCtx?.hosts.find((h) => h.hostKey === wsCtx.hostKey) ??
-      wsCtx?.hosts[0];
-
-    const hostName =
-      targetHost?.name ?? tab.hostName ?? hostConn.name ?? "Host";
-    const statusLabel = targetHost
-      ? formatHostStatusLabel(targetHost)
-      : hostConn.status === "connected"
-        ? "Connected"
-        : "Offline";
-
-    return (
-      <div
-        data-testid="grid-v2-client-view-host-overview"
-        data-client-tab-id={tab.id}
-        data-client-tab-kind="host-overview"
-        className="flex-1 h-full min-h-0 overflow-y-auto bg-bg-primary p-6 font-mono text-xs text-text-primary"
-      >
-        <div className="mx-auto max-w-2xl space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-            <div className="space-y-0.5">
-              <h1 className="text-base font-semibold text-text-primary">
-                {hostName}
-              </h1>
-              {targetHost?.connection.origin && (
-                <div className="text-[11px] text-text-secondary">
-                  {targetHost.connection.origin}
-                </div>
-              )}
-            </div>
-            <span
-              data-testid="client-host-overview-status"
-              className="rounded border border-border bg-bg-card px-2 py-0.5 text-[11px] text-text-secondary"
-            >
-              {statusLabel}
-            </span>
-          </div>
-
-          {!targetHost ? (
-            <p className="text-text-secondary">
-              No host is currently selected. Connect or add a host to inspect its Pages.
-            </p>
-          ) : !targetHost.available ? (
-            <div className="space-y-2 rounded border border-border bg-bg-card p-3">
-              <div className="text-text-primary font-medium">
-                {targetHost.name} is unavailable ({statusLabel})
-              </div>
-              <div className="text-text-secondary">
-                {targetHost.connection.error || targetHost.error?.message || "Host is offline."}
-              </div>
-              <Control
-                variant="chip"
-                data-testid="client-host-overview-open-recovery"
-                onClick={() =>
-                  openClientTab({
-                    kind: "host-recovery",
-                    hostKey: targetHost.hostKey,
-                    hostId: targetHost.hostId,
-                    hostName: targetHost.name,
-                  })
-                }
-              >
-                Open Recovery
-              </Control>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-secondary">
-                Pages ({targetHost.pages.length})
-              </div>
-              {targetHost.pages.length === 0 ? (
-                <div className="text-text-secondary">No Pages on this host yet.</div>
-              ) : (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {targetHost.pages.map((pg) => {
-                    const title = targetHost.workspace
-                      ? resolvePageDisplayTitle(
-                          pg,
-                          targetHost.workspace,
-                          targetHost.reconciledTabs,
-                        )
-                      : pg.title || pg.id;
-                    return (
-                      <button
-                        key={pg.id}
-                        type="button"
-                        data-testid={`client-host-overview-page-${pg.id}`}
-                        onClick={() => {
-                          if (!splitBeside) focusClientTab(null);
-                          void wsCtx?.selectHostPage(targetHost.hostKey, pg.id);
-                        }}
-                        className="rounded border border-border bg-bg-card p-3 text-left hover:border-accent/70 transition-colors"
-                      >
-                        <div className="font-medium text-text-primary truncate">
-                          {title}
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-text-secondary">
-                          {pg.id}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
         </div>
       </div>
     );

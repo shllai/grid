@@ -49,6 +49,8 @@ import {
   type ReorderPagesReqV2,
   type ResolvedTabV2,
   type RespawnTabReqV2,
+  type RespawnTabsBatchReqV2,
+  type RespawnTabsBatchRespV2,
   type SelectReqV2,
   type SetHostOperatorReqV2,
   type SetHostOperatorRespV2,
@@ -729,6 +731,26 @@ export async function respawnGridV2Tab(
 ): Promise<TabMutationRespV2> {
   assertTabId(tabId);
   return v2Post<TabMutationRespV2, RespawnTabReqV2>(GRID_V2_PATHS.tabRespawn(tabId), req, conn);
+}
+
+export async function respawnGridV2TabsBatch(
+  req: RespawnTabsBatchReqV2,
+  conn?: HostConnection,
+): Promise<RespawnTabsBatchRespV2> {
+  if (!Array.isArray(req.tab_ids) || req.tab_ids.length === 0) {
+    throw new GridV2ClientError(400, {
+      code: "invalid_request",
+      error: "respawn-batch requires at least one tab_id",
+    });
+  }
+  for (const tabId of req.tab_ids) {
+    assertTabId(tabId);
+  }
+  return v2Post<RespawnTabsBatchRespV2, RespawnTabsBatchReqV2>(
+    GRID_V2_PATHS.tabsRespawnBatch,
+    req,
+    conn,
+  );
 }
 
 export async function uploadGridV2TabFile(

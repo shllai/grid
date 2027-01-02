@@ -13,10 +13,6 @@ vi.mock("@/app", async () => {
   };
 });
 
-vi.mock("@/components/host-overview-page", () => ({
-  HostOverviewPage: () => <div data-testid="host-overview-page" />,
-}));
-
 vi.mock("@/components/not-found-page", () => ({
   NotFoundPage: () => <div data-testid="not-found-page" />,
 }));
@@ -32,20 +28,30 @@ vi.mock("@/components/grid/v2/grid-v2-entry", () => ({
   GridV2HarnessPage: () => <div data-testid="grid-v2-harness" />,
 }));
 
-describe("Canonical /tab_<12> router matching", () => {
+describe("Canonical / and /tab_<12> router matching", () => {
   afterEach(() => {
     cleanup();
   });
 
-  it("mounts GridV2ShellEntry on exact /tab_<12> and NotFoundPage on invalid paths", async () => {
-    const history = createMemoryHistory({ initialEntries: ["/tab_7kf3m9x2qp4d"] });
+  it("routes / directly into GridV2ShellEntry, matches /tab_<12>, and falls back to NotFoundPage on invalid paths", async () => {
+    const history = createMemoryHistory({ initialEntries: ["/"] });
     router.update({ history });
     await router.load();
     render(<RouterProvider router={router} />);
 
-    const entry = await screen.findByTestId("grid-v2-entry");
-    expect(entry).toHaveAttribute("data-initial-tab-id", "tab_7kf3m9x2qp4d");
+    // 1. `/` routes directly into GridV2ShellEntry (retiring separate HostOverviewPage)
+    const rootEntry = await screen.findByTestId("grid-v2-entry");
+    expect(rootEntry).toBeInTheDocument();
+    expect(rootEntry).toHaveAttribute("data-initial-tab-id", "");
 
+    // 2. `/tab_<12>` mounts GridV2ShellEntry with initialTabId
+    await router.navigate({ to: "/tab_7kf3m9x2qp4d" as never });
+    await waitFor(() => {
+      const entry = screen.getByTestId("grid-v2-entry");
+      expect(entry).toHaveAttribute("data-initial-tab-id", "tab_7kf3m9x2qp4d");
+    });
+
+    // 3. Invalid paths render NotFoundPage
     for (const badPath of [
       "/tab_bad",
       "/tab_7kf3m9x2qp4D",

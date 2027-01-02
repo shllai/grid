@@ -17,17 +17,17 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
   /**
-   * Proves: Host Overview and Sidebar expose navigation into `/plan/$id`, and
-   * `/plan/$id` renders the Plan TopBar heading, cleaned-up Plan Header, the
-   * 9-bucket Option A Frontier Strip (grouped into Active/Queued/Terminal with
-   * no `CONTAINER` filter chip and single-row fit at 1280px), the `SHL-9`
+   * Proves: The unified shell sidebar on `/` exposes `PLANS`, and `/plan/$id`
+   * renders the Plan TopBar heading, cleaned-up Plan Header, the 9-bucket
+   * Option A Frontier Strip (grouped into Active/Queued/Terminal with no
+   * `CONTAINER` filter chip and single-row fit at 1280px), the `SHL-9`
    * `CONTAINER` frame with live sub-issue progress, and `WAITING_CAPACITY`
    * treatment.
    *
    * Steps:
-   * 1. Mock the Plan Machine APIs and open `/` (Host Overview).
-   * 2. Verify the `Plans` section shows `Plan to Plan` and click its tile to
-   *    navigate to `/plan/573761b6c268`.
+   * 1. Mock the Plan Machine APIs, open `/`, and verify `grid-sidebar` exposes
+   *    `Plan to Plan` in the `PLANS` section.
+   * 2. Navigate to `/plan/573761b6c268`.
    * 3. Assert the TopBar renders `Plan: Plan to Plan`, the top-level `PLANS`
    *    sidebar section shows the compact single-row active item
    *    (`aria-current="page"`) and compact yellow `3` badge (`Plan Needs You
@@ -39,17 +39,18 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
    *    the same row as `All`, `SHL-9` shows `1/2 sub-issues Done`, and `SHL-22`
    *    appears in `WAITING_CAPACITY`.
    */
-  test("navigates from Host Overview and renders grouped 9-bucket DAG with CONTAINER and WAITING_CAPACITY", async ({
+  test("renders PLANS in unified / sidebar and renders grouped 9-bucket DAG with CONTAINER and WAITING_CAPACITY on /plan/$id", async ({
     page,
   }) => {
     await mockPlanDag(page);
     await page.goto("/");
 
-    const plansSection = page.getByTestId("host-plans-section");
-    await expect(plansSection).toBeVisible({ timeout: 10_000 });
-    await expect(plansSection.getByText("◈ Plan to Plan")).toBeVisible();
+    const homeSidebar = page.getByTestId("grid-sidebar");
+    await expect(homeSidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toBeVisible({
+      timeout: 10_000,
+    });
 
-    await page.getByTestId(`host-plan-tile-${PLAN_ID}`).click();
+    await page.goto(`/plan/${PLAN_ID}`);
     await expect(page).toHaveURL(new RegExp(`/plan/${PLAN_ID}$`));
 
     await expect(page.getByRole("group", { name: "Plan Plan to Plan" })).toBeVisible();
@@ -475,33 +476,31 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
   });
 
   /**
-   * Proves: Host Overview `Plans` and `GridSidebar`'s single-row `PLANS`
-   * section on `/workspace/$slug` discover bound and unbound plans with
+   * Proves: `GridV2Sidebar`'s single-row `PLANS` section on `/` and
+   * `/workspace/$slug` discovers bound and unbound plans with
    * priority-ordered compact trailing indicators (`{needsYou}` yellow pill >
-   * `!` > `✓` > `{done}/{total}`, zero `(0)` pills), render fine-pointer
-   * row-hover flyout cards with facts and Grid workspace actions, bind via
-   * the portalled `Bind ▾` popover, and navigate into `/plan/$id`.
+   * `!` > `✓` > `{done}/{total}`, zero `(0)` pills), renders fine-pointer
+   * row-hover flyout cards with facts and Grid workspace actions, and binds via
+   * the portalled `Bind ▾` popover.
    *
    * Steps:
    * 1. Mock two workspaces (`default`, `sandbox`), one bound plan with
    *    `needs_you: 3`, one bound zero-waiting plan (`needs_you: 0`, `done: 2`,
    *    `ai_ready: 1`), and one unbound plan (`needs_you: 1`).
-   * 2. Open `/` (Host Overview) and assert `host-plans-section` lists all 3
-   *    plans, showing dashed `Unbound` + `Needs You: 1` on the unbound tile
-   *    and omitting `Needs You: 0` on the zero-waiting bound tile.
+   * 2. Open `/` and verify the unified `GridV2ShellEntry` mounts with `PLANS`
+   *    in `GridV2Sidebar` and zero redundant `host-plans-section`.
    * 3. Navigate to `/workspace/${PLAN_SERVER}` and verify `PLANS` renders in
-   *    `GridSidebar` above `Workspaces` as single ~24px rows (`height <= 32`),
+   *    `GridSidebar` as single ~24px rows (`height <= 32`),
    *    `sidebar-plans-total-needs` reads `4`, `Quiet Plan` renders muted `2/3`
    *    progress with no `Needs You` pill, and `Multi-Host Sync` shows `◇` +
    *    compact `1` pill with no `sidebar-plan-unbound-*` badge.
    * 4. Hover `Quiet Plan` to verify the right-edge flyout card displays
    *    `Plan · Quiet Plan`, `workspace: sandbox · 2/3 done`, and
-   *    `Open workspace (sandbox)` (navigating to `/workspace/sandbox`).
+   *    `Open workspace (sandbox)`.
    * 5. Hover `Multi-Host Sync`, verify its unbound flyout card (`Unbound ·
    *    Linear project`), click `Bind workspace…` (close-then-open) to open the
    *    portalled bind popover, assert `+ Create workspace` is visible, bind to
-   *    `host_y8m4k2qx7n3p`, verify `POST /bind` + popover close + bound `◈` glyph,
-   *    and open `/plan/${PLAN_ID}` from Host Overview `/` via `Plan to Plan`.
+   *    `host_y8m4k2qx7n3p`, and verify `POST /bind` + popover close + bound `◈` glyph.
    */
   test("discovers bound and unbound plans in single-row PLANS sidebar with flyout cards and portalled bind popover", async ({
     page,
@@ -552,16 +551,8 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     });
 
     await page.goto("/");
-    const hostPlans = page.getByTestId("host-plans-section");
-    await expect(hostPlans).toBeVisible({ timeout: 10_000 });
-    await expect(hostPlans.getByText("3 plans (2 bound, 1 unbound)")).toBeVisible();
-    await expect(hostPlans.getByTestId("host-plan-unbound-9a4f12e01234")).toHaveText("Unbound");
-    await expect(hostPlans.getByTestId("host-plan-tile-9a4f12e01234")).toContainText(
-      "Needs You: 1",
-    );
-    await expect(hostPlans.getByTestId("host-plan-tile-3c8d4e5f6a7b")).not.toContainText(
-      "Needs You:",
-    );
+    await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("host-plans-section")).toHaveCount(0);
 
     await page.goto(`/workspace/${PLAN_SERVER}`);
     const sidebar = page.getByTestId("grid-sidebar");
@@ -613,11 +604,6 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect.poll(() => stub.binds).toEqual([{ slug: "9a4f12e01234", server: "host_y8m4k2qx7n3p" }]);
     await expect(pop).toBeHidden();
     await expect(unboundRow).toContainText("◈");
-
-    // Clicking the bound plan link from Host Overview (/) navigates to /plan/$id.
-    await page.goto("/");
-    await page.getByTestId("grid-sidebar").getByTestId(`sidebar-plan-item-${PLAN_ID}`).getByRole("link", { name: /Plan to Plan/ }).click();
-    await expect(page).toHaveURL(new RegExp(`/plan/${PLAN_ID}$`));
   });
 
   /**

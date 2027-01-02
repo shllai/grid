@@ -7,7 +7,6 @@ import {
 } from "@tanstack/react-router";
 import { lazy } from "react";
 import { RootWrapper, AppLayout } from "@/app";
-import { HostOverviewPage } from "@/components/host-overview-page";
 import { NotFoundPage } from "@/components/not-found-page";
 import { isCanonicalTabPath, isValidTabId } from "@/types/grid-v2";
 
@@ -78,7 +77,7 @@ const appLayoutRoute = createRoute({
 const indexRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: "/",
-  component: HostOverviewPage,
+  component: GridWorkspacePage,
 });
 
 const planRoute = createRoute({
@@ -214,7 +213,7 @@ const notFoundSplatRoute = createRoute({
 });
 
 // Canonical page names (spoken/doc vocabulary — see docs/memory/grid/ui/routes-and-shell.md):
-//   /                           → Host         (HostOverviewPage — pure Grid-native host home)
+//   /                           → Grid         (GridWorkspacePage — unified multi-host Grid shell home)
 //   /workspace                  → Grid         (GridWorkspacePage — mixed-surface Grid home)
 //   /workspace/$workspace       → Grid         (GridWorkspacePage — single Grid workspace)
 //   /workspace/$workspace/$tab  → Grid         (GridWorkspacePage — specific Grid tab;

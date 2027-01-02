@@ -144,31 +144,43 @@ async function mockBackend(
   });
 }
 
+async function openHostOverviewTab(page: Page, mobile = false): Promise<void> {
+  await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: 10_000 });
+  if (mobile) {
+    await page.getByRole("button", { name: "Toggle navigation" }).click();
+  }
+  await page.getByTestId("grid-v2-nav-host-overview").click();
+  await expect(page.getByTestId("grid-v2-client-view-host-overview")).toBeVisible({
+    timeout: 10_000,
+  });
+}
+
 test.describe("Grid system card (HOST HEALTH zone)", () => {
   /**
-   * Proves: the system card renders inside the Host health zone with the
-   * version/uptime/port daemon line, Restart control, primary `gmuxd`
-   * runtime row (with active count + store state), sibling service rows
-   * (jobs running, code-server not running) without dead View buttons, and
-   * `tmux (optional)` row below; and the shield glyph marks protected Grid
-   * workspaces while unprotected ones stay unmarked.
+   * Proves: the system card renders inside the ephemeral `<host> · Host`
+   * client-local tab's Host health zone with the version/uptime/port daemon
+   * line, Restart control, primary `gmuxd` runtime row (with active count +
+   * store state), sibling service rows (jobs running, code-server not running)
+   * without dead View buttons, and `tmux (optional)` row below; while Pages
+   * render in `GridV2Sidebar` rather than a redundant overview grid.
    *
    * Steps:
-   * 1. Install the mocked backend, navigate to `/`.
+   * 1. Install the mocked backend, navigate to `/`, and open `<host> · Host`
+   *    via `grid-v2-nav-host-overview`.
    * 2. Assert the `Grid system` card is visible inside the `Host health` region.
    * 3. Assert the daemon line shows `v3.9.1`, an `up 1h…` uptime, and `:3000`.
    * 4. Assert `gmuxd` primary row shows `v0.1.3 · 1 active · store ok` and
    *    `tmux (optional)` shows `not installed · optional`.
    * 5. Assert the Restart button and service rows (`1 job`, `not running`, no
    *    `remotes`, zero `View` buttons).
-   * 6. Assert `shield-guarded` is visible on the Workspaces grid and
-   *    `shield-regular` is absent.
+   * 6. Assert `regular` appears in `grid-sidebar`.
    */
-  test("renders the daemon line, gmuxd primary and tmux optional rows, service rows without dead View links, and protected Grid workspace shield", async ({
+  test("renders the daemon line, gmuxd primary and tmux optional rows, service rows without dead View links, and sidebar Page list", async ({
     page,
   }) => {
     await mockBackend(page);
     await page.goto("/");
+    await openHostOverviewTab(page);
 
     const zone = page.getByRole("region", { name: "Host health" });
     const card = zone.getByLabel("Grid system");
@@ -188,8 +200,7 @@ test.describe("Grid system card (HOST HEALTH zone)", () => {
     await expect(card.getByText("not running")).toBeVisible();
     await expect(card.getByRole("button", { name: "View" })).toHaveCount(0);
 
-    const pagesRegion = page.getByRole("region", { name: "Pages" });
-    await expect(pagesRegion).toContainText("regular");
+    await expect(page.getByTestId("grid-sidebar")).toContainText("regular");
   });
 
   /**
@@ -199,7 +210,7 @@ test.describe("Grid system card (HOST HEALTH zone)", () => {
    *
    * Steps:
    * 1. Install the mocked backend with the autostart endpoint stubbed to the
-   *    login-only summary, navigate to `/`.
+   *    login-only summary, navigate to `/`, and open `<host> · Host`.
    * 2. Assert the `system-card-autostart` row is visible inside the
    *    `Grid system` card and reads `autostart` + the full login-only
    *    summary.
@@ -212,6 +223,7 @@ test.describe("Grid system card (HOST HEALTH zone)", () => {
       summary: "login only (not boot)",
     });
     await page.goto("/");
+    await openHostOverviewTab(page);
 
     const card = page.getByLabel("Grid system");
     await expect(card).toBeVisible({ timeout: 10_000 });
@@ -231,7 +243,8 @@ test.describe("Grid system card (HOST HEALTH zone)", () => {
    * is off; the rest of the summary stays verbatim.
    *
    * Steps:
-   * 1. Stub the autostart endpoint with `off (lingering is off)` and open `/`.
+   * 1. Stub the autostart endpoint with `off (lingering is off)`, open `/`,
+   *    and open `<host> · Host`.
    * 2. Assert the row reads that exact reason followed by `xk daemon autostart on`.
    * 3. Assert the row remains read-only.
    */
@@ -241,6 +254,7 @@ test.describe("Grid system card (HOST HEALTH zone)", () => {
       summary: "off (lingering is off)",
     });
     await page.goto("/");
+    await openHostOverviewTab(page);
 
     const row = page.getByTestId("system-card-autostart");
     await expect(row).toBeVisible({ timeout: 10_000 });
@@ -262,13 +276,15 @@ test.describe("Grid system card (HOST HEALTH zone)", () => {
          * and never to the boot-ready state.
          *
          * Steps:
-         * 1. Stub the autostart endpoint with this scenario's summary and open `/`.
+         * 1. Stub the autostart endpoint with this scenario's summary, open `/`,
+         *    and open `<host> · Host`.
          * 2. Assert the row is visible and carries the expected exact text.
          * 3. Assert the row stays read-only.
          */
         test(`${mobile ? "mobile" : "desktop"}: renders ${scenario.summary}`, async ({ page }) => {
           await mockBackend(page, { supported: true, summary: scenario.summary });
           await page.goto("/");
+          await openHostOverviewTab(page, mobile);
 
           const row = page.getByTestId("system-card-autostart");
           await expect(row).toBeVisible({ timeout: 10_000 });
@@ -289,13 +305,14 @@ test.describe("Grid system card (HOST HEALTH zone)", () => {
    *
    * Steps:
    * 1. Install the mocked backend with the autostart endpoint answering 404,
-   *    navigate to `/`.
+   *    navigate to `/`, and open `<host> · Host`.
    * 2. Assert the card renders its daemon line and service rows.
    * 3. Assert no `system-card-autostart` element exists.
    */
   test("hides the autostart row when the daemon does not serve the route", async ({ page }) => {
     await mockBackend(page, null);
     await page.goto("/");
+    await openHostOverviewTab(page);
 
     const card = page.getByLabel("Grid system");
     await expect(card).toBeVisible({ timeout: 10_000 });

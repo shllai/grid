@@ -59,6 +59,7 @@ import {
 } from "@/lib/grid-v2-view-adapters";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 import {
+  countLostTerminals,
   deriveWorkspaceSelection,
   type NewTabSpec,
   type PageV2,
@@ -179,6 +180,27 @@ function SparklesIcon({ size = 13, className = "" }: { size?: number; className?
   );
 }
 
+function InfoIcon({ size = 12, className = "" }: { size?: number; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 16v-4" />
+      <path d="M12 8h.01" />
+    </svg>
+  );
+}
+
 function hostStatusDotClass(entry: GridV2HostEntry): string {
   if (entry.available) return "bg-accent-green";
   switch (entry.status) {
@@ -267,6 +289,7 @@ export function GridV2Sidebar({
             selection: { visible_tab_ids: [] },
             pages: [],
             reconciledTabs: {},
+            lostTerminalCount: 0,
           },
         ];
       }
@@ -311,6 +334,7 @@ export function GridV2Sidebar({
         selection: sel,
         pages,
         reconciledTabs: propWorkspaceData?.tabs ?? {},
+        lostTerminalCount: countLostTerminals(propWorkspaceData),
       },
     ];
   }, [propWorkspaceData, ctx, propMutating, hostConn]);
@@ -872,6 +896,33 @@ export function GridV2Sidebar({
 
           const statusLabel = formatHostStatusLabel(entry);
           const canCreateOnHost = canMutate || Boolean(propOnCreatePage);
+          const lostTerminalCount =
+            typeof entry.lostTerminalCount === "number"
+              ? entry.lostTerminalCount
+              : countLostTerminals(entry.workspaceData);
+
+          const openHostOverviewTab = (focusRestore = false) => {
+            if (clientTabs) {
+              clientTabs.openClientTab({
+                kind: "host-overview",
+                hostKey: entry.hostKey,
+                hostId: entry.hostId,
+                hostName: entry.name,
+                ...(focusRestore
+                  ? {
+                      meta: {
+                        focusSection: "restore",
+                        focusRestoreSeq: Date.now(),
+                      },
+                    }
+                  : {}),
+              });
+            }
+            if (!ctx && onOpenHostOverview) {
+              onOpenHostOverview();
+            }
+            onDestinationSelected?.();
+          };
 
           return (
             <section
@@ -957,6 +1008,38 @@ export function GridV2Sidebar({
                     aria-hidden="true"
                     className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${hostStatusDotClass(entry)}`}
                   />
+                </button>
+
+                {/* Post-reboot Restore N pill */}
+                {entry.available && lostTerminalCount > 0 && (
+                  <button
+                    type="button"
+                    data-testid={`grid-v2-host-restore-pill-${entry.hostKey}`}
+                    aria-label={`Restore ${lostTerminalCount} lost terminal${lostTerminalCount === 1 ? "" : "s"} on ${entry.name}`}
+                    title={`Restore ${lostTerminalCount} lost terminal${lostTerminalCount === 1 ? "" : "s"} on ${entry.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openHostOverviewTab(true);
+                    }}
+                    className="shrink-0 rounded-full border border-signal-yellow/60 bg-signal-yellow/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-signal-yellow hover:bg-signal-yellow/25 transition-colors tabular-nums"
+                  >
+                    Restore {lostTerminalCount}
+                  </button>
+                )}
+
+                {/* Host info button — opens ephemeral <host> · Host client-local tab */}
+                <button
+                  type="button"
+                  data-testid={`grid-v2-host-info-btn-${entry.hostKey}`}
+                  aria-label={`Host overview for ${entry.name}`}
+                  title={`${entry.name} · Host`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openHostOverviewTab(false);
+                  }}
+                  className="w-5 h-6 coarse:w-7 coarse:h-7 shrink-0 rounded flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-bg-well transition-colors"
+                >
+                  <InfoIcon size={12} />
                 </button>
 
                 {/* Host + New Page button (bubbles new_page drops to the host section) */}

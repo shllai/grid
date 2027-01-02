@@ -41,6 +41,7 @@ import {
   reorderGridV2Pages,
   resolveGridV2Target,
   respawnGridV2Tab,
+  respawnGridV2TabsBatch,
   selectGridV2Workspace,
   setGridV2HostOperator,
   setGridV2SplitWeights,
@@ -83,6 +84,7 @@ import { isShell, switchShellHostEntry } from "@/lib/shell";
 import { reportShellGridV2State, reportShellGridV2TabAddress } from "@/lib/shell-grid-v2";
 import { markWindowRead } from "@/lib/tab-unread";
 import {
+  countLostTerminals,
   deriveWorkspaceSelection,
   findPaneByTab,
   isValidTabId,
@@ -96,6 +98,7 @@ import {
   type PlanBindingMutationRespV2,
   type ReconciledTabV2,
   type ReconciledWorkspaceV2,
+  type RespawnTabsBatchRespV2,
   type SetHostOperatorRespV2,
   type ResolvedTabV2,
   type SplitDir,
@@ -231,6 +234,10 @@ export type MoveTabOutcome =
   | { ok: true; response: MoveTabRespV2 }
   | { ok: false; error: GridV2StateError };
 
+export type RespawnTabsBatchOutcome =
+  | { ok: true; response: RespawnTabsBatchRespV2 }
+  | { ok: false; error: GridV2StateError };
+
 export type ResolveAndFocusReason =
   | "invalid_url"
   | "unregistered_origin"
@@ -266,6 +273,7 @@ export interface GridV2HostEntry {
   selection: WorkspaceSelection;
   pages: PageV2[];
   reconciledTabs: Record<string, ReconciledTabV2>;
+  lostTerminalCount: number;
 }
 
 interface HostWorkspaceSlice {
@@ -506,6 +514,11 @@ export interface GridV2WorkspaceContextValue {
     patch: Omit<UpdateWorkspaceReqV2, "expected_rev" | "op_id">,
   ) => Promise<boolean>;
   respawnTab: (tabId: string, opts?: { cols?: number; rows?: number }) => Promise<boolean>;
+  respawnTabsBatchOnHost: (
+    hostKeyOrId: string,
+    tabIds: string[],
+    opts?: { resumeAgents?: boolean; cols?: number; rows?: number },
+  ) => Promise<RespawnTabsBatchOutcome>;
 
   // Role-based Plan & Host Operator assignment, atomic takeover & role lookup
   getTabOperatorRoles: (tabId: string) => TabOperatorRoles;
@@ -1073,6 +1086,7 @@ export function GridV2WorkspaceProvider({
         selection: sel,
         pages: hostPages,
         reconciledTabs: wsData?.tabs ?? {},
+        lostTerminalCount: countLostTerminals(wsData),
       };
     });
   }, [registeredHosts, slices]);
@@ -1888,6 +1902,56 @@ export function GridV2WorkspaceProvider({
     [runHostMutation],
   );
 
+  const respawnTabsBatchOnHost = useCallback(
+    async (
+      hostKeyOrId: string,
+      tabIds: string[],
+      opts?: { resumeAgents?: boolean; cols?: number; rows?: number },
+    ): Promise<RespawnTabsBatchOutcome> => {
+      const target = findRegisteredHost(hostKeyOrId);
+      if (!target || !isConnReadyForFetch(target)) {
+        return {
+          ok: false,
+          error: {
+            kind: "request_error",
+            message: "Target host is unavailable",
+          },
+        };
+      }
+      const key = hostKeyForConnection(target);
+      const res = await runMutationForHost(key, target, async (doc, c) => {
+        const out = await respawnGridV2TabsBatch(
+          {
+            expected_rev: doc.rev,
+            tab_ids: tabIds,
+            ...(opts?.resumeAgents !== undefined ? { resume_agents: opts.resumeAgents } : {}),
+            ...(opts?.cols !== undefined ? { cols: opts.cols } : {}),
+            ...(opts?.rows !== undefined ? { rows: opts.rows } : {}),
+          },
+          c,
+        );
+        return {
+          workspace: out.workspace,
+          selection: out.selection,
+          value: out,
+          reconcile: true,
+        };
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          error:
+            slicesRef.current[key]?.error ?? {
+              kind: "request_error",
+              message: "Failed to respawn selected terminals",
+            },
+        };
+      }
+      return { ok: true, response: res.value };
+    },
+    [findRegisteredHost, runMutationForHost],
+  );
+
   const getTabOperatorRoles = useCallback(
     (tabId: string): TabOperatorRoles => deriveTabOperatorRoles(workspace, tabId),
     [workspace],
@@ -2381,6 +2445,7 @@ export function GridV2WorkspaceProvider({
       updateTab,
       updateWorkspace,
       respawnTab,
+      respawnTabsBatchOnHost,
       getTabOperatorRoles,
       setHostOperator,
       setPlanOperator,
@@ -2443,6 +2508,7 @@ export function GridV2WorkspaceProvider({
       updateTab,
       updateWorkspace,
       respawnTab,
+      respawnTabsBatchOnHost,
       getTabOperatorRoles,
       setHostOperator,
       setPlanOperator,

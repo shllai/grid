@@ -19,12 +19,12 @@ test.describe("Mobile layout", () => {
    * Proves: `/` never introduces horizontal overflow at 375px.
    *
    * Steps:
-   * 1. Navigate to `/` and wait for the Workspaces heading.
+   * 1. Navigate to `/` and wait for `grid-v2-shell`.
    * 2. Assert `document.body.scrollWidth <= 375`.
    */
   test("page does not overflow horizontally on /", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("region", { name: "Pages" })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: 10_000 });
     const bodyWidth = await page.evaluate(() => document.body.scrollWidth);
     expect(bodyWidth).toBeLessThanOrEqual(MOBILE_VIEWPORT.width);
   });
@@ -85,6 +85,7 @@ test.describe("Mobile layout", () => {
    */
   test("mobile drawer opens below top bar", async ({ page }) => {
     await page.goto("/");
+    await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: 10_000 });
     const toggle = page.getByRole("button", { name: "Toggle navigation" });
     await expect(toggle).toBeVisible({ timeout: 10_000 });
 

@@ -56,6 +56,20 @@ export type TerminalLiveState =
   | "missing"
   | "daemon_unavailable";
 
+export type BatchRespawnStatus = "respawned" | "skipped" | "error";
+
+export function isRestorableTerminalState(state?: TerminalLiveState): boolean {
+  switch (state) {
+    case "exited":
+    case "restorable":
+    case "missing":
+    case "daemon_unavailable":
+      return true;
+    default:
+      return false;
+  }
+}
+
 export type TabLiveState = "loading" | "ready" | "unreachable" | "blocked";
 
 export type StoreHealth = "ok" | "corrupt";
@@ -121,6 +135,7 @@ export const GRID_V2_PATHS = {
   pageLayoutWeights: (pageId: string) => `/api/grid/pages/${encodeURIComponent(pageId)}/layout/weights`,
   pageClose: (pageId: string) => `/api/grid/pages/${encodeURIComponent(pageId)}/close`,
   tabs: "/api/grid/tabs",
+  tabsRespawnBatch: "/api/grid/tabs/respawn-batch",
   tabGet: (tabId: string) => `/api/grid/tabs/${encodeURIComponent(tabId)}`,
   tabUpdate: (tabId: string) => `/api/grid/tabs/${encodeURIComponent(tabId)}/update`,
   tabSplit: (tabId: string) => `/api/grid/tabs/${encodeURIComponent(tabId)}/split`,
@@ -342,6 +357,12 @@ export interface DaemonHealthV2 {
   error?: string;
 }
 
+export interface ResumableAgentV2 {
+  agent: string;
+  session_id: string;
+  session_ref: string;
+}
+
 export interface ReconciledTerminalV2 {
   state: TerminalLiveState;
   cols?: number;
@@ -350,6 +371,7 @@ export interface ReconciledTerminalV2 {
   exit_code?: number;
   signal?: number;
   cwd?: string;
+  last_cwd?: string;
   argv?: string[];
   shell_pid?: number;
   foreground_pid?: number;
@@ -360,6 +382,8 @@ export interface ReconciledTerminalV2 {
   viewers?: ViewerSummaryV2[];
   agent?: AgentStateSidecarV2;
   active_work?: boolean;
+  restorable?: boolean;
+  resumable_agent?: ResumableAgentV2;
 }
 
 export interface ReconciledTabV2 extends Omit<TabV2, "terminal"> {
@@ -375,6 +399,26 @@ export interface ReconciledWorkspaceV2 {
   selection: WorkspaceSelection;
   tabs?: Record<string, ReconciledTabV2>;
   engine?: DaemonHealthV2;
+  lost_terminal_count?: number;
+}
+
+export function isTabRestorable(rec?: ReconciledTabV2 | null): boolean {
+  if (!rec || rec.kind !== "terminal" || !rec.terminal) return false;
+  if (typeof rec.terminal.restorable === "boolean") return rec.terminal.restorable;
+  return isRestorableTerminalState(rec.terminal.state);
+}
+
+export function countLostTerminals(data?: ReconciledWorkspaceV2 | null): number {
+  if (!data) return 0;
+  if (typeof data.lost_terminal_count === "number" && Number.isFinite(data.lost_terminal_count)) {
+    return Math.max(0, data.lost_terminal_count);
+  }
+  if (!data.tabs) return 0;
+  let count = 0;
+  for (const rec of Object.values(data.tabs)) {
+    if (isTabRestorable(rec)) count++;
+  }
+  return count;
 }
 
 export interface ResolvedTabV2 {
@@ -598,6 +642,32 @@ export interface RespawnTabReqV2 {
   op_id?: string;
   cols?: number;
   rows?: number;
+}
+
+export interface RespawnTabsBatchReqV2 {
+  expected_rev: number;
+  op_id?: string;
+  tab_ids: string[];
+  resume_agents?: boolean;
+  cols?: number;
+  rows?: number;
+}
+
+export interface RespawnTabBatchResultV2 {
+  tab_id: string;
+  status: BatchRespawnStatus;
+  reason?: string;
+  error?: string;
+  cwd?: string;
+  resumed_agent?: ResumableAgentV2;
+  resume_skipped?: string;
+}
+
+export interface RespawnTabsBatchRespV2 {
+  workspace: WorkspaceDocV2;
+  selection: WorkspaceSelection;
+  results: RespawnTabBatchResultV2[];
+  idempotent_replay: boolean;
 }
 
 export interface ListPlanBindingsRespV2 {

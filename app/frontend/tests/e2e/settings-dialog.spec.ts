@@ -426,20 +426,23 @@ test.describe("Settings dialog", () => {
   });
 
   /**
-   * Proves: the top-bar gear is a toggle — while Settings is open (gear
-   * latched), clicking it again closes the overlay, removes the `settings`
-   * search key, and leaves focus on the gear.
+   * Proves: clicking the top-bar gear button (`Open settings`) opens Settings
+   * with `aria-pressed="true"` and `?settings=general`, and clicking the gear
+   * again closes Settings, clears `?settings`, sets `aria-pressed="false"`,
+   * and returns focus to the gear.
    *
    * Steps:
-   * 1. Navigate to `/grid-test-e2e`; click the gear; assert Settings is open,
-   *    the gear is pressed, and the URL carries `settings=general`.
+   * 1. Load `/` and collapse the sidebar via `Toggle navigation` so the top-bar
+   *    gear renders in `<header>`; click `Open settings` and assert the dialog
+   *    opens, the gear is pressed, and the URL carries `settings=general`.
    * 2. Click the gear again; assert the overlay is gone, the gear is no longer
    *    pressed, the URL has no `settings` key, and the gear holds focus.
    */
   test("clicking the top-bar gear again closes Settings", async ({ page }) => {
-    await seedStatusBarExpanded(page);
     await page.goto("/");
-    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("grid-v2-shell")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("grid-sidebar")).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Toggle navigation" }).click();
     const gear = page.getByRole("button", { name: "Open settings" });
     await expect(gear).toBeVisible({ timeout: 10_000 });
 
@@ -457,27 +460,22 @@ test.describe("Settings dialog", () => {
 
   /**
    * Proves: a This-host edit round-trips through the live backend: committing
-   * the Name field in the Hosts self-row `Edit` modal POSTs `/api/settings`
+   * the Name field in the Hosts self-row `Rename` modal POSTs `/api/settings`
    * (the `instance_name` key), the stored setting reflects the value, the
-   * status bar's host segment prefers the override live (no reload), and
+   * top-bar host nameplate prefers the override live (no reload), and
    * clearing the field clears the setting.
    *
    * Steps:
-   * 1. Navigate to `/grid-test-e2e`; open the dialog via the top-bar gear and switch to `Hosts`.
-   * 2. Open `Edit` on `self-host-row`, fill the Name input with the unique test name, and click Save.
+   * 1. Navigate to `/?settings=hosts` so the Hosts settings tab opens on the unified `/` shell.
+   * 2. Open `Rename` on `This computer`, fill the Name input with the unique test name, and click Save.
    * 3. Poll `GET /api/settings` until its `instance_name` entry carries the test name.
-   * 4. Assert the status bar's host segment (`status-bar-host`) shows the test name.
-   * 5. Open `Edit` on `self-host-row` again, clear the Name input, and click Save.
+   * 4. Assert the top-bar host details button reflects the test name live.
+   * 5. Open `Rename` on `This computer` again, clear the Name input, and click Save.
    * 6. Poll `GET /api/settings` until its `instance_name` entry returns `null`.
    */
   test("editing the instance name persists a host-scoped value (and clears)", async ({ page }) => {
-    await seedStatusBarExpanded(page);
-    await page.goto("/");
-    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
-
-    await page.getByRole("button", { name: "Open settings" }).click();
+    await page.goto("/?settings=hosts");
     await expectDialogOpen(page);
-    await page.getByRole("tab", { name: "Hosts" }).click();
 
     const thisComputer = page.getByRole("region", { name: /^This computer/ });
     await thisComputer.getByRole("button", { name: "Rename" }).click();
@@ -496,11 +494,9 @@ test.describe("Settings dialog", () => {
       )
       .toBe(TEST_INSTANCE_NAME);
 
-    // The status bar's host segment prefers the override, live (no reload) —
-    // the desktop home for the hostname since the HOST panel went drawer-only
-    // (260814-ldbs; the drawer panel keeps the same live behavior on mobile).
+    // The top-bar host nameplate prefers the override live (no reload).
     await expect(
-      page.getByTestId("status-bar-host").getByText(TEST_INSTANCE_NAME),
+      page.getByRole("button", { name: `Host details: ${TEST_INSTANCE_NAME}` }),
     ).toBeVisible({ timeout: 5_000 });
 
     // Clearing the field clears the setting.
@@ -1080,25 +1076,24 @@ test.describe("Settings dialog", () => {
 
 
   /**
-   * Proves: on Host Overview with the desktop status bar expanded, Settings
-   * stops at the status bar and the bar keeps its own hit target.
+   * Proves: on the unified `/` shell with the desktop workspace footer mounted,
+   * Settings stops at the footer and the footer keeps its own hit target.
    *
    * Steps:
-   * 1. Seed the expanded status bar and load Host Overview (`/`) with a deep link that opens Settings.
-   * 2. Check the overlay's bottom edge meets the status bar's top edge.
-   * 3. Check the point at the bar's centre hits the bar, not Settings.
+   * 1. Load `/` with a deep link (`/?settings=general`) that opens Settings.
+   * 2. Check the overlay's bottom edge meets the workspace footer's top edge.
+   * 3. Check the point at the footer's centre hits the footer, not Settings.
    */
-  test("desktop Settings stops at the status bar on Host Overview", async ({ page }) => {
-    await seedStatusBarExpanded(page);
+  test("desktop Settings stops at the workspace footer on /", async ({ page }) => {
     await page.goto("/?settings=general");
     const dialog = page.getByRole("dialog", { name: "Settings" });
-    const status = page.getByRole("region", { name: "Status bar" });
+    const footer = page.getByRole("region", { name: "Workspace footer" });
     await expect(dialog).toBeVisible();
-    await expect(status).toBeVisible();
+    await expect(footer).toBeVisible();
     const overlay = await dialog.boundingBox();
-    const bar = await status.boundingBox();
+    const bar = await footer.boundingBox();
     expect(overlay && bar && Math.abs(overlay.y + overlay.height - bar.y)).toBeLessThan(1);
-    expect(await status.evaluate((element) => {
+    expect(await footer.evaluate((element) => {
       const rect = element.getBoundingClientRect();
       return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
     })).toBe(true);
