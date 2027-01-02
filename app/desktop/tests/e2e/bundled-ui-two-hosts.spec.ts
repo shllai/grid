@@ -627,9 +627,7 @@ test.describe("Packaged Electron UI -> Two Hosts", () => {
       timeout: READY_TIMEOUT,
     });
 
-    await verPage.getByRole("button", { name: "+ New Page" }).click();
-    await verPage.getByRole("textbox", { name: "Workspace name" }).fill("trigger-426");
-    await verPage.getByRole("button", { name: "Create" }).click();
+    await verPage.locator("[data-testid^='grid-v2-host-add-page-']").first().click();
 
     await expect(verPage.getByTestId("host-recovery-title")).toHaveAttribute(
       "data-recovery-kind",

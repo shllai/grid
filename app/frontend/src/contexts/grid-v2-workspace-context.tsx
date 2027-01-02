@@ -631,7 +631,13 @@ export function GridV2WorkspaceProvider({
         error: null,
         errorCode: null,
       };
-      if (hostKeyForConnection(base) === activeKey || srv.current || srv.active) {
+      const hasActiveIdentity = Boolean(activeConn.origin || activeConn.hostId);
+      const matchesActive =
+        hostKeyForConnection(base) === activeKey ||
+        (Boolean(origin) && Boolean(activeConn.origin) && origin === activeConn.origin.replace(/\/+$/, "")) ||
+        (Boolean(srv.id) && Boolean(activeConn.hostId) && srv.id === activeConn.hostId) ||
+        (!hasActiveIdentity && Boolean(srv.current));
+      if (matchesActive) {
         return {
           ...base,
           ...activeConn,
@@ -690,9 +696,16 @@ export function GridV2WorkspaceProvider({
 
   const registeredHosts = useMemo<HostConnection[]>(() => {
     if (isZeroHostMode) return [];
-    const list = [...baseHosts];
+    const seen = new Set<string>();
+    const list: HostConnection[] = [];
+    for (const h of baseHosts) {
+      const k = hostKeyForConnection(h);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      list.push(h);
+    }
     const activeKey = hostKeyForConnection(conn);
-    if (!list.some((h) => hostKeyForConnection(h) === activeKey)) {
+    if (!seen.has(activeKey)) {
       list.unshift(conn);
     }
     return list;

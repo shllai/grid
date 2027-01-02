@@ -299,11 +299,12 @@ export function GridV2Sidebar({
           error: null,
           errorCode: null,
         };
+        const hasActiveIdentity = Boolean(hostConn.origin || hostConn.hostId);
         const isCurrent =
           hostKeyForConnection(baseConn) === activeKey ||
-          srv.id === hostConn.hostId ||
-          srv.current ||
-          srv.active;
+          (Boolean(origin) && Boolean(hostConn.origin) && origin === hostConn.origin.replace(/\/+$/, "")) ||
+          (Boolean(srv.id) && Boolean(hostConn.hostId) && srv.id === hostConn.hostId) ||
+          (!hasActiveIdentity && Boolean(srv.current));
         const entryConn = isCurrent
           ? {
               ...baseConn,
