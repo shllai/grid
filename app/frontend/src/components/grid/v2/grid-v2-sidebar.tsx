@@ -232,6 +232,7 @@ export interface GridV2SidebarProps {
   onOpenPlan?: (slugId: string) => void;
   onOpenPlanQueue?: (slugId: string) => void;
   onOpenWorkspace?: (hostId: string) => void;
+  onSyncWorkspaceRoute?: (hostId: string, tabId?: string | null) => void;
   onOpenHostOverview?: () => void;
   onOpenWelcome?: () => void;
   onOpenSettings?: () => void;
@@ -249,6 +250,7 @@ export function GridV2Sidebar({
   onOpenPlan,
   onOpenPlanQueue,
   onOpenWorkspace,
+  onSyncWorkspaceRoute,
   onOpenHostOverview,
   onOpenWelcome,
   onOpenSettings,
@@ -881,14 +883,16 @@ export function GridV2Sidebar({
             onSelectPage: (pageId) => {
               expandPage(entry.hostKey, pageId);
               unfocusNonSplitClientTab();
+              const page = entry.workspace?.pages[pageId];
+              const targetTabId =
+                page?.focused_tab_id ?? models.find((m) => m.pageId === pageId)?.tabs[0]?.tabId ?? null;
               if (ctx) {
                 void ctx.selectHostPage(entry.hostKey, pageId);
+                if (isActiveHost && entry.hostId) {
+                  onSyncWorkspaceRoute?.(entry.hostId, targetTabId);
+                }
               } else if (propOnSelectPage) {
-                const page = entry.workspace?.pages[pageId];
-                propOnSelectPage(
-                  pageId,
-                  page?.focused_tab_id ?? models.find((m) => m.pageId === pageId)?.tabs[0]?.tabId ?? null,
-                );
+                propOnSelectPage(pageId, targetTabId);
               }
               onDestinationSelected?.();
             },
@@ -896,6 +900,9 @@ export function GridV2Sidebar({
               unfocusNonSplitClientTab();
               if (ctx) {
                 void ctx.selectHostTab(entry.hostKey, tabId);
+                if (isActiveHost && entry.hostId) {
+                  onSyncWorkspaceRoute?.(entry.hostId, tabId);
+                }
               } else if (propOnSelectPage) {
                 const tab = entry.workspace?.tabs[tabId];
                 if (tab) propOnSelectPage(tab.page_id, tabId);
@@ -1159,9 +1166,15 @@ export function GridV2Sidebar({
                       e.stopPropagation();
                       if (!entry.available) return;
                       if (ctx) {
-                        void ctx.createSoloPageOnHost(entry.hostKey, {
-                          kind: "terminal",
-                        });
+                        void ctx
+                          .createSoloPageOnHost(entry.hostKey, {
+                            kind: "terminal",
+                          })
+                          .then((created) => {
+                            if (created && isActiveHost && entry.hostId) {
+                              onSyncWorkspaceRoute?.(entry.hostId, created.tab.id);
+                            }
+                          });
                       } else if (propOnCreatePage) {
                         propOnCreatePage();
                       }

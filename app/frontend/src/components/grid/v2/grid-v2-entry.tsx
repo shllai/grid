@@ -187,6 +187,7 @@ function GridV2InnerShell({
   initialTabId,
   initialTargetUrl,
   onOpenWorkspace,
+  onSyncWorkspaceRoute,
   onOpenHostOverview,
 }: {
   liveViews?: boolean;
@@ -194,6 +195,7 @@ function GridV2InnerShell({
   initialTabId?: string;
   initialTargetUrl?: string;
   onOpenWorkspace?: (targetHostId: string) => void;
+  onSyncWorkspaceRoute?: (targetHostId: string, targetTabId?: string | null) => void;
   onOpenHostOverview?: () => void;
 }) {
   const ctx = useGridV2Workspace();
@@ -1429,6 +1431,7 @@ function GridV2InnerShell({
       onOpenPlan={handleOpenPlanTabBySlug}
       onOpenPlanQueue={handleOpenPlanQueueTabBySlug}
       onOpenWorkspace={onOpenWorkspace}
+      onSyncWorkspaceRoute={onSyncWorkspaceRoute}
       onOpenHostOverview={onOpenHostOverview ?? (() => handleOpenClientHostOverviewTab(false))}
       onOpenWelcome={handleOpenWelcomeTab}
       onOpenSettings={() => handleOpenSettingsTab("general")}
@@ -1784,6 +1787,25 @@ function LiveRouterInnerShell({
   const navigate = useNavigate();
   const { hostId } = useGridV2Workspace();
 
+  const handleSyncWorkspaceRoute = useCallback(
+    (targetHostId: string, targetTabId?: string | null) => {
+      const target = targetHostId || hostId || "";
+      if (!target) return;
+      if (targetTabId) {
+        void navigate({
+          to: "/workspace/$workspace/$tab",
+          params: { workspace: target, tab: targetTabId },
+        });
+      } else {
+        void navigate({
+          to: "/workspace/$workspace",
+          params: { workspace: target },
+        });
+      }
+    },
+    [hostId, navigate],
+  );
+
   return (
     <GridV2InnerShell
       liveViews={liveViews}
@@ -1796,6 +1818,7 @@ function LiveRouterInnerShell({
           params: { workspace: targetHostId || hostId || "" },
         })
       }
+      onSyncWorkspaceRoute={handleSyncWorkspaceRoute}
     />
   );
 }

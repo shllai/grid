@@ -79,8 +79,16 @@ test.beforeEach(async () => {
   page = await pageByOrigin(app, hostOrigins().a, READY_TIMEOUT);
   await page.waitForLoadState("load");
   // Host squares mount in SidebarHead on sidebar-bearing routes.
+  const healthSettled = page.waitForResponse(
+    (res) => res.url().includes("/api/health") && res.status() === 200,
+    { timeout: READY_TIMEOUT },
+  );
   await page.goto(new URL("/workspace", hostOrigins().a).href);
   await expect(page.getByTestId("shell-host-square")).toHaveCount(2, { timeout: READY_TIMEOUT });
+  await healthSettled;
+  await expect(
+    page.getByTestId("shell-nameplate").getByRole("img", { name: "Connected" }),
+  ).toBeVisible({ timeout: READY_TIMEOUT });
 });
 
 test.afterEach(async () => {
