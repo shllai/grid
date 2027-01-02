@@ -18,6 +18,9 @@ import {
   isValidPlanKey,
   isValidPublicId,
   parseCanonicalTabUrl,
+  parseCreateHostPagePayload,
+  parseCreatePageResponse,
+  parseGridV2ErrorBody,
   validateHttpsFqdnOrigin,
   type GridV2ErrorCode,
   type PublicIdKind,
@@ -159,4 +162,133 @@ test("shared cross-language fixtures under configs/fixtures/grid-v2", () => {
   }
   assert.equal(GRID_V2_PATHS.tabMove("tab_7kf3m9x2qp4d"), "/api/grid/tabs/tab_7kf3m9x2qp4d/move");
   assert.equal(GRID_V2_PATHS.workspaceOperator, "/api/grid/workspace/operator");
+});
+
+test("parseCreateHostPagePayload validates narrowly typed terminal payloads and rejects URL/method/extra keys", () => {
+  assert.deepEqual(
+    parseCreateHostPagePayload({
+      hostId: "host_9p3n7xq2k4m8",
+      tab: { kind: "terminal" },
+    }),
+    {
+      hostId: "host_9p3n7xq2k4m8",
+      select: true,
+      tab: { kind: "terminal" },
+    },
+  );
+
+  assert.deepEqual(
+    parseCreateHostPagePayload({
+      hostId: " host_9p3n7xq2k4m8 ",
+      title: "AWS shell",
+      select: false,
+      tab: {
+        kind: "terminal",
+        title: "zsh",
+        terminal: {
+          spawn: {
+            cwd: "/home/ubuntu",
+            argv: ["zsh", "-l"],
+            env: { TERM: "xterm-256color" },
+            cols: 120,
+            rows: 40,
+          },
+        },
+      },
+    }),
+    {
+      hostId: "host_9p3n7xq2k4m8",
+      title: "AWS shell",
+      select: false,
+      tab: {
+        kind: "terminal",
+        title: "zsh",
+        terminal: {
+          spawn: {
+            cwd: "/home/ubuntu",
+            argv: ["zsh", "-l"],
+            env: { TERM: "xterm-256color" },
+            cols: 120,
+            rows: 40,
+          },
+        },
+      },
+    },
+  );
+
+  const rejected: unknown[] = [
+    null,
+    "host_9p3n7xq2k4m8",
+    [],
+    { hostId: "", tab: { kind: "terminal" } },
+    { hostId: "__offline__", tab: { kind: "terminal" } },
+    { hostId: "host/bad", tab: { kind: "terminal" } },
+    { hostId: "host_9p3n7xq2k4m8", tab: { kind: "webview" } },
+    { hostId: "host_9p3n7xq2k4m8", tab: { kind: "settings" } },
+    { hostId: "host_9p3n7xq2k4m8", tab: { kind: "terminal" }, url: "http://127.0.0.1:9999/api/grid/pages" },
+    { hostId: "host_9p3n7xq2k4m8", tab: { kind: "terminal" }, path: "/api/grid/pages" },
+    { hostId: "host_9p3n7xq2k4m8", tab: { kind: "terminal" }, method: "DELETE" },
+    { hostId: "host_9p3n7xq2k4m8", tab: { kind: "terminal", extra: true } },
+    { hostId: "host_9p3n7xq2k4m8", tab: { kind: "terminal", terminal: { extra: true } } },
+    { hostId: "host_9p3n7xq2k4m8", tab: { kind: "terminal", terminal: { spawn: { argv: ["ok", 42] } } } },
+    { hostId: "host_9p3n7xq2k4m8", tab: { kind: "terminal", terminal: { spawn: { cols: 0 } } } },
+    { hostId: "host_9p3n7xq2k4m8", select: "yes", tab: { kind: "terminal" } },
+    { hostId: "host_9p3n7xq2k4m8", title: "bad\0title", tab: { kind: "terminal" } },
+  ];
+  for (const bad of rejected) {
+    assert.equal(parseCreateHostPagePayload(bad), null, `expected null for ${JSON.stringify(bad)}`);
+  }
+});
+
+test("parseGridV2ErrorBody and parseCreatePageResponse validate backend responses", () => {
+  assert.deepEqual(
+    parseGridV2ErrorBody(
+      JSON.stringify({ code: "rev_conflict", error: "stale rev", current_rev: 7 }),
+      409,
+      "fallback",
+    ),
+    { errorCode: "rev_conflict", error: "stale rev", currentRev: 7 },
+  );
+  assert.deepEqual(parseGridV2ErrorBody("<html>502</html>", 502, "Upstream failed"), {
+    errorCode: "HTTP_502",
+    error: "Upstream failed",
+  });
+
+  const validResp = parseCreatePageResponse(
+    JSON.stringify({
+      page: { id: "pg_3mx8k4qp9w2d", title: "" },
+      tab: { id: "tab_7kf3m9x2qp4d", kind: "terminal" },
+      workspace: { host_id: "host_9p3n7xq2k4m8", rev: 2 },
+      selection: { selected_page_id: "pg_3mx8k4qp9w2d", focused_tab_id: "tab_7kf3m9x2qp4d" },
+    }),
+  );
+  assert.equal(validResp.ok, true);
+  if (validResp.ok) {
+    assert.equal(validResp.page.id, "pg_3mx8k4qp9w2d");
+    assert.equal(validResp.tab.id, "tab_7kf3m9x2qp4d");
+    assert.equal(validResp.workspace.host_id, "host_9p3n7xq2k4m8");
+    assert.equal(validResp.workspace.rev, 2);
+  }
+
+  assert.equal(parseCreatePageResponse("not json").ok, false);
+  assert.equal(
+    parseCreatePageResponse(
+      JSON.stringify({
+        page: { id: "bad_page" },
+        tab: { id: "tab_7kf3m9x2qp4d" },
+        workspace: { host_id: "host_9p3n7xq2k4m8", rev: 2 },
+      }),
+    ).ok,
+    false,
+  );
+  assert.equal(
+    parseCreatePageResponse(
+      JSON.stringify({
+        page: { id: "pg_3mx8k4qp9w2d" },
+        tab: { id: "tab_bad" },
+        workspace: { host_id: "host_9p3n7xq2k4m8", rev: 2 },
+      }),
+    ).ok,
+    false,
+  );
 });

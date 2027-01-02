@@ -1706,7 +1706,7 @@ export function GridV2ShellEntry({
       <GridV2WorkspaceProvider
         hosts={hosts}
         connection={activeConnection}
-        onSelectHost={setSelectedHostId}
+        onSelectHost={hosts && hosts.length > 0 ? setSelectedHostId : undefined}
       >
         {effectiveLiveViews ? (
           <LiveRouterInnerShell
