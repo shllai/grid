@@ -131,7 +131,11 @@ base("desktop bundled navigation, SSH tunnel, 401 login recovery, /code/ routing
     });
 
     const authPage = await findPage(app, (u) => u.startsWith(`${BUNDLED_ORIGIN}/`), READY_TIMEOUT);
-    await expect(authPage.getByTestId("bundled-auth-title")).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(authPage.getByTestId("host-recovery-title")).toHaveAttribute(
+      "data-recovery-kind",
+      "auth_required",
+      { timeout: READY_TIMEOUT },
+    );
 
     const outFile = recordingPath();
     if (outFile) {
@@ -140,9 +144,9 @@ base("desktop bundled navigation, SSH tunnel, 401 login recovery, /code/ routing
     await beat(authPage, 800);
 
     // 1. Login recovery on 401 host.
-    await authPage.getByTestId("bundled-auth-token-input").fill(demoToken);
+    await authPage.getByTestId("host-recovery-auth-token-input").fill(demoToken);
     await pace(authPage);
-    await authPage.getByTestId("bundled-auth-submit").click();
+    await authPage.getByTestId("host-recovery-auth-submit").click();
     await expect(authPage.locator('[data-page-title="auth-ws"]')).toBeVisible({ timeout: READY_TIMEOUT });
     await beat(authPage, 700);
 

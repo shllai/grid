@@ -333,9 +333,9 @@ test.describe("SHL-230 Desktop Private Tailnet Transport Integration", () => {
 
       // 8. Host B requires host-scoped Bearer token -> shows auth_required -> sign in -> connects!
       const pageB = await waitForHostPage(app, "host_bbbbbbbbbbbb");
-      await expect(pageB.getByTestId("bundled-auth-form")).toBeVisible({ timeout: READY_TIMEOUT });
-      await pageB.getByTestId("bundled-auth-token-input").fill("secret-host-b");
-      await pageB.getByTestId("bundled-auth-submit").click();
+      await expect(pageB.getByTestId("host-recovery-auth-form")).toBeVisible({ timeout: READY_TIMEOUT });
+      await pageB.getByTestId("host-recovery-auth-token-input").fill("secret-host-b");
+      await pageB.getByTestId("host-recovery-auth-submit").click();
       await expect(pageB.getByTestId("grid-v2-shell")).toBeVisible({ timeout: READY_TIMEOUT });
       await expect(pageB.getByTestId("grid-v2-shell")).toHaveAttribute(
         "data-focused-tab-id",

@@ -36,10 +36,12 @@
  *   - `hosts`: local machine's `hosts.yaml`-backed host-list contract
  *     (`hosts:list`, `hosts:add`, `hosts:remove`, `hosts:switch`,
  *     `hosts:configure`, `hosts:open-path`, `hosts:probe`, `hosts:check`,
- *     `onOpenSettings`, `onNavigate`, `onChanged`) for Settings → Remote →
- *     Other hosts (`scope="app"`), providing CORS-free main-process probing,
- *     non-switching add, offline-with-name registration, warm/cold route
- *     navigation, and drift checks. Gated like `servers:*`.
+ *     `hosts:prefetch`, `hosts:create-page`, `onOpenSettings`, `onNavigate`,
+ *     `onChanged`) for Settings → Remote → Other hosts (`scope="app"`) and
+ *     isolated cross-host workspace actions, providing CORS-free main-process
+ *     probing, non-switching add, offline-with-name registration, warm/cold
+ *     route navigation, per-host session prefetch/page creation, and drift
+ *     checks. Gated like `servers:*`.
  *   - `prefs`: the desktop app's strip and viewer preferences. Main validates
  *     `set(key, value)` and `seed(entries)`, and seeds only absent viewer keys.
  *     `get` and both change subscriptions carry the shared snapshot.
@@ -247,6 +249,24 @@ contextBridge.exposeInMainWorld("gridShell", {
     probe: (url: string): Promise<unknown> => ipcRenderer.invoke("hosts:probe", url),
     check: (ids?: string[]): Promise<unknown> => ipcRenderer.invoke("hosts:check", ids),
     prefetch: (hostId: string): Promise<unknown> => ipcRenderer.invoke("hosts:prefetch", hostId),
+    createPage: (payload: {
+      hostId: string;
+      title?: string;
+      select?: boolean;
+      tab: {
+        kind: "terminal";
+        title?: string;
+        terminal?: {
+          spawn?: {
+            cwd?: string;
+            argv?: string[];
+            env?: Record<string, string>;
+            cols?: number;
+            rows?: number;
+          };
+        };
+      };
+    }): Promise<unknown> => ipcRenderer.invoke("hosts:create-page", payload),
     onOpenSettings: (handler: (payload: unknown) => void): (() => void) => {
       const listener = (_event: unknown, payload: unknown): void => handler(payload);
       ipcRenderer.on("hosts:open-settings", listener);

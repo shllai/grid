@@ -24,6 +24,7 @@ import {
   useState,
   type DragEvent,
 } from "react";
+import { useOptionalShellHosts } from "@/components/desktop-shell/shell-hosts-context";
 import { GearIcon, PlusIcon } from "@/components/sidebar/icons";
 import { PlansSection } from "@/components/sidebar/plans-section";
 import { useOptionalToast } from "@/components/toast";
@@ -36,7 +37,13 @@ import {
 } from "@/contexts/grid-v2-workspace-context";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
-import { useHostConnection } from "@/lib/host-connection";
+import {
+  hostKeyForConnection,
+  toWsOrigin,
+  useHostConnection,
+  type HostConnection,
+} from "@/lib/host-connection";
+import { switchShellHostEntry } from "@/lib/shell";
 import {
   resolvePageDisplayTitle,
   resolveTabDisplayTitle,
@@ -252,16 +259,85 @@ export function GridV2Sidebar({
   const ctx = useOptionalGridV2Workspace();
   const clientTabs = useOptionalClientTabs();
   const hostConn = useHostConnection();
+  const shellHosts = useOptionalShellHosts();
   const canMutate = Boolean(ctx);
   const planQueue = usePlanQueue();
   const toast = useOptionalToast();
   const { openSettings } = useSettingsDialog();
 
-  // Build single-host fallback entry when rendered outside GridV2WorkspaceProvider
-  // (e.g. HostOverviewPage / PlanPage).
+  // Build fallback host entries when rendered outside GridV2WorkspaceProvider
+  // (e.g. HostOverviewPage / PlanPage). In bundled desktop mode, surface ALL
+  // registered hosts from ShellHostsContext so other hosts remain clickable
+  // even while the active host is errored/auth-gated.
   const fallbackHosts = useMemo<GridV2HostEntry[]>(() => {
     if (!propWorkspaceData && ctx) return ctx.hosts;
     const ws = propWorkspaceData?.workspace ?? null;
+    const sel =
+      propWorkspaceData?.selection ??
+      (ws ? deriveWorkspaceSelection(ws) : { visible_tab_ids: [] });
+    const pages: PageV2[] = ws
+      ? ws.page_order.map((id) => ws.pages[id]).filter((p): p is PageV2 => Boolean(p))
+      : [];
+
+    if (hostConn.mode === "bundled" && shellHosts?.servers && shellHosts.servers.length > 0) {
+      const activeKey = hostKeyForConnection(hostConn);
+      return shellHosts.servers.map((srv) => {
+        const origin = srv.url.replace(/\/+$/, "");
+        const baseConn: HostConnection = {
+          hostId: srv.id,
+          durableHostId: srv.hostId ?? srv.id,
+          name: srv.name,
+          origin,
+          wsOrigin: toWsOrigin(origin),
+          canonicalUrl: srv.canonicalUrl ?? null,
+          mode: "bundled",
+          negotiatedApiVersion: 2,
+          health: null,
+          status: srv.url ? "connected" : "offline",
+          error: null,
+          errorCode: null,
+        };
+        const isCurrent =
+          hostKeyForConnection(baseConn) === activeKey ||
+          srv.id === hostConn.hostId ||
+          srv.current ||
+          srv.active;
+        const entryConn = isCurrent
+          ? {
+              ...baseConn,
+              ...hostConn,
+              hostId: hostConn.hostId ?? srv.id,
+              name: hostConn.name ?? srv.name,
+            }
+          : baseConn;
+        const entryStatus = entryConn.status;
+        const entryAvailable = entryStatus === "connected";
+        return {
+          hostKey: hostKeyForConnection(entryConn),
+          hostId: entryConn.durableHostId ?? entryConn.hostId,
+          name: (isCurrent ? ws?.name : null) ?? entryConn.name ?? srv.name,
+          connection: entryConn,
+          status: entryStatus,
+          available: entryAvailable,
+          isLocal: isLoopbackHostConnection(entryConn),
+          latencyMs: null,
+          loading: isCurrent && entryStatus === "connecting",
+          mutating: isCurrent && Boolean(propMutating),
+          error:
+            isCurrent && entryConn.error
+              ? { kind: "request_error", message: entryConn.error }
+              : null,
+          engine: isCurrent ? (propWorkspaceData?.engine ?? null) : null,
+          workspaceData: isCurrent ? (propWorkspaceData ?? null) : null,
+          workspace: isCurrent ? ws : null,
+          selection: isCurrent ? sel : { visible_tab_ids: [] },
+          pages: isCurrent ? pages : [],
+          reconciledTabs: isCurrent ? (propWorkspaceData?.tabs ?? {}) : {},
+          lostTerminalCount: isCurrent ? countLostTerminals(propWorkspaceData) : 0,
+        };
+      });
+    }
+
     if (!ws && hostConn.mode === "bundled") {
       if (hostConn.status === "offline" && !hostConn.hostId && !hostConn.origin) {
         return [];
@@ -295,12 +371,6 @@ export function GridV2Sidebar({
       }
     }
     const key = ws?.host_id ?? "default";
-    const sel =
-      propWorkspaceData?.selection ??
-      (ws ? deriveWorkspaceSelection(ws) : { visible_tab_ids: [] });
-    const pages: PageV2[] = ws
-      ? ws.page_order.map((id) => ws.pages[id]).filter((p): p is PageV2 => Boolean(p))
-      : [];
     const conn = {
       hostId: ws?.host_id ?? null,
       durableHostId: ws?.host_id ?? null,
@@ -337,10 +407,18 @@ export function GridV2Sidebar({
         lostTerminalCount: countLostTerminals(propWorkspaceData),
       },
     ];
-  }, [propWorkspaceData, ctx, propMutating, hostConn]);
+  }, [propWorkspaceData, ctx, propMutating, hostConn, shellHosts]);
 
   const hosts = ctx?.hosts ?? fallbackHosts;
-  const activeHostKey = ctx?.hostKey ?? hosts[0]?.hostKey ?? "";
+  const activeHostKey =
+    ctx?.hostKey ??
+    (hostConn.mode === "bundled" && hostConn.hostId
+      ? hosts.find(
+          (h) => h.hostKey === hostConn.hostId || h.hostId === hostConn.hostId,
+        )?.hostKey
+      : undefined) ??
+    hosts[0]?.hostKey ??
+    "";
   const dismissedUnreadKeys = ctx?.dismissedUnreadKeys ?? new Set<string>();
 
   // Optional PR metadata cross-reference from PlanContext issues
@@ -975,8 +1053,33 @@ export function GridV2Sidebar({
                   data-testid={`grid-v2-host-btn-${entry.hostKey}`}
                   aria-pressed={isActiveHost}
                   onClick={() => {
+                    if (!entry.available && clientTabs) {
+                      if (ctx && entry.hostKey !== activeHostKey) {
+                        ctx.selectHost(entry.hostKey);
+                      } else if (!ctx && hostConn.mode === "bundled" && entry.hostId && entry.hostKey !== activeHostKey) {
+                        void switchShellHostEntry(entry.hostId);
+                      }
+                      clientTabs.openClientTab({
+                        kind: "host-recovery",
+                        hostKey: entry.hostKey,
+                        hostId: entry.hostId,
+                        hostName: entry.name,
+                        meta: { autoHostRecovery: true },
+                      });
+                      onDestinationSelected?.();
+                      return;
+                    }
                     unfocusNonSplitClientTab();
-                    ctx?.selectHost(entry.hostKey);
+                    if (ctx) {
+                      ctx.selectHost(entry.hostKey);
+                    } else if (
+                      hostConn.mode === "bundled" &&
+                      entry.hostId &&
+                      entry.hostKey !== activeHostKey
+                    ) {
+                      void switchShellHostEntry(entry.hostId);
+                    }
+                    onDestinationSelected?.();
                   }}
                   className="flex items-center gap-1.5 flex-1 min-w-0 text-left py-1 pr-1"
                 >

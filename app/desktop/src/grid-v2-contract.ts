@@ -339,3 +339,249 @@ export function checkApiVersionV2Compatibility(
       : overlapMax;
   return { ok: true, negotiated };
 }
+
+export interface CreateHostPageTerminalSpawnSpec {
+  cwd?: string;
+  argv?: string[];
+  env?: Record<string, string>;
+  cols?: number;
+  rows?: number;
+}
+
+export interface CreateHostPageTerminalSpec {
+  spawn?: CreateHostPageTerminalSpawnSpec;
+}
+
+export interface CreateHostPageRequest {
+  hostId: string;
+  title?: string;
+  select: boolean;
+  tab: {
+    kind: "terminal";
+    title?: string;
+    terminal?: CreateHostPageTerminalSpec;
+  };
+}
+
+const CREATE_PAGE_ALLOWED_TOP_KEYS = new Set(["hostId", "title", "select", "tab"]);
+const CREATE_PAGE_ALLOWED_TAB_KEYS = new Set(["kind", "title", "terminal"]);
+const CREATE_PAGE_ALLOWED_TERMINAL_KEYS = new Set(["spawn"]);
+const CREATE_PAGE_ALLOWED_SPAWN_KEYS = new Set(["cwd", "argv", "env", "cols", "rows"]);
+const MAX_CREATE_PAGE_TITLE_LEN = 256;
+const MAX_CREATE_PAGE_FIELD_LEN = 4096;
+const MAX_CREATE_PAGE_ARGV = 64;
+const MAX_CREATE_PAGE_ENV_ENTRIES = 64;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isSafeBoundedString(value: unknown, maxLen: number): value is string {
+  if (typeof value !== "string" || value.length > maxLen) return false;
+  return !value.includes("\0");
+}
+
+/**
+ * Strictly validate and normalize the narrowly-typed `hosts:create-page` IPC
+ * payload. Accepts only a target `hostId` and a terminal Tab spec — never a
+ * renderer-supplied URL, path, HTTP method, or headers.
+ */
+export function parseCreateHostPagePayload(
+  payload: unknown,
+  offlineHostId: string = "__offline__",
+): CreateHostPageRequest | null {
+  if (!isPlainRecord(payload)) return null;
+  for (const key of Object.keys(payload)) {
+    if (!CREATE_PAGE_ALLOWED_TOP_KEYS.has(key)) return null;
+  }
+
+  const rawHostId = payload.hostId;
+  if (typeof rawHostId !== "string") return null;
+  const hostId = rawHostId.trim();
+  if (
+    hostId.length === 0 ||
+    hostId.length > 128 ||
+    hostId === offlineHostId ||
+    hasUnsafePathOrControl(hostId) ||
+    /\s/.test(hostId)
+  ) {
+    return null;
+  }
+
+  let title: string | undefined;
+  if (payload.title !== undefined) {
+    if (!isSafeBoundedString(payload.title, MAX_CREATE_PAGE_TITLE_LEN)) return null;
+    title = payload.title;
+  }
+
+  let select = true;
+  if (payload.select !== undefined) {
+    if (typeof payload.select !== "boolean") return null;
+    select = payload.select;
+  }
+
+  const rawTab = payload.tab;
+  if (!isPlainRecord(rawTab)) return null;
+  for (const key of Object.keys(rawTab)) {
+    if (!CREATE_PAGE_ALLOWED_TAB_KEYS.has(key)) return null;
+  }
+  if (rawTab.kind !== "terminal") return null;
+
+  let tabTitle: string | undefined;
+  if (rawTab.title !== undefined) {
+    if (!isSafeBoundedString(rawTab.title, MAX_CREATE_PAGE_TITLE_LEN)) return null;
+    tabTitle = rawTab.title;
+  }
+
+  let terminal: CreateHostPageTerminalSpec | undefined;
+  if (rawTab.terminal !== undefined) {
+    if (!isPlainRecord(rawTab.terminal)) return null;
+    for (const key of Object.keys(rawTab.terminal)) {
+      if (!CREATE_PAGE_ALLOWED_TERMINAL_KEYS.has(key)) return null;
+    }
+    const spec: CreateHostPageTerminalSpec = {};
+    if (rawTab.terminal.spawn !== undefined) {
+      if (!isPlainRecord(rawTab.terminal.spawn)) return null;
+      for (const key of Object.keys(rawTab.terminal.spawn)) {
+        if (!CREATE_PAGE_ALLOWED_SPAWN_KEYS.has(key)) return null;
+      }
+      const spawn: CreateHostPageTerminalSpawnSpec = {};
+      if (rawTab.terminal.spawn.cwd !== undefined) {
+        if (!isSafeBoundedString(rawTab.terminal.spawn.cwd, MAX_CREATE_PAGE_FIELD_LEN)) return null;
+        spawn.cwd = rawTab.terminal.spawn.cwd;
+      }
+      if (rawTab.terminal.spawn.argv !== undefined) {
+        if (
+          !Array.isArray(rawTab.terminal.spawn.argv) ||
+          rawTab.terminal.spawn.argv.length > MAX_CREATE_PAGE_ARGV
+        ) {
+          return null;
+        }
+        const argv: string[] = [];
+        for (const arg of rawTab.terminal.spawn.argv) {
+          if (!isSafeBoundedString(arg, MAX_CREATE_PAGE_FIELD_LEN)) return null;
+          argv.push(arg);
+        }
+        spawn.argv = argv;
+      }
+      if (rawTab.terminal.spawn.env !== undefined) {
+        if (!isPlainRecord(rawTab.terminal.spawn.env)) return null;
+        const entries = Object.entries(rawTab.terminal.spawn.env);
+        if (entries.length > MAX_CREATE_PAGE_ENV_ENTRIES) return null;
+        const env: Record<string, string> = {};
+        for (const [k, v] of entries) {
+          if (
+            !isSafeBoundedString(k, MAX_CREATE_PAGE_TITLE_LEN) ||
+            k.length === 0 ||
+            !isSafeBoundedString(v, MAX_CREATE_PAGE_FIELD_LEN)
+          ) {
+            return null;
+          }
+          env[k] = v;
+        }
+        spawn.env = env;
+      }
+      if (rawTab.terminal.spawn.cols !== undefined) {
+        const cols = rawTab.terminal.spawn.cols;
+        if (typeof cols !== "number" || !Number.isInteger(cols) || cols < 1 || cols > 1000) return null;
+        spawn.cols = cols;
+      }
+      if (rawTab.terminal.spawn.rows !== undefined) {
+        const rows = rawTab.terminal.spawn.rows;
+        if (typeof rows !== "number" || !Number.isInteger(rows) || rows < 1 || rows > 1000) return null;
+        spawn.rows = rows;
+      }
+      spec.spawn = spawn;
+    }
+    terminal = spec;
+  }
+
+  return {
+    hostId,
+    ...(title !== undefined ? { title } : {}),
+    select,
+    tab: {
+      kind: "terminal",
+      ...(tabTitle !== undefined ? { title: tabTitle } : {}),
+      ...(terminal !== undefined ? { terminal } : {}),
+    },
+  };
+}
+
+export function parseGridV2ErrorBody(
+  bodyText: string,
+  fallbackStatus: number,
+  fallbackMessage: string,
+): { error: string; errorCode: string; currentRev?: number } {
+  try {
+    const parsed: unknown = JSON.parse(bodyText);
+    if (isPlainRecord(parsed)) {
+      const code =
+        typeof parsed.code === "string" && parsed.code.trim() !== ""
+          ? parsed.code.trim()
+          : `HTTP_${fallbackStatus}`;
+      const error =
+        typeof parsed.error === "string" && parsed.error.trim() !== ""
+          ? parsed.error.trim()
+          : fallbackMessage;
+      const currentRev =
+        typeof parsed.current_rev === "number" && Number.isFinite(parsed.current_rev)
+          ? parsed.current_rev
+          : undefined;
+      return {
+        error,
+        errorCode: code,
+        ...(currentRev !== undefined ? { currentRev } : {}),
+      };
+    }
+  } catch {
+    // Non-JSON error body; fall back to HTTP status summary.
+  }
+  return {
+    error: fallbackMessage,
+    errorCode: `HTTP_${fallbackStatus}`,
+  };
+}
+
+export type ParsedCreatePageResponse =
+  | {
+      ok: true;
+      page: Record<string, unknown> & { id: string };
+      tab: Record<string, unknown> & { id: string };
+      workspace: Record<string, unknown> & { host_id: string; rev: number };
+      selection?: unknown;
+    }
+  | { ok: false; error: string };
+
+export function parseCreatePageResponse(bodyText: string): ParsedCreatePageResponse {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    return { ok: false, error: "malformed JSON" };
+  }
+  if (!isPlainRecord(parsed)) return { ok: false, error: "expected object" };
+  const { page, tab, workspace, selection } = parsed;
+  if (!isPlainRecord(page) || typeof page.id !== "string" || !isValidPublicId("page", page.id)) {
+    return { ok: false, error: "invalid page.id" };
+  }
+  if (!isPlainRecord(tab) || typeof tab.id !== "string" || !isValidPublicId("tab", tab.id)) {
+    return { ok: false, error: "invalid tab.id" };
+  }
+  if (
+    !isPlainRecord(workspace) ||
+    typeof workspace.host_id !== "string" ||
+    workspace.host_id.trim() === "" ||
+    typeof workspace.rev !== "number" ||
+    !Number.isFinite(workspace.rev)
+  ) {
+    return { ok: false, error: "invalid workspace" };
+  }
+  return {
+    ok: true,
+    page: page as Record<string, unknown> & { id: string },
+    tab: tab as Record<string, unknown> & { id: string },
+    workspace: workspace as Record<string, unknown> & { host_id: string; rev: number },
+    ...(selection !== undefined ? { selection } : {}),
+  };
+}

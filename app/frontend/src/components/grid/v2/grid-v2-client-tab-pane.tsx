@@ -11,8 +11,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HostOverviewTab } from "@/components/client-tabs/host-overview-tab";
+import { HostRecoveryTab } from "@/components/client-tabs/host-recovery-tab";
+import { WelcomeTab } from "@/components/client-tabs/welcome-tab";
 import { Control, controlClass } from "@/components/control";
-import { BundledHostStatus } from "@/components/desktop-shell/bundled-host-status";
 import { SETTINGS_TAB_LABELS, SettingsSurface } from "@/components/settings-surface";
 import {
   SplitHorizontalGlyph,
@@ -25,16 +26,11 @@ import {
   type ClientTab,
   type ClientTabSplitDir,
 } from "@/contexts/client-tabs-context";
-import {
-  formatHostStatusLabel,
-  useOptionalGridV2Workspace,
-} from "@/contexts/grid-v2-workspace-context";
-import { useSettingsDialog } from "@/contexts/settings-dialog-context";
-import { useHostConnection } from "@/lib/host-connection";
+import { useOptionalGridV2Workspace } from "@/contexts/grid-v2-workspace-context";
+import { useHostConnection, type HostConnection } from "@/lib/host-connection";
 import {
   parseSettingsAddress,
   serializeSettingsAddress,
-  SETTINGS_PLACES,
   SETTINGS_TABS,
   type SettingsAddress,
   type SettingsAddressInput,
@@ -340,11 +336,22 @@ function ClientSettingsBody({ tab }: { tab: ClientTab }) {
   );
 }
 
-export function GridV2ClientTabBody({ tab }: { tab: ClientTab }) {
+export interface GridV2ClientTabBodyProps {
+  tab: ClientTab;
+  /** Optional unresolved canonical Tab ID when navigating to an unavailable host. */
+  unresolvedTabId?: string;
+  /** Optional handler to open the Grid v2 Plan Picker dialog from Welcome State C. */
+  onOpenPlanPicker?: () => void;
+}
+
+export function GridV2ClientTabBody({
+  tab,
+  unresolvedTabId,
+  onOpenPlanPicker,
+}: GridV2ClientTabBodyProps) {
   const { openClientTab } = useClientTabs();
   const wsCtx = useOptionalGridV2Workspace();
   const hostConn = useHostConnection();
-  const { openSettings } = useSettingsDialog();
 
   if (tab.kind === "settings") {
     return <ClientSettingsBody tab={tab} />;
@@ -355,74 +362,17 @@ export function GridV2ClientTabBody({ tab }: { tab: ClientTab }) {
   }
 
   if (tab.kind === "welcome") {
-    // In bundled Electron offline zero-host boot, keep BundledHostStatus
-    // onboarding/local-daemon controls accessible inside the live stage tab
-    // without blocking <Shell>, GridV2Sidebar, or footer.
-    if (hostConn.mode === "bundled" && hostConn.status === "offline" && (!wsCtx || wsCtx.hosts.length === 0)) {
-      return (
-        <div
-          data-testid="grid-v2-client-view-welcome"
-          data-client-tab-id={tab.id}
-          data-client-tab-kind="welcome"
-          className="h-full min-h-0 overflow-y-auto bg-bg-primary"
-        >
-          <BundledHostStatus hostConn={hostConn} />
-        </div>
-      );
-    }
-
-    const hostCount = wsCtx?.hosts.length ?? 0;
-    const connectedCount = wsCtx?.hosts.filter((h) => h.available).length ?? 0;
-
     return (
       <div
         data-testid="grid-v2-client-view-welcome"
         data-client-tab-id={tab.id}
         data-client-tab-kind="welcome"
-        className="flex-1 h-full min-h-0 overflow-y-auto bg-bg-primary p-6 font-mono text-xs text-text-primary"
+        className="flex flex-col h-full min-h-0 overflow-hidden bg-bg-primary"
       >
-        <div className="mx-auto max-w-xl space-y-5">
-          <div className="space-y-1.5">
-            <h1 className="text-base font-semibold text-text-primary">
-              Welcome to Grid
-            </h1>
-            <p className="text-text-secondary leading-relaxed">
-              {hostCount === 0
-                ? "No hosts are connected yet. Link a new host or add an existing Grid host from the sidebar or below."
-                : `${connectedCount} of ${hostCount} ${hostCount === 1 ? "host" : "hosts"} connected.`}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            <Control
-              variant="chip"
-              data-testid="client-welcome-link-host"
-              onClick={() => openSettings(SETTINGS_PLACES.linkHost)}
-            >
-              Link new host
-            </Control>
-            <Control
-              variant="chip"
-              data-testid="client-welcome-add-host"
-              onClick={() => openSettings(SETTINGS_PLACES.addHost)}
-            >
-              Add existing host
-            </Control>
-            <Control
-              variant="chip"
-              data-testid="client-welcome-open-settings"
-              onClick={() =>
-                openClientTab({ kind: "settings", settingsSection: "general" })
-              }
-            >
-              Open Settings
-            </Control>
-          </div>
-
-          <div className="rounded border border-dashed border-border/80 bg-bg-card/60 p-3 text-[11px] text-text-secondary">
-            Client-local tab · Press <kbd className="rounded border border-border px-1 py-0.5 text-[10px] text-text-primary">⌘ K</kbd> anytime to switch hosts, open tabs, or paste a Grid link.
-          </div>
-        </div>
+        <WelcomeTab
+          hostConn={hostConn}
+          onOpenPlan={onOpenPlanPicker}
+        />
       </div>
     );
   }
@@ -445,59 +395,44 @@ export function GridV2ClientTabBody({ tab }: { tab: ClientTab }) {
       tab.hostId === hostConn.durableHostId ||
       tab.hostKey === hostConn.hostId);
 
-  if (matchesBundledHost) {
-    return (
-      <div
-        data-testid="grid-v2-client-view-host-recovery"
-        data-client-tab-id={tab.id}
-        data-client-tab-kind="host-recovery"
-        className="h-full min-h-0 overflow-y-auto bg-bg-primary"
-      >
-        <BundledHostStatus hostConn={hostConn} />
-      </div>
-    );
-  }
-
-  const recoveryName = targetHost?.name ?? tab.hostName ?? "Host";
-  const recoveryStatus = targetHost ? formatHostStatusLabel(targetHost) : "Offline";
+  const recoveryConn: HostConnection = matchesBundledHost
+    ? hostConn
+    : targetHost
+      ? {
+          ...targetHost.connection,
+          status: targetHost.status,
+          error: targetHost.connection.error ?? targetHost.error?.message ?? null,
+          errorCode: targetHost.connection.errorCode ?? targetHost.error?.code ?? null,
+        }
+      : {
+          hostId: tab.hostId ?? tab.hostKey ?? null,
+          durableHostId: tab.hostId ?? null,
+          name: tab.hostName ?? "Host",
+          origin: "",
+          wsOrigin: "",
+          mode: hostConn.mode,
+          negotiatedApiVersion: null,
+          health: null,
+          status: "disconnected",
+          error: null,
+          errorCode: null,
+        };
 
   return (
     <div
       data-testid="grid-v2-client-view-host-recovery"
       data-client-tab-id={tab.id}
       data-client-tab-kind="host-recovery"
-      className="flex-1 h-full min-h-0 overflow-y-auto bg-bg-primary p-6 font-mono text-xs text-text-primary"
+      className="flex flex-col h-full min-h-0 overflow-hidden bg-bg-primary"
     >
-      <div className="mx-auto max-w-lg space-y-4">
-        <div className="space-y-1">
-          <h1 className="text-base font-semibold text-text-primary">
-            {recoveryName} · {recoveryStatus}
-          </h1>
-          <p className="text-text-secondary">
-            {targetHost?.connection.error ||
-              targetHost?.error?.message ||
-              "This host is currently unavailable. Other hosts and client-local tabs stay live."}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Control
-            variant="chip"
-            data-testid="client-host-recovery-retry"
-            onClick={() => void wsCtx?.refreshWorkspace()}
-          >
-            Retry connection
-          </Control>
-          <Control
-            variant="chip"
-            data-testid="client-host-recovery-settings"
-            onClick={() =>
-              openClientTab({ kind: "settings", settingsSection: "hosts" })
-            }
-          >
-            Manage hosts
-          </Control>
-        </div>
-      </div>
+      <HostRecoveryTab
+        hostConn={recoveryConn}
+        unresolvedTabId={unresolvedTabId}
+        onRetry={wsCtx ? () => void wsCtx.refreshWorkspace() : undefined}
+        onManageHosts={() =>
+          openClientTab({ kind: "settings", settingsSection: "hosts" })
+        }
+      />
     </div>
   );
 }
@@ -505,6 +440,8 @@ export function GridV2ClientTabBody({ tab }: { tab: ClientTab }) {
 export interface GridV2ClientTabPaneProps {
   canSplitBeside?: boolean;
   className?: string;
+  unresolvedTabId?: string;
+  onOpenPlanPicker?: () => void;
 }
 
 /**
@@ -515,6 +452,8 @@ export interface GridV2ClientTabPaneProps {
 export function GridV2ClientTabPane({
   canSplitBeside = false,
   className = "",
+  unresolvedTabId,
+  onOpenPlanPicker,
 }: GridV2ClientTabPaneProps) {
   const {
     tabs,
@@ -561,7 +500,11 @@ export function GridV2ClientTabPane({
         onClose={() => closeClientTab(displayedTab.id)}
       />
       <div className="flex-1 min-h-0 min-w-0">
-        <GridV2ClientTabBody tab={displayedTab} />
+        <GridV2ClientTabBody
+          tab={displayedTab}
+          unresolvedTabId={unresolvedTabId}
+          onOpenPlanPicker={onOpenPlanPicker}
+        />
       </div>
     </div>
   );

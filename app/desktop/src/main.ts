@@ -149,6 +149,12 @@ import {
   type DesktopHostV2Registry,
 } from "./grid-v2-bridge";
 import {
+  GRID_V2_PATHS,
+  parseCreateHostPagePayload,
+  parseCreatePageResponse,
+  parseGridV2ErrorBody,
+} from "./grid-v2-contract";
+import {
   augmentPath,
   createAutoStartSessionState,
   daemonActionArgs,
@@ -364,6 +370,7 @@ const WELCOME_PATH = join(__dirname, "welcome", "welcome.html");
 const WELCOME_URL = pathToFileURL(WELCOME_PATH).toString();
 const RECOVER_HOST_HEALTH_TIMEOUT_MS = 2000;
 const HEALTH_TIMEOUT_MS = 5000;
+const CREATE_HOST_PAGE_TIMEOUT_MS = 15_000;
 /** Read-only rk queries (`rk url`, `rk --version`) — quick, config-derived. */
 const GRID_QUERY_TIMEOUT_MS = 5000;
 /** Avoid re-running `rk url` for every recovery classification and status gate. */
@@ -1433,6 +1440,7 @@ function sessionNetRequest(
   opts: {
     method?: string;
     headers?: Record<string, string>;
+    body?: string;
     timeoutMs?: number;
     descriptor?: TransportDescriptor | null;
   } = {},
@@ -1503,6 +1511,9 @@ function sessionNetRequest(
       rejectPromise(err);
     });
 
+    if (opts.body !== undefined) {
+      req.write(opts.body, "utf8");
+    }
     req.end();
   });
 }
@@ -6498,6 +6509,315 @@ function registerIpcHandlers(): void {
         status: 0,
         errorCode: classified.failureClass,
         error: errText,
+      };
+    }
+  });
+
+  ipcMain.handle("hosts:create-page", async (event, payload: unknown) => {
+    if (!isHostsMutationSender(event)) {
+      return { ok: false, status: 403, errorCode: "unauthorized", error: "Not allowed" };
+    }
+    const senderView = findViewByWebContentsId(views, event.sender.id);
+    if (!senderView || senderView.hostId === OFFLINE_HOST_ID) {
+      return { ok: false, status: 403, errorCode: "unauthorized", error: "Not allowed" };
+    }
+    const parsed = parseCreateHostPagePayload(payload, OFFLINE_HOST_ID);
+    if (!parsed) {
+      return {
+        ok: false,
+        status: 400,
+        errorCode: "invalid_request",
+        error: "Invalid create-page request",
+      };
+    }
+
+    reconcileHostsYaml();
+    const list = loadHosts(userDataDir(), resolveHostsYamlPath());
+    const host = list.hosts.find((h) => h.id === parsed.hostId || h.hostId === parsed.hostId);
+    if (!host || host.id === OFFLINE_HOST_ID) {
+      return {
+        ok: false,
+        status: 404,
+        errorCode: "host_not_found",
+        error: `Host is no longer registered (${parsed.hostId})`,
+      };
+    }
+
+    const route = classifyHostRoute(host.url, extraTailnetSuffix);
+    if (route === "tailnet") {
+      const desc = activeTransportDescriptor ?? refreshDescriptorSync();
+      if (desc !== null && activeTransportDescriptor === null) {
+        activeTransportDescriptor = desc;
+      }
+      if (desc === null) {
+        recordHostTransportState(host.id, host.url, {
+          status: "local_unavailable",
+          failureClass: "local_transport_unavailable",
+          error: "Local Grid tailnet service is not running",
+          lastErrorAt: Date.now(),
+        });
+        return {
+          ok: false,
+          status: 503,
+          errorCode: "local_transport_unavailable",
+          error: "Local Grid tailnet service is not running",
+        };
+      }
+    }
+
+    const ses = hostSession(host.id);
+    await ensureHostSessionTransport(host.id, host.url, { warmHealth: false });
+    const baseHeaders: Record<string, string> = {
+      Accept: "application/json",
+      [GRID_API_VERSION_HEADER]: String(GRID_CLIENT_API_CURRENT),
+    };
+    const token = hostAuthTokens.get(host.id);
+    if (token) {
+      baseHeaders.Authorization = `Bearer ${token}`;
+    }
+    const descriptor = route === "tailnet" ? activeTransportDescriptor : null;
+
+    try {
+      // Preflight GET on the target host's isolated session to enforce host
+      // identity, auth, TLS, API version, store health, and fresh rev before mutating.
+      const preflight = await sessionNetRequest(ses, `${host.url}${GRID_V2_PATHS.workspace}`, {
+        timeoutMs: HEALTH_TIMEOUT_MS,
+        headers: baseHeaders,
+        descriptor,
+      });
+      if (preflight.statusCode === 401) {
+        recordHostTransportState(host.id, host.url, {
+          status: "auth_required",
+          error: "Authentication required (HTTP 401)",
+          lastErrorAt: Date.now(),
+        });
+        return {
+          ok: false,
+          status: 401,
+          errorCode: "unauthorized",
+          error: `${host.name} requires authentication (HTTP 401 Unauthorized)`,
+        };
+      }
+      if (preflight.statusCode === 426) {
+        return {
+          ok: false,
+          status: 426,
+          errorCode: "incompatible_api_version",
+          error: `${host.name} rejected API version (HTTP 426 Upgrade Required)`,
+        };
+      }
+      if (preflight.statusCode < 200 || preflight.statusCode >= 300) {
+        const parsedErr = parseGridV2ErrorBody(
+          preflight.bodyText,
+          preflight.statusCode,
+          `Could not reach ${host.name} (HTTP ${preflight.statusCode})`,
+        );
+        recordHostTransportState(host.id, host.url, {
+          status: "disconnected",
+          failureClass: "remote_peer_unreachable",
+          error: parsedErr.error,
+          lastErrorAt: Date.now(),
+        });
+        return {
+          ok: false,
+          status: preflight.statusCode,
+          errorCode: parsedErr.errorCode,
+          error: parsedErr.error,
+        };
+      }
+
+      let wsPayload: unknown;
+      try {
+        wsPayload = JSON.parse(preflight.bodyText);
+      } catch {
+        return {
+          ok: false,
+          status: 502,
+          errorCode: "invalid_response",
+          error: `${host.name} returned an invalid workspace response`,
+        };
+      }
+      if (typeof wsPayload !== "object" || wsPayload === null) {
+        return {
+          ok: false,
+          status: 502,
+          errorCode: "invalid_response",
+          error: `${host.name} returned an invalid workspace response`,
+        };
+      }
+      if (Reflect.get(wsPayload, "store_state") === "corrupt") {
+        const storeErr = Reflect.get(wsPayload, "error");
+        return {
+          ok: false,
+          status: 500,
+          errorCode: "store_corrupt",
+          error:
+            typeof storeErr === "string" && storeErr.trim() !== ""
+              ? storeErr
+              : `${host.name} store is corrupt`,
+        };
+      }
+      const wsObj = Reflect.get(wsPayload, "workspace");
+      if (
+        typeof wsObj !== "object" ||
+        wsObj === null ||
+        typeof Reflect.get(wsObj, "rev") !== "number"
+      ) {
+        return {
+          ok: false,
+          status: 502,
+          errorCode: "invalid_response",
+          error: `${host.name} returned an incomplete workspace snapshot`,
+        };
+      }
+      const reportedHostId = Reflect.get(wsObj, "host_id");
+      if (host.hostId && typeof reportedHostId === "string" && reportedHostId !== host.hostId) {
+        recordHostTransportState(host.id, host.url, {
+          status: "id_conflict",
+          error: `Host reported identity ${reportedHostId}, expected ${host.hostId}`,
+          lastErrorAt: Date.now(),
+        });
+        return {
+          ok: false,
+          status: 409,
+          errorCode: "host_id_mismatch",
+          error: `Host at ${host.url} reported identity ${reportedHostId}, expected ${host.hostId}`,
+        };
+      }
+      const expectedRev = Reflect.get(wsObj, "rev") as number;
+
+      const postBody = JSON.stringify({
+        expected_rev: expectedRev,
+        ...(parsed.title !== undefined ? { title: parsed.title } : {}),
+        select: parsed.select,
+        tab: parsed.tab,
+      });
+      const res = await sessionNetRequest(ses, `${host.url}${GRID_V2_PATHS.pages}`, {
+        method: "POST",
+        timeoutMs: CREATE_HOST_PAGE_TIMEOUT_MS,
+        headers: {
+          ...baseHeaders,
+          "Content-Type": "application/json",
+        },
+        body: postBody,
+        descriptor,
+      });
+      if (res.statusCode === 401) {
+        recordHostTransportState(host.id, host.url, {
+          status: "auth_required",
+          error: "Authentication required (HTTP 401)",
+          lastErrorAt: Date.now(),
+        });
+        return {
+          ok: false,
+          status: 401,
+          errorCode: "unauthorized",
+          error: `${host.name} requires authentication (HTTP 401 Unauthorized)`,
+        };
+      }
+      if (res.statusCode === 426) {
+        return {
+          ok: false,
+          status: 426,
+          errorCode: "incompatible_api_version",
+          error: `${host.name} rejected API version (HTTP 426 Upgrade Required)`,
+        };
+      }
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        const parsedErr = parseGridV2ErrorBody(
+          res.bodyText,
+          res.statusCode,
+          `Failed to create Page on ${host.name} (HTTP ${res.statusCode})`,
+        );
+        return {
+          ok: false,
+          status: res.statusCode,
+          errorCode: parsedErr.errorCode,
+          ...(parsedErr.currentRev !== undefined ? { currentRev: parsedErr.currentRev } : {}),
+          error: parsedErr.error,
+        };
+      }
+
+      const created = parseCreatePageResponse(res.bodyText);
+      if (!created.ok) {
+        return {
+          ok: false,
+          status: 502,
+          errorCode: "invalid_response",
+          error: `${host.name} returned an invalid create-page response: ${created.error}`,
+        };
+      }
+      if (host.hostId && created.workspace.host_id !== host.hostId) {
+        recordHostTransportState(host.id, host.url, {
+          status: "id_conflict",
+          error: `Host reported identity ${created.workspace.host_id}, expected ${host.hostId}`,
+          lastErrorAt: Date.now(),
+        });
+        return {
+          ok: false,
+          status: 409,
+          errorCode: "host_id_mismatch",
+          error: `Host at ${host.url} reported identity ${created.workspace.host_id}, expected ${host.hostId}`,
+        };
+      }
+
+      recordHostTransportState(host.id, host.url, {
+        status: "connected",
+        lastConnectedAt: Date.now(),
+      });
+
+      let switched = false;
+      if (parsed.select) {
+        const win = senderWindow(event);
+        const nav = openHostPath(win, host.id, `/${created.tab.id}`);
+        switched = nav.ok;
+      }
+
+      return {
+        ok: true,
+        page: created.page,
+        tab: created.tab,
+        workspace: created.workspace,
+        ...(created.selection !== undefined ? { selection: created.selection } : {}),
+        switched,
+      };
+    } catch (err) {
+      const cert = classifyTlsCertificateError(err);
+      if (cert.isCertError) {
+        recordHostTransportState(host.id, host.url, {
+          status: "cert_error",
+          failureClass: "tls_certificate_error",
+          error: cert.message,
+          lastErrorAt: Date.now(),
+        });
+        return {
+          ok: false,
+          status: 0,
+          certError: true,
+          errorCode: cert.code ?? "ERR_CERT_INVALID",
+          error: cert.message,
+        };
+      }
+      const errText = err instanceof Error ? err.message : String(err);
+      const classified = classifyHostProbeFailure(
+        errText,
+        route,
+        activeTransportDescriptor !== null,
+      );
+      if (classified.isLocalFailure) {
+        void syncTransportState({ forceStatusQuery: true, reason: "probe_error" });
+      }
+      recordHostTransportState(host.id, host.url, {
+        status: classified.status,
+        failureClass: classified.failureClass,
+        error: errText,
+        lastErrorAt: Date.now(),
+      });
+      return {
+        ok: false,
+        status: 0,
+        errorCode: classified.failureClass,
+        error: `Cannot reach ${host.name}: ${errText}`,
       };
     }
   });

@@ -17,6 +17,7 @@ import { GRID_V2_TAB_DRAG_MIME } from "@/lib/grid-v2-tab-drag";
 import {
   resetActiveHostConnectionForTest,
   setActiveHostConnection,
+  type HostConnection,
 } from "@/lib/host-connection";
 import { GridV2MockServer } from "@/test-utils/grid-v2-mock-server";
 import { stubMatchMedia } from "@/test-utils/match-media";
@@ -1059,7 +1060,7 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     expect(await screen.findByTestId("grid-v2-client-view-welcome")).toBeInTheDocument();
     expect(screen.queryByTestId("grid-v2-tab-resolve-error")).toBeNull();
 
-    // Frame 2: bootstrap resolves to auth_required -> replaces client:welcome with host-recovery showing bundled-auth-form
+    // Frame 2: bootstrap resolves to auth_required -> replaces client:welcome with host-recovery showing host-recovery-auth-form
     act(() => {
       setActiveHostConnection({
         ...DEFAULT_HARNESS_HOSTS[0],
@@ -1069,7 +1070,7 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
       });
     });
 
-    expect(await screen.findByTestId("bundled-auth-form")).toBeInTheDocument();
+    expect(await screen.findByTestId("host-recovery-auth-form")).toBeInTheDocument();
     expect(screen.queryByTestId("grid-v2-client-pill-client:welcome")).toBeNull();
     expect(screen.queryByTestId("grid-v2-tab-resolve-error")).toBeNull();
 
@@ -1093,5 +1094,102 @@ describe("GridV2ShellEntry (Pane headers, compose, close modal, sidebar & footer
     expect(screen.queryByTestId("grid-v2-client-pane")).toBeNull();
     expect(screen.queryByTestId("grid-v2-client-pill-client:welcome")).toBeNull();
     expect(screen.getByTestId("grid-v2-copy-link-tab_7kf3m9x2qp4d")).toBeEnabled();
+  });
+
+  it("auto-opens Welcome State C on a connected host with 0 Pages, allows closing without reopen loop, and yields when creating a Tab", async () => {
+    const hostA = mockServer.getHostState("host_y8m4k2qx7n3p")!;
+    hostA.snapshot = {
+      ...hostA.snapshot,
+      workspace: {
+        ...hostA.snapshot.workspace!,
+        page_order: [],
+        pages: {},
+        tabs: {},
+        selected_page_id: undefined,
+      },
+      selection: { visible_tab_ids: [] },
+      tabs: {},
+    };
+
+    render(<GridV2ShellEntry hosts={[DEFAULT_HARNESS_HOSTS[0]]} liveViews={false} />);
+
+    expect(await screen.findByTestId("welcome-get-started-title")).toBeInTheDocument();
+    expect(screen.getByTestId("welcome-tab")).toHaveAttribute(
+      "data-welcome-state",
+      "connected",
+    );
+
+    // Closable anytime without triggering a reopen loop
+    fireEvent.click(screen.getByTestId("grid-v2-client-pill-close-client:welcome"));
+    expect(await screen.findByTestId("grid-v2-empty")).toBeInTheDocument();
+    expect(screen.queryByTestId("welcome-tab")).toBeNull();
+
+    // Reopen Welcome and click "New Terminal or Agent" -> yields Welcome and renders the new Tab
+    fireEvent.click(screen.getByTestId("grid-v2-nav-welcome"));
+    expect(await screen.findByTestId("welcome-action-new-terminal")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("welcome-action-new-terminal"));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("welcome-tab")).toBeNull();
+      expect(screen.getByTestId("grid-v2-shell")).not.toHaveAttribute(
+        "data-selected-page-id",
+        "",
+      );
+    });
+  });
+
+  it("renders non-blocking Per-Host Recovery inside the stage for auth_required/cert_error hosts while keeping healthy hosts clickable in GridV2Sidebar", async () => {
+    const hostsWithErrors: HostConnection[] = [
+      DEFAULT_HARNESS_HOSTS[0],
+      {
+        ...DEFAULT_HARNESS_HOSTS[2],
+        hostId: "host_auth_err",
+        durableHostId: "host_auth_err",
+        name: "auth-box",
+        origin: "https://auth-box.example.org",
+        status: "auth_required",
+        error: "HTTP 401 Unauthorized",
+        errorCode: "unauthorized",
+      },
+      {
+        ...DEFAULT_HARNESS_HOSTS[2],
+        hostId: "host_tls_err",
+        durableHostId: "host_tls_err",
+        name: "tls-box",
+        origin: "https://tls-box.example.org",
+        status: "cert_error",
+        error: "ERR_CERT_AUTHORITY_INVALID",
+        errorCode: "ERR_CERT_AUTHORITY_INVALID",
+      },
+    ];
+
+    render(<GridV2ShellEntry hosts={hostsWithErrors} liveViews={false} />);
+
+    // Healthy Host A starts live
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
+    );
+
+    // Click auth-gated host in sidebar -> renders Per-Host Recovery strictly inside stage; sidebar stays live!
+    fireEvent.click(screen.getByTestId("grid-v2-host-btn-host_auth_err"));
+    expect(await screen.findByTestId("host-recovery-auth-form")).toBeInTheDocument();
+    expect(screen.getByTestId("grid-sidebar")).toBeVisible();
+
+    // Switch directly to TLS cert_error host via live sidebar
+    fireEvent.click(screen.getByTestId("grid-v2-host-btn-host_tls_err"));
+    await waitFor(() =>
+      expect(screen.getByTestId("host-recovery-tab")).toHaveAttribute(
+        "data-status",
+        "cert_error",
+      ),
+    );
+    expect(screen.queryByRole("button", { name: /bypass|proceed/i })).toBeNull();
+
+    // Click healthy Host A back -> auto-opened recovery yields immediately, Host A workspace renders
+    fireEvent.click(screen.getByTestId("grid-v2-host-btn-host_y8m4k2qx7n3p"));
+    await waitFor(() =>
+      expect(screen.getByTestId("grid-v2-tab-view-tab_7kf3m9x2qp4d")).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("host-recovery-tab")).toBeNull();
   });
 });

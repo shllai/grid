@@ -91,6 +91,7 @@ export interface GridV2StageProps {
     tabId: string,
     handle: GridTerminalExportHandle | null,
   ) => void;
+  onOpenPlanPicker?: () => void;
 }
 
 function pathKey(path: number[]): string {
@@ -285,6 +286,7 @@ export function GridV2Stage({
   onFindOpenChange,
   onExportTab,
   onRegisterExportHandle,
+  onOpenPlanPicker,
 }: GridV2StageProps) {
   const toast = useOptionalToast();
   const clientTabs = useOptionalClientTabs();
@@ -658,7 +660,10 @@ export function GridV2Stage({
               onClose={() => clientTabs?.closeClientTab(activeDockedClientTab.id)}
             />
             <div className="flex-1 min-h-0 min-w-0">
-              <GridV2ClientTabBody tab={activeDockedClientTab} />
+              <GridV2ClientTabBody
+                tab={activeDockedClientTab}
+                onOpenPlanPicker={onOpenPlanPicker}
+              />
             </div>
           </>
         ) : (
@@ -819,7 +824,10 @@ export function GridV2Stage({
 
   const stageBody =
     isMobile && clientTabs?.splitBeside && clientTabs.activeClientTab ? (
-      <GridV2ClientTabPane canSplitBeside={false} />
+      <GridV2ClientTabPane
+        canSplitBeside={false}
+        onOpenPlanPicker={onOpenPlanPicker}
+      />
     ) : showClientSplitBeside && clientTabs ? (
       <div
         ref={clientSplitContainerRef}
@@ -846,7 +854,10 @@ export function GridV2Stage({
           style={{ flex: `${1 - clientTabs.splitRatio} 1 0%` }}
           className="min-h-0 min-w-0 flex flex-col"
         >
-          <GridV2ClientTabPane canSplitBeside={true} />
+          <GridV2ClientTabPane
+            canSplitBeside={true}
+            onOpenPlanPicker={onOpenPlanPicker}
+          />
         </div>
       </div>
     ) : (

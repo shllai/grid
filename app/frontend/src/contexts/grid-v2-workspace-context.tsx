@@ -60,7 +60,9 @@ import {
 } from "@/lib/grid-v2-display-name";
 import { reconnectGridTerminalMuxForHost } from "@/lib/gmux/grid-mux";
 import {
+  canCreateShellHostPage,
   canPrefetchShellHostWorkspace,
+  createShellHostPage,
   onShellTransportReconnect,
   prefetchShellHostWorkspace,
 } from "@/lib/shell";
@@ -344,6 +346,8 @@ export function formatHostStatusLabel(entry: Pick<GridV2HostEntry, "status" | "i
         return "Connecting…";
       case "auth_required":
         return "Auth required";
+      case "id_conflict":
+        return "ID conflict";
       case "cert_error":
         return "Cert error";
       case "version_incompatible":
@@ -1512,6 +1516,61 @@ export function GridV2WorkspaceProvider({
       const target = findRegisteredHost(hostKeyOrId);
       if (!target || !isConnReadyForFetch(target)) return null;
       const targetKey = hostKeyForConnection(target);
+      const useShellCreatePage =
+        targetKey !== hostKeyRef.current &&
+        target.mode === "bundled" &&
+        Boolean(target.hostId) &&
+        tab.kind === "terminal" &&
+        canCreateShellHostPage();
+
+      if (useShellCreatePage && target.hostId) {
+        return enqueueHostTask(targetKey, async () => {
+          try {
+            const created = await createShellHostPage(target.hostId!, {
+              tab: {
+                kind: "terminal",
+                ...(tab.title !== undefined ? { title: tab.title } : {}),
+                ...(tab.terminal !== undefined ? { terminal: tab.terminal } : {}),
+              },
+              ...(opts?.title !== undefined ? { title: opts.title } : {}),
+              ...(opts?.select !== undefined ? { select: opts.select } : {}),
+            });
+            if (!created.ok) {
+              throw new GridV2ClientError(created.status, {
+                error: created.error,
+                ...(created.errorCode
+                  ? {
+                      code: created.errorCode as ConstructorParameters<
+                        typeof GridV2ClientError
+                      >[1]["code"],
+                    }
+                  : {}),
+                ...(created.currentRev !== undefined
+                  ? { current_rev: created.currentRev }
+                  : {}),
+              });
+            }
+            const workspaceDoc = created.workspace as WorkspaceDocV2;
+            const nextSel =
+              (created.selection as WorkspaceSelection | undefined) ??
+              deriveWorkspaceSelection(workspaceDoc);
+            commitDocUpdate(targetKey, workspaceDoc, nextSel);
+            if (!created.switched && opts?.select !== false) {
+              selectHost(targetKey);
+            } else if (opts?.select === false) {
+              await refreshHostByKey(targetKey, target);
+            }
+            return {
+              page: created.page as PageV2,
+              tab: created.tab as TabV2,
+            };
+          } catch (err) {
+            await handleMutationError(targetKey, target, err);
+            return null;
+          }
+        });
+      }
+
       const res = await runMutationForHost(targetKey, target, async (doc, c) => {
         const out = await createGridV2Page(
           {
@@ -1535,7 +1594,15 @@ export function GridV2WorkspaceProvider({
       }
       return res.value;
     },
-    [findRegisteredHost, runMutationForHost, selectHost],
+    [
+      commitDocUpdate,
+      enqueueHostTask,
+      findRegisteredHost,
+      handleMutationError,
+      refreshHostByKey,
+      runMutationForHost,
+      selectHost,
+    ],
   );
 
   const createSoloPage = useCallback(

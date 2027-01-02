@@ -553,4 +553,159 @@ describe("GridV2WorkspaceProvider", () => {
     expect(holder.ctx!.getTabAddress(tabId)?.canCopyLink).toBe(false);
     expect(holder.ctx!.getTabAddress(tabId)?.canonicalUrl).toBeUndefined();
   });
+
+  it("routes inactive bundled-host terminal Page creation through gridShell.hosts.createPage while keeping current-host direct", async () => {
+    const originalGridShell = (window as unknown as { gridShell?: unknown }).gridShell;
+    const createPageCalls: unknown[] = [];
+    const switchCalls: string[] = [];
+
+    const hostBInitial = mockServer.getHostState(HOST_B.hostId!)!.snapshot.workspace!;
+    const createdPageId = "pg_9k2m7xp4q8wn";
+    const createdTabId = "tab_9k2m7xp4q8wn";
+    const createdPage = {
+      id: createdPageId,
+      title: "",
+      focused_pane_id: "pane_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      focused_tab_id: createdTabId,
+      layout: {
+        type: "pane" as const,
+        id: "pane_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        active_tab_id: createdTabId,
+        tab_ids: [createdTabId],
+      },
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    const createdTab = {
+      id: createdTabId,
+      page_id: createdPageId,
+      kind: "terminal" as const,
+      title: "",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    const nextHostBWorkspace = {
+      ...hostBInitial,
+      rev: hostBInitial.rev + 1,
+      selected_page_id: createdPageId,
+      page_order: [...hostBInitial.page_order, createdPageId],
+      pages: { ...hostBInitial.pages, [createdPageId]: createdPage },
+      tabs: { ...hostBInitial.tabs, [createdTabId]: createdTab },
+    };
+
+    let nextCreatePageResult: unknown = {
+      ok: true,
+      page: createdPage,
+      tab: createdTab,
+      workspace: nextHostBWorkspace,
+      selection: {
+        selected_page_id: createdPageId,
+        focused_pane_id: createdPage.focused_pane_id,
+        focused_tab_id: createdTabId,
+        visible_tab_ids: [createdTabId],
+      },
+      switched: true,
+    };
+
+    (window as unknown as { gridShell?: unknown }).gridShell = {
+      version: "0.2.0",
+      platform: "darwin",
+      hosts: {
+        prefetch: async (hostId: string) => ({
+          ok: true,
+          workspaceData: mockServer.getHostState(hostId)?.snapshot,
+          latencyMs: 5,
+        }),
+        createPage: async (payload: unknown) => {
+          createPageCalls.push(payload);
+          return nextCreatePageResult;
+        },
+        switch: async (id: string) => {
+          switchCalls.push(id);
+          return { ok: true };
+        },
+      },
+    };
+
+    try {
+      let latest!: GridV2WorkspaceContextValue;
+      function Probe() {
+        latest = useGridV2Workspace();
+        return null;
+      }
+
+      render(
+        <GridV2WorkspaceProvider hosts={[HOST_A, HOST_B]}>
+          <Probe />
+        </GridV2WorkspaceProvider>,
+      );
+
+      await waitFor(() => {
+        const entryA = latest.hosts.find((e) => e.hostKey === HOST_A.hostId);
+        const entryB = latest.hosts.find((e) => e.hostKey === HOST_B.hostId);
+        return Boolean(entryA?.workspace && entryB?.workspace);
+      });
+
+      const hostAPageCountBefore = latest.workspace!.page_order.length;
+      const pagesPostBefore = mockServer.requestLog.filter(
+        (r) => r.method === "POST" && r.path === "/api/grid/pages",
+      ).length;
+
+      // 1. Inactive bundled host B routes via trusted desktop createPage (zero cross-host POST).
+      let created: { page: unknown; tab: unknown } | null = null;
+      await act(async () => {
+        created = await latest.createSoloPageOnHost(HOST_B.hostId!, { kind: "terminal" });
+      });
+      expect(created).not.toBeNull();
+      expect(createPageCalls).toEqual([
+        { hostId: HOST_B.hostId, tab: { kind: "terminal" } },
+      ]);
+      expect(
+        mockServer.requestLog.filter(
+          (r) => r.method === "POST" && r.path === "/api/grid/pages",
+        ).length,
+      ).toBe(pagesPostBefore);
+      // Host A was untouched and no redundant switchShellHostEntry occurred because main switched.
+      expect(latest.workspace!.page_order.length).toBe(hostAPageCountBefore);
+      expect(switchCalls).toEqual([]);
+      expect(
+        latest.hosts.find((e) => e.hostKey === HOST_B.hostId)?.workspace?.page_order,
+      ).toContain(createdPageId);
+
+      // 2. Failure on stale/unavailable target host B reports actionable error and never mutates Host A.
+      nextCreatePageResult = {
+        ok: false,
+        status: 404,
+        errorCode: "host_not_found",
+        error: "Host is no longer registered (host_9p3n7xq2k4m8)",
+      };
+      let failed: unknown = "unset";
+      await act(async () => {
+        failed = await latest.createSoloPageOnHost(HOST_B.hostId!, { kind: "terminal" });
+      });
+      expect(failed).toBeNull();
+      expect(latest.hosts.find((e) => e.hostKey === HOST_B.hostId)?.error?.message).toContain(
+        "Host is no longer registered",
+      );
+      expect(latest.hostId).toBe(HOST_A.hostId);
+      expect(latest.workspace!.page_order.length).toBe(hostAPageCountBefore);
+
+      // 3. Current host A still uses direct createGridV2Page (never createShellHostPage).
+      const bridgeCallsBeforeSelf = createPageCalls.length;
+      await act(async () => {
+        const selfCreated = await latest.createSoloPageOnHost(HOST_A.hostId!, {
+          kind: "terminal",
+        });
+        expect(selfCreated).not.toBeNull();
+      });
+      expect(createPageCalls.length).toBe(bridgeCallsBeforeSelf);
+      expect(latest.workspace!.page_order.length).toBe(hostAPageCountBefore + 1);
+    } finally {
+      if (originalGridShell === undefined) {
+        delete (window as unknown as { gridShell?: unknown }).gridShell;
+      } else {
+        (window as unknown as { gridShell?: unknown }).gridShell = originalGridShell;
+      }
+    }
+  });
 });

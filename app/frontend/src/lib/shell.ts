@@ -1251,6 +1251,100 @@ export async function prefetchShellHostWorkspace(
   return { ok: false, status: 0, error: "Invalid prefetch response" };
 }
 
+export interface CreateShellHostPageInput {
+  title?: string;
+  select?: boolean;
+  tab: {
+    kind: "terminal";
+    title?: string;
+    terminal?: {
+      spawn?: {
+        cwd?: string;
+        argv?: string[];
+        env?: Record<string, string>;
+        cols?: number;
+        rows?: number;
+      };
+    };
+  };
+}
+
+export type CreateShellHostPageResult =
+  | {
+      ok: true;
+      page: unknown;
+      tab: unknown;
+      workspace: unknown;
+      selection?: unknown;
+      switched: boolean;
+    }
+  | {
+      ok: false;
+      status: number;
+      errorCode?: string;
+      certError?: boolean;
+      currentRev?: number;
+      error: string;
+    };
+
+/** True when the shell exposes `gridShell.hosts.createPage` for isolated target-host page creation. */
+export function canCreateShellHostPage(): boolean {
+  return typeof bridgeGroup("hosts")?.createPage === "function";
+}
+
+/**
+ * Create a new solo terminal Page on a registered target host through that
+ * host's own isolated Electron session (`persist:grid-host:<hostId>`) and,
+ * when `select !== false`, switch the window to the target host focused on
+ * the newly created Tab.
+ */
+export async function createShellHostPage(
+  hostId: string,
+  input: CreateShellHostPageInput,
+): Promise<CreateShellHostPageResult> {
+  const fn = bridgeGroup("hosts")?.createPage;
+  if (typeof fn !== "function") {
+    return { ok: false, status: 0, error: "Host page creation is unavailable in this shell" };
+  }
+  let res: unknown;
+  try {
+    res = await fn({
+      hostId,
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.select !== undefined ? { select: input.select } : {}),
+      tab: input.tab,
+    });
+  } catch {
+    return { ok: false, status: 0, error: "The desktop app did not answer" };
+  }
+  if (typeof res === "object" && res !== null && "ok" in res) {
+    if (res.ok === true && "page" in res && "tab" in res && "workspace" in res) {
+      return {
+        ok: true,
+        page: Reflect.get(res, "page"),
+        tab: Reflect.get(res, "tab"),
+        workspace: Reflect.get(res, "workspace"),
+        ...("selection" in res ? { selection: Reflect.get(res, "selection") } : {}),
+        switched: Reflect.get(res, "switched") === true,
+      };
+    }
+    const status = Reflect.get(res, "status");
+    const errorCode = Reflect.get(res, "errorCode");
+    const certError = Reflect.get(res, "certError");
+    const currentRev = Reflect.get(res, "currentRev");
+    const error = Reflect.get(res, "error");
+    return {
+      ok: false,
+      status: typeof status === "number" ? status : 0,
+      ...(typeof errorCode === "string" ? { errorCode } : {}),
+      ...(certError === true ? { certError: true } : {}),
+      ...(typeof currentRev === "number" && Number.isFinite(currentRev) ? { currentRev } : {}),
+      error: typeof error === "string" && error !== "" ? error : "Could not create Page on host",
+    };
+  }
+  return { ok: false, status: 0, error: "Invalid create-page response" };
+}
+
 // ─── Private tailnet transport & connection status (shared with SHL-234) ───
 
 export type ShellLocalTransportPhase =
