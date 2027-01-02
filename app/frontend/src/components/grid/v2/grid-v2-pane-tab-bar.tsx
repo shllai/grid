@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   FloatingPortal,
   autoUpdate,
@@ -22,7 +22,12 @@ import {
   clearActiveGridTabDrag,
   writeGridV2TabDragData,
 } from "@/lib/grid-v2-tab-drag";
-import type { ClientTab } from "@/contexts/client-tabs-context";
+import {
+  useOptionalClientTabs,
+  type ClientTab,
+} from "@/contexts/client-tabs-context";
+import { SettingsDialogContext } from "@/contexts/settings-dialog-context";
+import { SETTINGS_PLACES } from "@/lib/settings-address";
 import type {
   LayoutPaneNode,
   ReconciledTabV2,
@@ -41,6 +46,7 @@ export interface GridV2PaneTabBarProps {
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
   onCreateTabInPane: (anchorTabId: string, kind: TabKind) => void;
+  onOpenSettings?: () => void;
   onRenameTab?: (tabId: string, title: string) => void;
   onFocusClientTab?: (clientTabId: string) => void;
   onCloseClientTab?: (clientTabId: string) => void;
@@ -138,12 +144,15 @@ export function GridV2PaneTabBar({
   onSelectTab,
   onCloseTab,
   onCreateTabInPane,
+  onOpenSettings,
   onRenameTab,
   onFocusClientTab,
   onCloseClientTab,
   onDragStartTab,
   onDragEndTab,
 }: GridV2PaneTabBarProps) {
+  const clientTabsCtx = useOptionalClientTabs();
+  const settingsDialogCtx = useContext(SettingsDialogContext);
   const [chooserOpen, setChooserOpen] = useState(false);
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
@@ -418,6 +427,7 @@ export function GridV2PaneTabBar({
             </div>
             {TAB_KIND_CHOICES.map((choice) => {
               const meta = tabKindMeta(choice.kind);
+              const isSettings = choice.kind === "settings";
               return (
                 <Control
                   key={choice.kind}
@@ -426,6 +436,19 @@ export function GridV2PaneTabBar({
                   data-testid={`grid-v2-pane-add-choice-${choice.kind}`}
                   onClick={() => {
                     setChooserOpen(false);
+                    if (isSettings) {
+                      if (onOpenSettings) {
+                        onOpenSettings();
+                      } else if (settingsDialogCtx) {
+                        settingsDialogCtx.openSettings(SETTINGS_PLACES.general);
+                      } else if (clientTabsCtx) {
+                        clientTabsCtx.openClientTab({
+                          kind: "settings",
+                          settingsSection: "general",
+                        });
+                      }
+                      return;
+                    }
                     onCreateTabInPane(pane.active_tab_id, choice.kind);
                   }}
                   className="rounded text-text-primary hover:bg-bg-hover"
@@ -433,7 +456,12 @@ export function GridV2PaneTabBar({
                   <span aria-hidden="true" className="text-text-muted w-4 text-center">
                     {meta.glyph}
                   </span>
-                  <span>{choice.label}</span>
+                  <span className="flex-1">{choice.label}</span>
+                  {isSettings && (
+                    <span className="text-[9px] uppercase tracking-wider text-text-muted">
+                      Local
+                    </span>
+                  )}
                 </Control>
               );
             })}

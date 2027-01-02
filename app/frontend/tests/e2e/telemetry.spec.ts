@@ -52,7 +52,7 @@ for (const { name, viewport, hasTouch } of [
       try {
         await page.goto("/");
         await chooseAction(page, "Settings: Open");
-        const dialog = page.getByRole("dialog", { name: "Settings" });
+        const dialog = page.getByTestId("grid-v2-client-pane");
         const toggle = dialog.getByRole("switch", { name: "Anonymous usage telemetry" });
         await expect(toggle).toHaveAttribute("aria-checked", String(initial));
         await expect(dialog.getByText("Off turns telemetry off for Grid only: it sends nothing, and the other tools stay on.")).toBeVisible();

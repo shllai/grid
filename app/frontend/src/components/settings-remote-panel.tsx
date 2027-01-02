@@ -30,6 +30,7 @@ import { useOptionalInstanceName } from "@/contexts/instance-name-context";
 import { shortHostLabel } from "@/lib/host-label";
 import { useHostsGen, useTailscale } from "@/contexts/session-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
+import { useSettingsHostScope } from "@/contexts/settings-host-scope-context";
 import {
   classifyLocalOutage,
   defaultTailnetNodeName,
@@ -38,21 +39,25 @@ import {
 import { mcpEndpointUrl } from "@/lib/mcp-endpoint";
 import { SETTINGS_PLACES, type SettingsAddress } from "@/lib/settings-address";
 import {
+  canConfigureShellLocalDaemonAutoStart,
   canControlShellLocalDaemon,
   canQueryShellLocalTailnet,
   canRenameShellHost,
   canUseShellHosts,
   checkShellHosts,
+  getShellLocalDaemonAutoStart,
   getShellLocalDaemonStatus,
   getShellLocalTailnetStatus,
   listShellHostsEnvelope,
   listShellServers,
   onShellHostsChanged,
+  onShellLocalDaemonAutoStartChange,
   onShellServersChanged,
   renameShellHost,
   restartShellLocalDaemon,
   retryShellLocalTailnet,
   setShellHostIdentity,
+  setShellLocalDaemonAutoStart,
   setShellLocalTailnetEnabled,
   startShellLocalDaemon,
   switchShellHostEntry,
@@ -122,6 +127,7 @@ export function SettingsRemotePanel({
   arrival?: number;
 }) {
   const { surface, hostName } = useSettingsScope();
+  const { hostOnline } = useSettingsHostScope();
   const { address: dialogAddress, arrival: dialogArrival, closeSettings, openSettings } = useSettingsDialog();
   const instanceNameCtx = useOptionalInstanceName();
   const instanceAccentCtx = useOptionalInstanceAccent();
@@ -156,7 +162,7 @@ export function SettingsRemotePanel({
   }, [socketStatus]);
 
   useEffect(() => {
-    if (socketStatus !== null) return;
+    if (!hostOnline || socketStatus !== null) return;
     let cancelled = false;
     void getTailscaleStatus()
       .then((next) => {
@@ -166,7 +172,7 @@ export function SettingsRemotePanel({
     return () => {
       cancelled = true;
     };
-  }, [socketStatus]);
+  }, [hostOnline, socketStatus]);
 
   const viewedHostStatus = optimisticStatus ?? socketStatus ?? seededStatus ?? defaultOffStatus(hostName, registry);
 
@@ -184,6 +190,39 @@ export function SettingsRemotePanel({
   const [localTailscaleOverride, setLocalTailscaleOverride] = useState<TailscaleSignal | null>(null);
   const [localDaemonBusy, setLocalDaemonBusy] = useState(false);
   const [localDaemonError, setLocalDaemonError] = useState("");
+  const [localDaemonAutoStart, setLocalDaemonAutoStart] = useState<boolean | null>(() =>
+    surface === "shell" && canConfigureShellLocalDaemonAutoStart() ? true : null,
+  );
+
+  useEffect(() => {
+    if (surface !== "shell") {
+      setLocalDaemonAutoStart(null);
+      return;
+    }
+    let cancelled = false;
+    void getShellLocalDaemonAutoStart().then((val) => {
+      if (!cancelled && val !== null) {
+        setLocalDaemonAutoStart(val);
+      }
+    });
+    const unsub = onShellLocalDaemonAutoStartChange((next) => {
+      if (!cancelled) setLocalDaemonAutoStart(next);
+    });
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
+  }, [surface]);
+
+  const handleToggleLocalDaemonAutoStart = useCallback(async (enabled: boolean) => {
+    const prev = localDaemonAutoStart;
+    setLocalDaemonAutoStart(enabled);
+    const ok = await setShellLocalDaemonAutoStart(enabled);
+    if (!ok) {
+      setLocalDaemonAutoStart(prev);
+      throw new Error("Failed to update local server auto-start preference");
+    }
+  }, [localDaemonAutoStart]);
 
   const refreshLocalComputerStatus = useCallback(async () => {
     if (surface !== "shell") return;
@@ -377,7 +416,7 @@ export function SettingsRemotePanel({
     }
   }, []);
 
-  const needsDaemonHosts = surface === "browser" || isRemoteShellHost;
+  const needsDaemonHosts = hostOnline && (surface === "browser" || isRemoteShellHost);
   useEffect(() => {
     if (!needsDaemonHosts) return;
     void loadHostEntries();
@@ -395,11 +434,12 @@ export function SettingsRemotePanel({
       void refreshShellServers();
       return;
     }
+    if (!hostOnline) return;
     void loadHostEntries();
     if (surface === "browser") {
       void runReachabilityCheck();
     }
-  }, [hostsGen, surface, isRemoteShellHost, refreshShellServers, loadHostEntries, runReachabilityCheck]);
+  }, [hostsGen, hostOnline, surface, isRemoteShellHost, refreshShellServers, loadHostEntries, runReachabilityCheck]);
 
   const shareCandidates = useMemo(() => {
     if (!isRemoteShellHost || !currentShellServer) return [];
@@ -655,12 +695,19 @@ export function SettingsRemotePanel({
         localDaemonError={localDaemonError}
         onStartLocalDaemon={canControlShellLocalDaemon() ? handleStartLocalDaemon : undefined}
         onRestartLocalDaemon={canControlShellLocalDaemon() ? handleRestartLocalDaemon : undefined}
+        localDaemonAutoStart={surface === "shell" ? localDaemonAutoStart : null}
+        onToggleLocalDaemonAutoStart={
+          surface === "shell" && localDaemonAutoStart !== null
+            ? handleToggleLocalDaemonAutoStart
+            : undefined
+        }
+        hostOnline={hostOnline}
         onToggleTailscale={isRemoteShellHost && canQueryShellLocalTailnet() ? handleToggleThisComputerTailscale : undefined}
         onRetryTailscale={isRemoteShellHost && canQueryShellLocalTailnet() ? handleRetryThisComputerTailscale : undefined}
         status={thisComputerStatus}
         registry={registry}
         onStatusUpdate={isRemoteShellHost ? setLocalTailscaleOverride : setOptimisticStatus}
-        onRequestRenameSelf={!isRemoteShellHost ? () => setSelfEditOpen(true) : undefined}
+        onRequestRenameSelf={!isRemoteShellHost && hostOnline ? () => setSelfEditOpen(true) : undefined}
         showPeers={false}
         remotePeers={[]}
         peersLoading={false}
@@ -771,15 +818,26 @@ export function SettingsRemotePanel({
         />
       )}
 
-      <SettingsTopic label="Connections">
-        <McpEndpointRow canonicalUrl={viewedHostStatus.canonicalUrl} />
-        <LinearAuthSettingsCard registry={registry} />
-        <OpenAIMCPDisclosure
-          registry={registry}
-          address={effectiveAddress}
-          arrival={effectiveArrival}
-        />
-      </SettingsTopic>
+      {hostOnline ? (
+        <SettingsTopic label="Connections">
+          <McpEndpointRow canonicalUrl={viewedHostStatus.canonicalUrl} />
+          <LinearAuthSettingsCard registry={registry} />
+          <OpenAIMCPDisclosure
+            registry={registry}
+            address={effectiveAddress}
+            arrival={effectiveArrival}
+          />
+        </SettingsTopic>
+      ) : (
+        <SettingsTopic label="Connections">
+          <p
+            data-testid="settings-connections-offline-note"
+            className="text-xs text-text-secondary py-1.5"
+          >
+            Connect a host above to view its MCP endpoint, Linear auth, and OpenAI MCP settings.
+          </p>
+        </SettingsTopic>
+      )}
     </div>
   );
 }

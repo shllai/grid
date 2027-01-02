@@ -270,11 +270,10 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     [],
   );
 
-  // Settings dialog (o7q8): the palette is the primary keyboard path. The
-  // dialog mounts once in AppLayout; `Settings: Open` is a PURE OPENER —
-  // tab-less `openSettings()` lands General when closed and is a
-  // tab-preserving no-op when open (260801-mqim: re-fire never closes, never
-  // yanks the tab). `Settings: Appearance` (260818-bncw) is the per-tab
+  // Settings client-local tab: the palette is the primary keyboard path.
+  // `Settings: Open` is a PURE OPENER — tab-less `openSettings()` lands
+  // General when closed and is a tab-preserving no-op when open (re-fire never
+  // closes, never yanks the tab). `Settings: Appearance` is the per-tab
   // deep-link; the Shortcuts tab's entry is `Help: Keyboard Shortcuts` above
   // (one action per intent — no duplicate `Settings: Shortcuts`).
   const settingsEntry: PaletteAction = useMemo(

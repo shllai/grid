@@ -40,6 +40,7 @@ import { useOptionalInstanceName } from "@/contexts/instance-name-context";
 import { useOptionalPaletteActions } from "@/contexts/palette-actions-context";
 import { useOptionalSessionContext } from "@/contexts/session-context";
 import type { OpenSettings, SettingsTab } from "@/contexts/settings-dialog-context";
+import { SettingsHostScopeProvider } from "@/contexts/settings-host-scope-context";
 import {
   ThemeProvider,
   useOptionalTheme,
@@ -51,7 +52,7 @@ import { useAppZoom } from "@/hooks/use-app-zoom";
 import { usePushSubscription } from "@/hooks/use-push-subscription";
 import { useSettingsAnchor } from "@/hooks/use-settings-anchor";
 import { useStripPrefs } from "@/hooks/use-strip-prefs";
-import { useHostConnection } from "@/lib/host-connection";
+import { hostKeyForConnection, useHostConnection, type HostConnection } from "@/lib/host-connection";
 import { isMacroActionId } from "@/lib/macros";
 import { TELEMETRY_ENABLED_KEY } from "@/lib/palette/telemetry";
 import { useEasterEggsEnabled } from "@/lib/screen-break-store";
@@ -386,6 +387,7 @@ function SettingsTabList({
             type="button"
             role="tab"
             id={`settings-tab-${tab}`}
+            data-testid={`grid-v2-client-settings-section-${tab}`}
             aria-selected={active}
             aria-controls={`settings-panel-${tab}`}
             tabIndex={active ? 0 : -1}
@@ -404,7 +406,48 @@ function SettingsTabList({
   );
 }
 
-function GeneralPanel({ registry }: { registry: SettingsRegistry }) {
+function HostOfflineNotice({
+  sectionLabel,
+  onOpenHosts,
+}: {
+  sectionLabel: string;
+  onOpenHosts: () => void;
+}) {
+  return (
+    <div
+      data-testid="settings-host-offline-notice"
+      role="status"
+      className="rounded border border-dashed border-border bg-bg-card px-3 py-2.5 text-xs text-text-secondary space-y-2"
+    >
+      <p className="text-text-primary font-medium">
+        No host connected — {sectionLabel} settings require an online host.
+      </p>
+      <p className="text-[11px] leading-relaxed">
+        App-scoped sections (<strong>Hosts</strong>, <strong>Appearance</strong>, and{" "}
+        <strong>Shortcuts</strong>) remain fully functional offline. Connect or start a host to edit{" "}
+        {sectionLabel.toLowerCase()} settings.
+      </p>
+      <button
+        type="button"
+        data-testid="settings-host-offline-go-hosts"
+        onClick={onOpenHosts}
+        className={settingsButtonClass}
+      >
+        Open Hosts
+      </button>
+    </div>
+  );
+}
+
+function GeneralPanel({
+  registry,
+  hostOnline = true,
+  onOpenHosts,
+}: {
+  registry: SettingsRegistry;
+  hostOnline?: boolean;
+  onOpenHosts?: () => void;
+}) {
   const autoNameEntry = registry.entries.find((e) => e.key === "auto_name");
   const prWatchEntry = registry.entries.find((e) => e.key === "pr_nudge");
   const telemetryEntry = registry.entries.find((e) => e.key === TELEMETRY_ENABLED_KEY);
@@ -414,7 +457,10 @@ function GeneralPanel({ registry }: { registry: SettingsRegistry }) {
   const appearanceAppWide = confirmed !== null && sharesAppearancePrefs;
   return (
     <div className="space-y-4">
-      <DaemonAutostartRow registry={registry} />
+      {!hostOnline && onOpenHosts && (
+        <HostOfflineNotice sectionLabel="General" onOpenHosts={onOpenHosts} />
+      )}
+      {hostOnline && <DaemonAutostartRow registry={registry} />}
       <SettingsTopic label="Behaviour">
         <PreferenceRow
           label="Auto-name tabs"
@@ -428,6 +474,7 @@ function GeneralPanel({ registry }: { registry: SettingsRegistry }) {
             id="settings-auto-name"
             label="Auto-name tabs"
             on={registry.settingValue("auto_name") === true}
+            disabled={!hostOnline}
             commit={(on) => registry.commitSetting("auto_name", on)}
           />
         </PreferenceRow>
@@ -443,6 +490,7 @@ function GeneralPanel({ registry }: { registry: SettingsRegistry }) {
             id="settings-pr-watch"
             label="PR watch"
             on={registry.settingValue("pr_nudge") !== false}
+            disabled={!hostOnline}
             commit={(on) => registry.commitSetting("pr_nudge", on)}
           />
         </PreferenceRow>
@@ -692,20 +740,44 @@ export interface SettingsSurfaceProps {
   cancelArrivalRef?: React.RefObject<(() => void) | null>;
   hideTabList?: boolean;
   mode?: "tab" | "dialog";
+  /** Target host connection for host-scoped sections (`General`, `Agents`, `All`). */
+  hostConnection?: HostConnection | null;
+  /** Optional display name override for the scoped host (from Host scope picker). */
+  hostName?: string;
+  /** Whether a connected host is available for host-scoped sections. */
+  hostOnline?: boolean;
+  /** Stable key identifying the scoped host so panels refresh on host switch. */
+  hostScopeKey?: string;
   className?: string;
 }
 
 /**
  * Single registry-driven Settings surface (`Constitution IV`).
  *
- * Shared by both the `?settings=` modal overlay (`SettingsDialog`, `mode="dialog"`)
- * and inline `kind: "settings"` Workspace Tabs (`GridV2TabView`, `mode="tab"`).
+ * Mounted inside the ephemeral client-local Settings tab (`ClientSettingsTab`,
+ * `mode="tab"`) and retained for graceful rendering of legacy `kind: "settings"`
+ * tabs in existing `state.db` files (`GridV2TabView`, `mode="tab"`).
  * Never mounts `role="dialog"`, `aria-modal`, `useFocusTrap`, or `useOccludes("modal")`.
  */
 export function SettingsSurface(props: SettingsSurfaceProps) {
+  const effectiveOnline = props.hostOnline ?? true;
+  const effectiveScopeKey =
+    props.hostScopeKey ??
+    (props.hostConnection ? hostKeyForConnection(props.hostConnection) : "default");
+
   return (
     <EnsureThemeProvider>
-      <SettingsSurfaceInner {...props} />
+      <SettingsHostScopeProvider
+        hostConnection={props.hostConnection ?? null}
+        hostScopeKey={effectiveScopeKey}
+        hostOnline={effectiveOnline}
+      >
+        <SettingsSurfaceInner
+          {...props}
+          hostOnline={effectiveOnline}
+          hostScopeKey={effectiveScopeKey}
+        />
+      </SettingsHostScopeProvider>
     </EnsureThemeProvider>
   );
 }
@@ -718,6 +790,10 @@ function SettingsSurfaceInner({
   cancelArrivalRef,
   hideTabList = false,
   mode = "tab",
+  hostConnection = null,
+  hostName: hostNameOverride,
+  hostOnline = true,
+  hostScopeKey = "default",
   className = "",
 }: SettingsSurfaceProps) {
   const activeTab = address.tab;
@@ -732,29 +808,37 @@ function SettingsSurfaceInner({
 
   useSettingsAnchor(address, surfaceRef, arrival, quietAddress, cancelArrivalRef);
 
-  const registry = useSettingsRegistry({ requestGuiOff: useGuiOffRequest()?.request });
+  const registry = useSettingsRegistry({
+    requestGuiOff: useGuiOffRequest()?.request,
+    hostConnection,
+    hostOnline,
+  });
   const hostConn = useHostConnection();
   const fallbackHostName =
     hostConn.mode === "bundled"
       ? hostConn.name || "this host"
       : window.location.hostname || "this host";
+  const effectiveHostName =
+    hostNameOverride?.trim() || (hostOnline ? displayName || fallbackHostName : "no host connected");
 
   return (
     <SettingsScopeProvider
       surface={shell ? "shell" : "browser"}
-      hostName={displayName || fallbackHostName}
+      hostName={effectiveHostName}
       appAvailable={appAvailable}
     >
       <div
         ref={surfaceRef}
         data-testid="settings-surface"
         data-settings-mode={mode}
+        data-settings-host-online={String(hostOnline)}
+        data-settings-host-scope={hostScopeKey}
         style={mode === "tab" ? scopeAccentStyle(stripeHex) : undefined}
         className={`flex flex-1 min-h-0 min-w-0 flex-col bg-bg-primary text-[11px] ${className}`}
       >
         <SettingsScopeStrip />
         <TipGroup>
-          <div className="flex flex-1 min-h-0 flex-col gap-3 p-3 min-[480px]:flex-row">
+          <div className="flex flex-1 min-h-0 min-w-0 flex-col gap-3 p-3 min-[480px]:flex-row">
             {!hideTabList && (
               <SettingsTabList
                 activeTab={activeTab}
@@ -779,14 +863,28 @@ function SettingsSurfaceInner({
                         : undefined
                     }
                   >
-                    {active && tab === "general" && <GeneralPanel registry={registry} />}
-                    {active && tab === "appearance" && <AppearancePanel />}
-                    {active && tab === "agents" && (
-                      <AgentsTabPanel
-                        address={address}
-                        onNavigateAddress={onNavigateAddress}
+                    {active && tab === "general" && (
+                      <GeneralPanel
+                        key={hostScopeKey}
+                        registry={registry}
+                        hostOnline={hostOnline}
+                        onOpenHosts={() => onNavigateAddress("hosts")}
                       />
                     )}
+                    {active && tab === "appearance" && <AppearancePanel />}
+                    {active && tab === "agents" &&
+                      (hostOnline ? (
+                        <AgentsTabPanel
+                          key={hostScopeKey}
+                          address={address}
+                          onNavigateAddress={onNavigateAddress}
+                        />
+                      ) : (
+                        <HostOfflineNotice
+                          sectionLabel="Agents"
+                          onOpenHosts={() => onNavigateAddress("hosts")}
+                        />
+                      ))}
                     {active && tab === "hosts" && (
                       <SettingsRemotePanel
                         registry={registry}
@@ -794,12 +892,19 @@ function SettingsSurfaceInner({
                         arrival={arrival}
                       />
                     )}
-                    {active && tab === "all" && (
-                      <SettingsAllPanel
-                        registry={registry}
-                        initialQuery={registrySettingKey(address)}
-                      />
-                    )}
+                    {active && tab === "all" &&
+                      (hostOnline ? (
+                        <SettingsAllPanel
+                          key={hostScopeKey}
+                          registry={registry}
+                          initialQuery={registrySettingKey(address)}
+                        />
+                      ) : (
+                        <HostOfflineNotice
+                          sectionLabel="All"
+                          onOpenHosts={() => onNavigateAddress("hosts")}
+                        />
+                      ))}
                     {active && tab === "shortcuts" && <ShortcutsTabPanel />}
                   </div>
                 </div>

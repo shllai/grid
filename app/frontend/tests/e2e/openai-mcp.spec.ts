@@ -80,7 +80,7 @@ async function openRemoteSettings(page: Page) {
   const input = await openPalette(page);
   await input.fill("Settings: Open");
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const dialog = page.getByTestId("grid-v2-client-pane");
   await expect(dialog).toBeVisible({ timeout: 10_000 });
   await dialog.getByRole("tab", { name: "Hosts" }).click();
   await expect(dialog.getByTestId("settings-remote-panel")).toBeVisible();

@@ -11,6 +11,8 @@ import {
 } from "@/components/controls";
 import { notifyDaemonAutostart, useDaemonAutostart } from "@/hooks/use-daemon-autostart";
 import { ApiError, setDaemonAutostart, type DaemonAutostartResponse } from "@/api/client";
+import { useSettingsHostScope } from "@/contexts/settings-host-scope-context";
+import { runWithHostConnection } from "@/lib/host-connection";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
 export const AUTOSTART_ON_COMMAND = "xk daemon autostart on";
@@ -82,6 +84,7 @@ function CommandLine({ verb, command }: { verb: string; command: string }) {
  *  the error and copyable CLI remediation render inline. Hidden when the read
  *  fails (an older daemon without the route). */
 export function DaemonAutostartRow({ registry }: { registry?: SettingsRegistry } = {}) {
+  const { hostConnection, hostScopeKey } = useSettingsHostScope();
   const autostart = useDaemonAutostart();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -101,9 +104,9 @@ export function DaemonAutostartRow({ registry }: { registry?: SettingsRegistry }
     setBusy(true);
     setError("");
     setFailedTarget(null);
-    setDaemonAutostart(nextEnabled)
+    runWithHostConnection(hostConnection, () => setDaemonAutostart(nextEnabled))
       .then((res) => {
-        notifyDaemonAutostart(res);
+        notifyDaemonAutostart(res, hostScopeKey);
       })
       .catch((err: unknown) => {
         setError(formatAutostartError(err));

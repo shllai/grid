@@ -1,7 +1,7 @@
 import { AnnouncementsProvider, useAnnouncements } from "@/contexts/announcements-context";
 import { AnnouncementPreview, useAnnouncementPreviewPlacement } from "@/components/announcement-preview";
 import { NoticeStrip } from "@/components/notice-strip";
-import { lazy, Suspense, useEffect, useRef, useMemo, useState, useCallback } from "react";
+import { Suspense, useEffect, useRef, useMemo, useState, useCallback } from "react";
 import { useNavigate, useRouter, Outlet } from "@tanstack/react-router";
 import { ChromeProvider, useChromeDispatch } from "@/contexts/chrome-context";
 import { FocusedTerminalProvider } from "@/contexts/focused-terminal-context";
@@ -28,7 +28,8 @@ import {
 } from "@/lib/shell";
 import { BrowserHostStrip, ShellTitlebarStrip } from "@/components/desktop-shell/titlebar-strip";
 import { ShellHostsProvider } from "@/components/desktop-shell/shell-hosts-context";
-import { ClientTabsProvider } from "@/contexts/client-tabs-context";
+import { ClientTabsProvider, useClientTabs } from "@/contexts/client-tabs-context";
+import { GridV2ClientTabPane } from "@/components/grid/v2/grid-v2-client-tab-pane";
 import { ModifierHintsProvider } from "@/hooks/use-modifier-hints";
 import { ShellAccentReporter } from "@/components/desktop-shell/accent-reporter";
 import { ShellBadgeReporter } from "@/components/desktop-shell/badge-reporter";
@@ -87,8 +88,6 @@ import { useShellTerminalLinkHosts } from "@/hooks/use-shell-terminal-link-hosts
 import { useShellNotifications } from "@/hooks/use-shell-notifications";
 import type { ProjectSession } from "@/types";
 import type { ReconciledWorkspaceV2 } from "@/types/grid-v2";
-
-const SettingsDialog = lazy(() => import("@/components/settings-dialog").then((m) => ({ default: m.SettingsDialog })));
 
 function safeDecodeRouteSegment(seg: string): string {
   try {
@@ -201,23 +200,23 @@ export function AppLayout() {
   }, [isMobile, dismissSidebar]);
 
   return (
-    <SettingsDialogProvider onOpenRequest={dismissMobileNavigation}>
-      <NewSheetProvider>
-        <AnnouncementsProvider>
-          <MajorUpdateConfirmProvider>
-            <ModifierHintsProvider>
-              <ShellHostsProvider>
-                <PlanProvider onOpenRequest={dismissMobileNavigation}>
-                  <ClientTabsProvider>
+    <ClientTabsProvider>
+      <SettingsDialogProvider onOpenRequest={dismissMobileNavigation}>
+        <NewSheetProvider>
+          <AnnouncementsProvider>
+            <MajorUpdateConfirmProvider>
+              <ModifierHintsProvider>
+                <ShellHostsProvider>
+                  <PlanProvider onOpenRequest={dismissMobileNavigation}>
                     <AppLayoutContent />
-                  </ClientTabsProvider>
-                </PlanProvider>
-              </ShellHostsProvider>
-            </ModifierHintsProvider>
-          </MajorUpdateConfirmProvider>
-        </AnnouncementsProvider>
-      </NewSheetProvider>
-    </SettingsDialogProvider>
+                  </PlanProvider>
+                </ShellHostsProvider>
+              </ModifierHintsProvider>
+            </MajorUpdateConfirmProvider>
+          </AnnouncementsProvider>
+        </NewSheetProvider>
+      </SettingsDialogProvider>
+    </ClientTabsProvider>
   );
 }
 
@@ -375,6 +374,7 @@ function AppLayoutContent() {
   const hostConnected = hostConn.mode !== "bundled" || hostConn.status === "connected";
   const showOfflineSingleBar = isShell() && !hostConnected;
   const { openSettings } = useSettingsDialog();
+  const clientTabs = useClientTabs();
   const [gridWorkspace, setGridWorkspace] = useState<ReconciledWorkspaceV2 | null>(null);
   const refreshGridHost = useCallback(() => {
     if (!hostConnected) {
@@ -606,9 +606,17 @@ function AppLayoutContent() {
               <Suspense fallback={null}>
                 <Outlet />
               </Suspense>
-              <Suspense fallback={null}>
-                <SettingsDialog />
-              </Suspense>
+              {!clientTabs.hasStageHost &&
+                topBarMode !== "workspace" &&
+                router.state.location.pathname !== "/__grid-v2" &&
+                clientTabs.activeClientTab && (
+                  <div
+                    data-testid="app-layout-client-tab-stage"
+                    className="absolute inset-0 z-20 flex flex-col bg-bg-primary p-2"
+                  >
+                    <GridV2ClientTabPane canSplitBeside={false} />
+                  </div>
+                )}
               <ClearQueueHost />
               {preview && previewPlacement === "card" && (
                 <AnnouncementPreview post={preview} placement="card" onRead={readPreview} onDismiss={dismissPreview} />
